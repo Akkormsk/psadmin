@@ -150,6 +150,13 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn(message, html)
         self.assertNotIn('class="training-route__step"', html)
 
+    def test_route_status_renders_missing_route_without_exception(self):
+        for context in ({}, {'route': {}}, {'route': {'state': 'pending', 'steps': []}}):
+            with self.subTest(context=context):
+                html = render_to_string('tender_selection/_product_route.html', context)
+                self.assertIn('Маршрут не построен', html)
+                self.assertNotIn('class="training-route__step"', html)
+
     def test_route_states_keep_saved_operations_and_unknown_executor_explicit(self):
         for state, message in (
             ('stale', 'Маршрут нужно проверить'),
