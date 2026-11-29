@@ -40,12 +40,13 @@
               <header class="ts-product-heading"><h3>{{ group.name }}</h3><button type="button" class="ts-quiet" data-product-close>← К списку товаров</button></header>
               <p class="ts-sub">{{ group.original.quantity|floatformat:"-2"|default:"—" }} {{ group.original.unit }}</p>
               {% include "tender_selection/_product_financials.html" with finance=group.finance finance_key=group.finance_key finance_view="detail" %}
-              {% include "tender_selection/_1875.html" with regime=group.national_regime %}
+              
               <p class="ts-sub">Цена группы не распределялась между составляющими.</p>
               {% include "tender_selection/_product_proposals.html" with proposal_groups=group.document_proposal_groups %}
               <h4>Состав</h4>
               {% for item in group.items %}<button type="button" class="ts-product-component" data-product-target="{% if item.source_id %}source-{{ item.source_id }}{% else %}group-{{ group.key }}-{{ forloop.counter0 }}{% endif %}">{{ item.name }} · {{ item.quantity|floatformat:"-2"|default:"—" }} {{ item.unit }} ›</button>{% endfor %}
               {% include "tender_selection/_product_financials.html" with finance=group.finance finance_key=group.finance_key finance_view="footer" %}
+              {% include "tender_selection/_1875.html" with regime=group.national_regime %}
               {% include "tender_selection/_gisp_placeholder.html" with regime=group.national_regime %}
             </div>
           </article>

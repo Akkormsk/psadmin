@@ -47,7 +47,7 @@ class SourceRouteTests(TestCase):
         self.assertEqual(ComponentRoutePlan.objects.get().component.source_item_id, self.source.pk)
         self.assertTrue(any(gap.get('source_id') == other.pk for gap in job.diagnostics['analysis_gaps']))
 
-    def test_specification_change_rebuilds_only_affected_route_and_preserves_history(self):
+    def test_specification_change_rebuilds_only_affected_route_in_place(self):
         other = type(self.source).objects.create(tender=self.tender, source_key='other', original_text='Другой товар', quantity=1)
         self.run_route()
         original = dict(ComponentRoutePlan.objects.values_list('component__source_item_id', 'pk'))
@@ -57,8 +57,8 @@ class SourceRouteTests(TestCase):
         requested = self.router.route.call_args.kwargs['items']
         self.assertEqual([item.source_item_id for item in requested], [self.source.pk])
         self.assertEqual(ComponentRoutePlan.objects.get(pk=original[other.pk]).status, 'planned')
-        self.assertEqual(ComponentRoutePlan.objects.get(pk=original[self.source.pk]).status, 'superseded')
-        self.assertEqual(ComponentRoutePlan.objects.count(), 3)
+        self.assertEqual(ComponentRoutePlan.objects.get(pk=original[self.source.pk]).status, 'planned')
+        self.assertEqual(ComponentRoutePlan.objects.count(), 2)
 
     def test_missing_new_route_keeps_previous_saved_steps_and_does_not_duplicate_empty_results(self):
         self.run_route()
@@ -127,7 +127,7 @@ class SourceRouteTests(TestCase):
         self.run_route()
         self.stage.description = "Исполнение с упаковкой"; self.stage.save()
         self.run_route()
-        self.assertEqual(self.router.route.call_count, 3)
+        self.assertEqual(self.router.route.call_count, 2)
 
     def test_edit_during_model_call_is_not_saved_as_current_route(self):
         def changed(**kwargs):

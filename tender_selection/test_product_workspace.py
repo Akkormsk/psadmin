@@ -152,9 +152,9 @@ class ProductWorkspaceTests(SimpleTestCase):
 
     def test_route_states_keep_saved_operations_and_unknown_executor_explicit(self):
         for state, message in (
-            ('stale', 'Сохранённый маршрут устарел'),
+            ('stale', 'Маршрут нужно проверить'),
             ('building', 'Маршрут строится'),
-            ('ready', 'Предварительный маршрут'),
+            ('ready', 'Допущение маршрута'),
         ):
             with self.subTest(state=state):
                 html = render_to_string('tender_selection/_product_route.html', {'route': {
@@ -172,8 +172,8 @@ class ProductWorkspaceTests(SimpleTestCase):
         for state, total, unit, complete, label in (
             ('unavailable', None, None, False, 'Себестоимость товара'),
             ('current', 0, 0, True, 'Себестоимость товара'),
-            ('partial', 120, 12, False, 'Рассчитанная часть стоимости'),
-            ('stale', 120, 12, True, 'Прежняя себестоимость'),
+            ('partial', 120, 12, False, 'Себестоимость товара'),
+            ('stale', 120, 12, True, 'Себестоимость товара'),
         ):
             with self.subTest(state=state):
                 html = render_to_string('tender_selection/_product_financials.html', {

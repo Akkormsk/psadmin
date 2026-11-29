@@ -188,8 +188,24 @@ def _route_owner_answer_map(sources):
 
 def source_route_fingerprint(source, processes, knowledge, owner_answers=None):
     from .document_enrichment import effective_item_requirements
-    return _fingerprint({"contract": "staged-route-v3-provisional", "source_id": source.pk, "name": source.original_text, "quantity": str(source.quantity), "unit": source.unit,
-                         "requirements": effective_item_requirements(source), "owner_answers": _route_owner_answer_map([source])[source.pk] if owner_answers is None else owner_answers, "processes": _route_processes(processes), "knowledge": knowledge})
+    return _fingerprint({"contract": "working-route-v1", "source_id": source.pk, "name": source.original_text,
+                         "quantity": str(source.quantity.normalize()) if source.quantity is not None else None,
+                         "unit": source.unit, "requirements": effective_item_requirements(source),
+                         "owner_answers": _route_owner_answer_map([source])[source.pk] if owner_answers is None else owner_answers})
+
+
+def _route_input_matches(plan, source, processes, knowledge, answers):
+    fingerprint = source_route_fingerprint(source, processes, knowledge, answers)
+    if plan.metadata.get("working_input_fingerprint"):
+        return plan.metadata["working_input_fingerprint"] == fingerprint
+    # Old hashes included the entire reference catalogue. Do not label every
+    # saved route stale on display merely because the catalogue changed.
+    from .document_enrichment import effective_item_requirements
+    legacy = _fingerprint({"contract": "staged-route-v3-provisional", "source_id": source.pk,
+        "name": source.original_text, "quantity": str(source.quantity), "unit": source.unit,
+        "requirements": effective_item_requirements(source), "owner_answers": answers,
+        "processes": _route_processes(processes), "knowledge": knowledge})
+    return plan.metadata.get("input_fingerprint") == legacy
 
 
 def _intake_thinking(model, namespace):
@@ -2673,7 +2689,7 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
     cached, pending, reused_decisions = [], [], []
     for item in items:
         plan = plans.get(item.pk)
-        if plan and (plan.steps.exists() or not processes) and plan.metadata.get("input_fingerprint") == fingerprints[item.pk] and plan.status in {"planned", "ready", "needs_review"}:
+        if plan and (plan.steps.exists() or not processes) and _route_input_matches(plan, item.source_item, processes, knowledge, answers[item.source_item_id]) and plan.status in {"planned", "ready", "needs_review"}:
             cached.append(_saved_route_decision(item.pk, plan))
         elif item.source_item.is_active and (draft := draft_plans.get((item.source_item_id, fingerprints[item.pk]))) and draft.steps.exists():
             reused_decisions.append(_saved_route_decision(item.pk, draft))
@@ -2824,15 +2840,41 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
             )
             plan = plans.get(item.pk)
             if item.pk not in cached_ids and (plan is None or effective.process_ids):
-                previous = plan
-                if previous:
-                    previous.status = 'superseded'
-                    previous.save(update_fields=['status', 'updated_at'])
-                plan = ComponentRoutePlan.objects.create(
-                    commercial_item=item.commercial_item, component=item, scope=ComponentRoutePlan.Scope.COMPONENT, supersedes=previous,
-                    status="needs_review" if effective.needs_review else "planned", metadata={**effective.rationale, "input_fingerprint": fingerprints[item.pk], "confidence": str(effective.confidence or 0), "question": effective.question, "question_kind": effective.question_kind, "missing_requirement_names": list(effective.missing_requirement_names), "choices": list(effective.choices), "selected_choice": effective.selected_choice})
+                metadata = {**effective.rationale, "input_fingerprint": fingerprints[item.pk],
+                    "working_input_fingerprint": fingerprints[item.pk], "confidence": str(effective.confidence or 0),
+                    "question": effective.question, "question_kind": effective.question_kind,
+                    "missing_requirement_names": list(effective.missing_requirement_names),
+                    "choices": list(effective.choices), "selected_choice": effective.selected_choice}
+                status = "needs_review" if effective.needs_review else "planned"
+                if plan is None:
+                    plan = ComponentRoutePlan.objects.create(commercial_item=item.commercial_item, component=item,
+                        scope=ComponentRoutePlan.Scope.COMPONENT, status=status, metadata=metadata)
+                else:
+                    plan.status, plan.metadata = status, metadata
+                    plan.save(update_fields=['status', 'metadata', 'updated_at'])
+                previous_steps = list(plan.steps.order_by('position', 'pk'))
+                by_process = {}
+                for step in previous_steps:
+                    by_process.setdefault(step.process_id, []).append(step)
+                # Move positions temporarily to avoid the unique plan/position constraint.
+                offset = max([step.position for step in previous_steps] + [0]) + len(effective.process_ids) + 1
+                for step in previous_steps:
+                    ComponentOperationStep.objects.filter(pk=step.pk).update(position=step.position + offset)
+                retained = []
                 for position, process_id in enumerate(effective.process_ids, start=1):
-                    ComponentOperationStep.objects.create(route_plan=plan, process_id=process_id, position=position)
+                    matches = by_process.get(process_id, [])
+                    if matches:
+                        step = matches.pop(0)
+                        step.position = position
+                        step.save(update_fields=['position'])
+                    else:
+                        step = ComponentOperationStep.objects.create(route_plan=plan, process_id=process_id, position=position)
+                    retained.append(step.pk)
+                removed = [step.pk for step in previous_steps if step.pk not in retained]
+                if removed:
+                    plan.steps.filter(pk__in=removed).delete()
+                from .product_editing import reconcile_working_route_prices
+                reconcile_working_route_prices(plan, item, removed)
             # Optional working assumptions live inside the route, never as blocking customer questions.
             OwnerInteraction.objects.filter(tender=job.tender, source_item=item.source_item, context__component_id=item.pk, status="open").update(status="superseded")
             interaction = OwnerInteraction.objects.filter(tender=job.tender, source_item=item.source_item, context__component_id=item.pk, context__optional_route_choice=True).exclude(status="superseded").order_by("-pk").first()
@@ -2893,10 +2935,10 @@ def source_route_snapshots(tender, sources=None):
     result = {}
     for source in sources:
         plan = plans.get(source.pk)
-        current = bool(plan and plan.status in {"planned", "ready", "needs_review"} and (plan.status == "needs_review" or plan.steps.all()) and plan.metadata.get("input_fingerprint") == source_route_fingerprint(source, processes, knowledge, answers[source.pk]))
+        current = bool(plan and plan.status in {"planned", "ready", "needs_review"} and (plan.status == "needs_review" or plan.steps.all()) and (not plan.metadata.get("working_input_fingerprint") or _route_input_matches(plan, source, processes, knowledge, answers[source.pk])))
         state = ("needs_review" if plan.status == "needs_review" else "ready") if current else "building" if active else "stale" if plan else "pending"
         steps = [{"id": step.pk, "process_id": step.process_id, "name": step.process.name, "description": step.process.description, "details": step.details, "position": step.position} for step in sorted(plan.steps.all(), key=lambda step: step.position)] if plan else []
-        if current and plan and plan.component_id:
+        if plan and plan.component_id:
             from .product_editing import manual_step_prices
             subject = plan.commercial_item if plan.commercial_item.structure == TenderCommercialItem.Structure.SIMPLE else plan.component
             quantity = source.quantity
@@ -2912,7 +2954,7 @@ def source_route_snapshots(tender, sources=None):
         from django.urls import reverse
         choice = {"question": interaction.question, "selected": plan.metadata.get("selected_choice", ""), "options": interaction.possible_answers.get("options", []), "url": reverse("tender_selection:owner_interaction_answer", args=[tender.pk, interaction.pk])} if interaction and current else None
         result[source.pk] = {"interaction": choice, "assumption": plan.metadata.get("assumption", "") if plan else "", "source_conflicts": plan.metadata.get("source_conflicts", []) if plan else [], "missing_inputs": plan.metadata.get("missing_inputs", []) if plan else [], "source_item_id": source.pk, "tender_id": tender.pk, "name": source.original_text, "state": state,
-            "plan_id": plan.pk if plan else None, "steps": steps, "pending_changes": source.pk in pending_parents, "reason": plan.metadata.get("reason", "") if plan else "",
+            "plan_id": plan.pk if plan else None, "steps": steps, "pending_changes": source.pk in pending_parents, "price_warning": plan.metadata.get("price_warning", "") if plan else "", "reason": plan.metadata.get("reason", "") if plan else "",
             "question": plan.metadata.get("question", "") if current and state == "needs_review" else "",
             "label": ("Маршрут · допущение" if plan and plan.metadata.get("assumption") else f"Маршрут · {len(steps)} {'этап' if len(steps) % 10 == 1 and len(steps) % 100 != 11 else 'этапа' if 2 <= len(steps) % 10 <= 4 and not 12 <= len(steps) % 100 <= 14 else 'этапов'}") if state == "ready" else {"needs_review": "Маршрут · есть неопределённость", "building": "Маршрут строится…", "stale": "Маршрут устарел", "pending": "Маршрут не построен"}[state]}
     return result

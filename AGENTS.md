@@ -12,6 +12,9 @@
 - **Bug verification:** Use a short regression test based on the reported scenario. Confirm it fails before the fix and passes after it. If the result is saved for later use, verify what the next step actually reads. Run this test before reporting the bug as fixed.
 - **Scoped cleanup:** When changing code, remove obsolete logic in the affected area. Merge duplicate tests only when the remaining test still catches the same failures.
 
+- **Minimal UI:** Show only text that directly affects the next user action. Move secondary explanations, routine status labels and evidence into accessible tooltips or compact info indicators; never hide actionable errors or uncertainty. Reuse shared styles.
+- **Working routes:** Keep one current working route per calculation component; reconcile existing steps by stable identity. Input discrepancies warn rather than block manual pricing. Rebuild only on explicit refresh or command; preserve prices of retained steps and do not invalidate routes for unrelated catalogue edits. Keep source evidence read-only and retain security, ownership and finalized-calculation protections.
+
 ## 2. Branch Lifecycle & Cleanup
 - **Hierarchy:** `main` (PROD) ← `test-server` (staging, auto-deploys on push) ← `feature/*` (1 chat = 1 feature).
 - **Periodic Branch Cleanup:** Whenever a `feature/*` branch is merged into `test-server` or `main`, immediately propose deleting the merged local and remote `feature/*` branch and its temporary handoff file. Also proactively flag stale/merged `feature/*` branches for cleanup at the start of new tasks.
