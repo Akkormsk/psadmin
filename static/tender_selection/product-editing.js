@@ -1,3 +1,24 @@
+async function tsRefreshProductSnapshot({editorData=null,sourceId='',stepId=''}={}) {
+  const panel=document.querySelector('#ts-panel-products'),current=panel?.querySelector('[data-analysis-result]');
+  if(!panel||!current)throw new Error('Не удалось найти вкладку товаров. Обновите карточку.');
+  const openSteps=new Set([...current.querySelectorAll('[data-step-id][open]')].map(node=>node.dataset.stepId));
+  if(stepId)openSteps.add(String(stepId));
+  const panelScroll=panel.scrollTop,windowScroll=window.scrollY;
+  const url=new URL(location.href);url.searchParams.set('analysis_snapshot','1');url.searchParams.delete('full_card');
+  const fresh=await fetch(url,{cache:'no-store'});
+  if(!fresh.ok||fresh.redirected)throw new Error('Изменения сохранены. Обновите карточку для просмотра.');
+  const snapshot=new DOMParser().parseFromString(await fresh.text(),'text/html'),block=snapshot.querySelector('[data-analysis-result]');
+  if(!block)throw new Error('Изменения сохранены. Обновите карточку для просмотра.');
+  current.replaceWith(block);
+  if(editorData){const badge=document.querySelector('[data-card-refresh="tab-badge-products"] .ts-tab-badge');if(badge)badge.textContent=`${editorData.items.length} поз.`}
+  document.dispatchEvent(new CustomEvent('ps-card-snapshot',{detail:{document:snapshot}}));
+  await Promise.resolve();
+  openSteps.forEach(id=>{const details=block.querySelector(`[data-step-id="${CSS.escape(id)}"]`);if(details)details.open=true});
+  if(sourceId){const target=block.querySelector(`#product-source-${CSS.escape(String(sourceId))}`);target?.querySelector('[data-product-select]')?.click()}
+  panel.scrollTop=panelScroll;window.scrollTo({top:windowScroll});
+  return {snapshot,block};
+}
+
 (() => {
   let editor, original, draft, editorMode = 'edit', addedKey = '', saving = false;
   const root = document.querySelector('#ts-panel-products');
@@ -40,7 +61,7 @@
   function dirty(){return draft&&JSON.stringify(draft)!==JSON.stringify(original)}
   function cancel(){draft=null;editorMode='edit';addedKey='';toggle(false);status('')}
   async function postState(state){const response=await fetch(editor.dataset.saveUrl,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify(state)});let data;try{data=await response.json()}catch{throw new Error('Сервер вернул некорректный ответ. Данные не изменены.')}if(!response.ok)throw new Error(data.error||'Не удалось сохранить товары.');return data}
-  async function refreshCard(data){root.querySelector('#ts-product-editor-data').textContent=JSON.stringify(data);const url=new URL(location.href);url.searchParams.set('analysis_snapshot','1');url.searchParams.delete('full_card');const fresh=await fetch(url,{cache:'no-store'});if(!fresh.ok||fresh.redirected)throw new Error('Изменения сохранены. Обновите карточку для просмотра.');const snapshot=new DOMParser().parseFromString(await fresh.text(),'text/html'),block=snapshot.querySelector('[data-analysis-result]');if(!block)throw new Error('Изменения сохранены. Обновите карточку для просмотра.');root.querySelector('[data-analysis-result]').replaceWith(block);root.removeAttribute('data-products-editing');const badge=document.querySelector('[data-card-refresh="tab-badge-products"] .ts-tab-badge');if(badge)badge.textContent=`${data.items.length} поз.`;editor=root.querySelector('[data-product-editor]');document.dispatchEvent(new CustomEvent('ps-card-snapshot',{detail:{document:snapshot}}))}
+  async function refreshCard(data){await tsRefreshProductSnapshot({editorData:data});root.removeAttribute('data-products-editing');editor=root.querySelector('[data-product-editor]')}
   root.addEventListener('input',event=>{const input=event.target.closest('[data-field]');if(!draft||!input)return;find(input.closest('[data-edit-key]').dataset.editKey)[input.dataset.field]=input.value});
   root.addEventListener('change',event=>{const select=event.target.closest('.ts-product-unit-select');if(!draft||!select)return;const row=find(select.closest('[data-edit-key]').dataset.editKey);if(!row)return;row.unit=select.value;select.title=select.selectedOptions[0]?.textContent||select.value;select.parentElement.querySelector('.ts-product-unit-short').textContent=friendlyUnit(select.value)});
   root.addEventListener('click',async event=>{
@@ -60,8 +81,37 @@
   document.addEventListener('click',event=>{if(!dirty()||!event.target.closest('a[href],[role="tab"],[data-workspace-close]'))return;if(!window.psConfirmProductLeave()){event.preventDefault();event.stopImmediatePropagation()}else cancel()},true);
 })();
 
+function tsManualPriceNumber(form){const value=Number(String(form.elements.amount.value).trim().replace(/\s/g,'').replace(',','.'));return Number.isFinite(value)&&value>=0?value:null}
+function tsUpdateManualPricePreview(form){
+  const mode=form.elements.mode.value,quantity=Number(form.closest('[data-manual-step-control]').dataset.priceQuantity||0),value=tsManualPriceNumber(form);
+  form.querySelector('[data-manual-price-label]').textContent=mode==='unit'?'Цена за единицу':'Цена за весь тираж';
+  form.querySelector('[data-manual-preview-label]').textContent=mode==='unit'?'За весь тираж':'Цена за единицу';
+  form.querySelector('[data-manual-preview]').textContent=value===null||!quantity?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(mode==='unit'?value*quantity:value/quantity)+' ₽';
+  form.querySelectorAll('[data-manual-price-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.manualPriceMode===mode)));
+}
+async function tsPostManualPrice(control,data){
+  const form=control.querySelector('[data-manual-step-price]'),error=form.querySelector('[data-manual-price-error]');
+  const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':data.csrfmiddlewaretoken},body:JSON.stringify(data)});
+  let result;try{result=await response.json()}catch{throw new Error('Сервер вернул некорректный ответ. Цена не изменена.')}
+  if(!response.ok)throw new Error(result.error||'Не удалось сохранить цену.');
+  error.textContent='';
+  await tsRefreshProductSnapshot({editorData:result.editor,sourceId:data.source_id,stepId:data.step_id});
+}
+document.addEventListener('click',async event=>{
+  const control=event.target.closest('[data-manual-step-control]');if(!control)return;
+  const form=control.querySelector('[data-manual-step-price]'),actions=control.querySelector('[data-manual-step-actions]');
+  if(event.target.closest('[data-open-manual-price]')){actions.hidden=true;form.hidden=false;tsUpdateManualPricePreview(form);form.elements.amount.focus();return}
+  if(event.target.closest('[data-cancel-manual-price]')){form.hidden=true;actions.hidden=false;form.querySelector('[data-manual-price-error]').textContent='';return}
+  const mode=event.target.closest('[data-manual-price-mode]');if(mode){form.elements.mode.value=mode.dataset.manualPriceMode;tsUpdateManualPricePreview(form);return}
+  const automatic=event.target.closest('[data-return-automatic]');if(!automatic)return;
+  const data=Object.fromEntries(new FormData(form));data.action='automatic';automatic.disabled=true;
+  try{await tsPostManualPrice(control,data)}catch(error){actions.hidden=true;form.hidden=false;form.querySelector('[data-manual-price-error]').textContent=error.message;automatic.disabled=false}
+});
+document.addEventListener('input',event=>{const form=event.target.closest('[data-manual-step-price]');if(form)tsUpdateManualPricePreview(form)});
 document.addEventListener('submit',async event=>{
   const form=event.target.closest('[data-manual-step-price]');if(!form)return;event.preventDefault();
-  const button=form.querySelector('button'),status=form.querySelector('[role="status"]'),data=Object.fromEntries(new FormData(form));button.disabled=true;
-  try{const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':data.csrfmiddlewaretoken},body:JSON.stringify(data)}),result=await response.json();if(!response.ok)throw new Error(result.error||'Не удалось сохранить цену.');const url=new URL(location.href);url.hash='product-source-'+data.source_id;location.href=url.href;location.reload()}catch(error){status.textContent=error.message;button.disabled=false}
+  const control=form.closest('[data-manual-step-control]'),button=form.querySelector('[type="submit"]'),error=form.querySelector('[data-manual-price-error]');
+  if(tsManualPriceNumber(form)===null){error.textContent='Введите сумму не меньше нуля.';form.elements.amount.focus();return}
+  const data=Object.fromEntries(new FormData(form));button.disabled=true;error.textContent='';
+  try{await tsPostManualPrice(control,data)}catch(problem){error.textContent=problem.message;button.disabled=false}
 });

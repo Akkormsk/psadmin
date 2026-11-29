@@ -1772,8 +1772,9 @@ def save_manual_step_action(request, pk):
     from tenders.product_editing import save_manual_step
     try:
         data = json.loads(request.body)
-        save_manual_step(request.user, pk, int(data['source_id']), int(data['plan_id']),
-                         int(data['step_id']), data['mode'], data.get('amount'))
+        editor = save_manual_step(request.user, pk, int(data['source_id']), int(data['plan_id']),
+                                  int(data['step_id']), data.get('mode', 'unit'), data.get('amount'),
+                                  action=data.get('action', 'set'))
     except (ValueError, TypeError, KeyError) as exc:
         return JsonResponse({'error': str(exc)}, status=400)
-    return JsonResponse({'saved': True})
+    return JsonResponse({'saved': True, 'editor': editor})

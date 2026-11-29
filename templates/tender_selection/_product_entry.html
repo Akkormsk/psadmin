@@ -18,7 +18,7 @@
             <div class="ts-item-tools">{% include "tender_selection/_tz.html" with rows=item.tz_rows %}
 </div>
     {% include "tender_selection/_product_proposals.html" with proposal_groups=item.document_proposal_groups %}
-    <section class="ts-product-calculation" data-product-calculation data-source-id="{{ item.source_id }}" data-route-state="{{ item.production_route.state }}">
+    <section class="ts-product-calculation" data-product-calculation data-source-id="{{ item.source_id }}" data-route-state="{{ item.production_route.state }}" data-route-plan-id="{{ item.production_route.plan_id|default:'' }}">
       <h4>Маршрут и расчёт</h4>
       <div data-product-calculation-body>
         {% include "tender_selection/_product_route.html" with route=item.production_route %}

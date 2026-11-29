@@ -543,8 +543,6 @@ def save_route_prices(user, estimate, data):
         requirements = row.get('requirements')
         if not isinstance(requirements, dict) or not isinstance(requirements.get('production'), dict):
             continue
-        if line.requirements.get('production', {}).get('manual_plan_id'):
-            raise ValueError('Изменяйте цену в действующем маршруте товара.')
         if requirements['production'] == line.requirements.get('production'):
             continue
         from .product_financials import _cost_complete
@@ -555,8 +553,10 @@ def save_route_prices(user, estimate, data):
                       **{field + '_unit': value or Decimal('0') for field, value in values.items()}}
         complete = all(value is not None for value in values.values()) and _cost_complete(calculated)
         key = f'component-{line.component_id}' if line.component_id else f'good-{line.commercial_item_id}'
-        updates[key] = {'values': {field: str(value) if value is not None else None for field, value in values.items()},
-                                           'known': complete, 'requirements': {'production': deepcopy(production)}}
+        automatic = {'values': {field: str(value) if value is not None else None for field, value in values.items()},
+                     'known': complete, 'requirements': {'production': deepcopy(production)}}
+        subject = line.component if line.component_id else line.commercial_item
+        updates[key] = _merge_automatic_route_price(subject, automatic, line.quantity)
     if not updates:
         return estimate
     save_products(user, estimate.tender_id, product_editor(estimate.tender), route_updates=updates, route_only=True)
@@ -605,21 +605,108 @@ def working_route_snapshot_sources(tender, sources):
     return list(result.values())
 
 
-def manual_step_prices(plan, subject, quantity):
-    """Read the existing route price snapshot, never guess links to older steps."""
-    edit = (subject.provenance or {}).get('card_edit', {})
-    route = edit.get('route_price') or {}
+def _plain_route_price(route):
+    """Keep one reusable automatic snapshot without recursive manual metadata."""
+    return {key: deepcopy(route.get(key)) for key in ('values', 'known', 'basis', 'requirements')}
+
+
+def _unknown_automatic_route(route):
+    production = deepcopy((route.get('requirements') or {}).get('production') or {})
+    production.update(costs=[], totals={}, manual_prices=[])
+    production.pop('manual_plan_id', None)
+    return {'values': {}, 'known': False, 'basis': route.get('basis'),
+            'requirements': {'production': production} if production else {}}
+
+
+def _automatic_route_price(route):
+    automatic = route.get('automatic')
+    if isinstance(automatic, dict):
+        return _plain_route_price(automatic)
     production = (route.get('requirements') or {}).get('production') or {}
+    # The rejected first implementation replaced the automatic snapshot. It
+    # cannot be reconstructed from its manual total, so returning means unknown.
+    if production.get('manual_plan_id'):
+        return _unknown_automatic_route(route)
+    return _plain_route_price(route)
+
+
+def _storage_route_steps(steps):
+    """Drop presentation-only prices before a route is written to JSONField."""
+    stored = []
+    for step in steps:
+        stored.append({key: deepcopy(step[key]) for key in (
+            'id', 'process_id', 'name', 'description', 'details', 'position', 'kind'
+        ) if key in step})
+    return stored
+
+
+def _manual_price_state(route, plan, subject, quantity):
+    manual = route.get('manual') or {}
     basis = component_basis(subject) if isinstance(subject, CalculationComponent) else input_basis(subject)
-    if production.get('manual_plan_id') != plan.pk or route.get('basis') != basis:
+    if manual.get('plan_id') != plan.pk or manual.get('basis') != basis:
         return {}
-    if str(production.get('quantity')) != str(quantity.normalize()):
+    if str(manual.get('quantity')) != str(quantity.normalize()):
         return {}
-    return {str(cost['step_id']): cost for cost in production.get('costs', [])}
+    return deepcopy(manual)
+
+
+def manual_step_prices(plan, subject, quantity):
+    """Read only explicit overrides tied to the exact current plan and inputs."""
+    route = ((subject.provenance or {}).get('card_edit') or {}).get('route_price') or {}
+    manual = _manual_price_state(route, plan, subject, quantity)
+    return {str(cost['step_id']): cost for cost in manual.get('costs', [])}
+
+
+def _apply_manual_step_prices(automatic, manual, steps, quantity, history):
+    from .routes import _totals_from_costs
+
+    automatic = _plain_route_price(automatic)
+    production = deepcopy((automatic.get('requirements') or {}).get('production') or {})
+    overrides = {str(cost['step_id']): deepcopy(cost) for cost in manual.get('costs', [])}
+    automatic_costs = {}
+    for cost in production.get('costs', []):
+        automatic_costs.setdefault(str(cost.get('step_id')), []).append(deepcopy(cost))
+    costs = []
+    for step in steps:
+        key = str(step['id'])
+        if key in overrides:
+            costs.append({**overrides[key], 'process_name': step['name']})
+        else:
+            costs.extend(automatic_costs.get(key, []))
+    totals = _totals_from_costs(costs, quantity)
+    required = {str(step['id']) for step in steps}
+    priced = {str(cost.get('step_id')) for cost in costs if cost.get('amount_total') is not None}
+    production.update(route={'processes': deepcopy(steps)}, costs=costs, totals=totals,
+                      quantity=str(quantity.normalize()),
+                      manual_plan_id=manual['plan_id'], manual_prices=list(overrides.values()))
+    return {
+        'values': {'material': totals['material_unit'], 'application': '0', 'logistics': '0'},
+        'known': bool(required) and required.issubset(priced),
+        'basis': manual['basis'],
+        'requirements': {'production': production},
+        'automatic': automatic,
+        'manual': manual,
+        'price_history': history,
+    }
+
+
+def _merge_automatic_route_price(subject, automatic, quantity):
+    """Refresh the saved automatic result without replacing a valid override."""
+    stored = deepcopy(((subject.provenance or {}).get('card_edit') or {}).get('route_price') or {})
+    manual = stored.get('manual') or {}
+    basis = component_basis(subject) if isinstance(subject, CalculationComponent) else input_basis(subject)
+    steps = deepcopy((((automatic.get('requirements') or {}).get('production') or {}).get('route') or {}).get('processes') or [])
+    step_ids = {str(step.get('id')) for step in steps}
+    manual_ids = {str(cost.get('step_id')) for cost in manual.get('costs', [])}
+    valid = (manual.get('basis') == basis and str(manual.get('quantity')) == str(quantity.normalize())
+             and manual_ids and manual_ids.issubset(step_ids))
+    if valid:
+        return _apply_manual_step_prices(automatic, manual, steps, quantity, list(stored.get('price_history') or []))
+    return {**automatic, 'price_history': list(stored.get('price_history') or [])}
 
 
 @transaction.atomic
-def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount):
+def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount, *, action='set'):
     if not user.is_superuser:
         raise PermissionDenied
     tender = Tender.objects.select_for_update().get(pk=tender_id)
@@ -628,7 +715,9 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount)
     snapshot = source_route_snapshots(tender).get(source_id) or {}
     if snapshot.get('state') != 'ready' or snapshot.get('plan_id') != plan_id or snapshot.get('pending_changes'):
         raise ValueError('Маршрут изменился или не согласован. Обновите карточку.')
-    plan = ComponentRoutePlan.objects.select_for_update().select_related('commercial_item', 'component').get(pk=plan_id)
+    plan = ComponentRoutePlan.objects.select_for_update().select_related('commercial_item', 'component').filter(pk=plan_id).first()
+    if plan is None:
+        raise ValueError('Маршрут изменился или удалён. Обновите карточку.')
     good = plan.commercial_item
     if good.status != 'active' or not plan.component_id or plan.component.status != 'active':
         raise ValueError('Товар или компонент не принят.')
@@ -636,26 +725,43 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount)
     quantity = good.quantity if subject == good else subject.effective_quantity
     if quantity is None or quantity <= 0:
         raise ValueError('Неизвестно количество товара.')
-    steps = snapshot['steps']
-    if step_id not in {step['id'] for step in steps} or mode not in ('unit', 'total'):
+    snapshot_steps = snapshot['steps']
+    if step_id not in {step['id'] for step in snapshot_steps} or mode not in ('unit', 'total') or action not in ('set', 'automatic'):
         raise ValueError('Некорректный этап или способ ввода.')
-    value = _number(amount, optional=True)
+    value = _number(amount) if action == 'set' else None
     if value is not None and value != value.quantize(Decimal('0.01')):
         raise ValueError('Укажите цену с точностью до копейки.')
     from .services import _money
-    from .routes import _totals_from_costs
-    costs = manual_step_prices(plan, subject, quantity)
-    if value is None:
-        costs.pop(str(step_id), None)
+    route = deepcopy(((subject.provenance or {}).get('card_edit') or {}).get('route_price') or {})
+    automatic = _automatic_route_price(route)
+    automatic_steps = deepcopy(((((automatic.get('requirements') or {}).get('production') or {}).get('route') or {}).get('processes') or []))
+    snapshot_ids = [str(step['id']) for step in snapshot_steps]
+    steps = automatic_steps if [str(step.get('id')) for step in automatic_steps] == snapshot_ids else _storage_route_steps(snapshot_steps)
+    manual = _manual_price_state(route, plan, subject, quantity)
+    if not manual:
+        basis = component_basis(subject) if isinstance(subject, CalculationComponent) else input_basis(subject)
+        manual = {'plan_id': plan.pk, 'basis': basis, 'quantity': str(quantity.normalize()), 'costs': []}
+    costs = {str(cost['step_id']): cost for cost in manual.get('costs', [])}
+    previous = costs.get(str(step_id))
+    now = timezone.now()
+    if action == 'automatic':
+        if previous is None:
+            raise ValueError('Для этого этапа уже используется автоматическая цена.')
+        costs.pop(str(step_id))
     else:
         total = _money(value * quantity if mode == 'unit' else value)
         costs[str(step_id)] = {'step_id': step_id, 'amount_total': str(total), 'source': 'Ручной ввод',
-            'entry_mode': mode, 'entry_amount': str(value), 'actor_id': user.pk, 'at': timezone.now().isoformat()}
-    ordered = [dict(costs[str(step['id'])], process_name=step['name']) for step in steps if str(step['id']) in costs]
-    totals = _totals_from_costs(ordered, quantity)
-    production = {'stage': 'training_dialogue', 'manual_plan_id': plan.pk, 'quantity': str(quantity.normalize()),
-        'route': {'processes': steps}, 'costs': ordered, 'totals': totals}
+            'entry_mode': mode, 'entry_amount': str(value), 'actor_id': user.pk,
+            'actor_name': user.get_full_name() or user.get_username(), 'at': now.isoformat(),
+            'at_label': timezone.localtime(now).strftime('%d.%m.%Y %H:%M')}
+    manual['costs'] = [costs[str(step['id'])] for step in steps if str(step['id']) in costs]
+    history = list(route.get('price_history') or [])
+    history.append({'step_id': step_id, 'action': action, 'actor_id': user.pk,
+                    'actor_name': user.get_full_name() or user.get_username(), 'at': now.isoformat(),
+                    'previous': deepcopy(previous), 'current': deepcopy(costs.get(str(step_id)))})
+    if costs:
+        update = _apply_manual_step_prices(automatic, manual, steps, quantity, history)
+    else:
+        update = {**automatic, 'price_history': history}
     key = f'good-{good.pk}' if subject == good else f'component-{subject.pk}'
-    update = {'values': {'material': totals['material_unit'], 'application': '0', 'logistics': '0'},
-        'known': len(ordered) == len(steps), 'requirements': {'production': production}}
     return save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)

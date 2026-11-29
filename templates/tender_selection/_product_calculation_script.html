@@ -48,6 +48,7 @@
   }
   const stepPlaceholder = '{% filter escapejs %}{% include "tender_selection/_route_step_placeholder.html" %}{% endfilter %}';
   const stepMetadata = '{% filter escapejs %}{% include "tender_selection/_route_step_metadata.html" %}{% endfilter %}';
+  const manualStepControl = '{% filter escapejs %}{% include "tender_selection/_manual_step_price.html" %}{% endfilter %}';
   const priceSources = JSON.parse(document.getElementById('ts-route-price-sources').textContent);
   function stepMetadataHtml(step,result) {
     const production = result.production_steps?.[step.id];
@@ -66,7 +67,12 @@
   }
   function stepPriceHtml(step,result,slot) {
     let unit, total;
-    if(step.kind==='production'){
+    const manual=(result.manual_prices||[]).find(item=>String(item.step_id)===String(step.id));
+    if(manual){
+      total=manual.amount_total;
+      const quantity=Number(result.quantity||slot.dataset.priceQuantity||0);
+      unit=quantity?Number(total)/quantity:null;
+    }else if(step.kind==='production'){
       const price=result.production_steps?.[step.id];
       if(!price?.error){unit=price?.unit_cost;total=price?.total_cost;}
     }else if(step.kind==='catalog'){
@@ -76,7 +82,26 @@
     function known(value){return value!=null && String(value).trim()!=='' && Number.isFinite(Number(String(value).replace(',','.')));}
     const amount=known(total)?money(Number(String(total).replace(',','.'))):'—';
     const perUnit=known(unit)?money(Number(String(unit).replace(',','.'))):'—';
-    return `<span class="ts-route-step-price"><small data-route-price-label>${stepPriceLabel(slot)}</small><strong>${amount}</strong><small>${perUnit} / ед.</small></span>`;
+    return `<span class="ts-route-step-price"><small data-route-price-label>${manual?'Вручную':stepPriceLabel(slot)}</small><strong>${amount}</strong><small>${perUnit} / ед.</small></span>`;
+  }
+  function manualStepHtml(step,result,line,slot) {
+    const holder=document.createElement('div');holder.innerHTML=manualStepControl;
+    const control=holder.querySelector('[data-manual-step-control]');
+    const manual=(result.manual_prices||[]).find(item=>String(item.step_id)===String(step.id));
+    control.dataset.priceQuantity=String(line.quantity||'');
+    const form=control.querySelector('[data-manual-step-price]');
+    form.elements.source_id.value=slot.dataset.sourceId;
+    form.elements.plan_id.value=slot.dataset.routePlanId;
+    form.elements.step_id.value=step.id;
+    form.elements.mode.value=manual?.entry_mode||'unit';
+    form.elements.amount.value=manual?.entry_amount||'';
+    control.querySelector('[data-return-automatic]').hidden=!manual;
+    const meta=control.querySelector('[data-manual-step-meta]');
+    meta.hidden=!manual;
+    meta.textContent=manual?`Изменено вручную · ${manual.actor_name||'пользователь'} · ${manual.at_label||''}`:'';
+    control.querySelector('[data-open-manual-price] span').textContent=manual?'Изменить цену':'Указать цену вручную';
+    control.querySelectorAll('[data-manual-price-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.manualPriceMode===(manual?.entry_mode||'unit'))));
+    return control.outerHTML;
   }
   function operationsHtml(result,line,editable,slot) {
     if (result.stage === 'production_classification') return productionClassificationHtml(result);
@@ -94,7 +119,7 @@
       const lab = step.kind === 'catalog' ? `<a class="training-cascade-link" href="{% url 'cascade_lab' %}?session_id=${encodeURIComponent(result.session_id)}" target="_blank" rel="noopener">Настроить каскад ↗</a>` : '';
       const pricing = step.kind === 'production' && step.process_id ? productionPriceHtml(step,result) : '';
       const placeholder=!catalog&&!pricing?stepPlaceholder:'';
-      return `<li><details class="training-route__step" data-step-id="${escapeHtml(step.id || `saved-step-${index}`)}"><summary><b>${index+1}</b><span class="ts-route-step-name">${escapeHtml(step.name)}</span>${stepPriceHtml(step,result,slot)}</summary><div class="training-route__step-body">${(step.details||[]).map(text=>`<p>${escapeHtml(text)}</p>`).join('')}${stepMetadataHtml(step,result)}${catalog}${lab}${pricing}${placeholder}</div></details></li>`;
+      return `<li><details class="training-route__step" data-step-id="${escapeHtml(step.id || `saved-step-${index}`)}"><summary><b>${index+1}</b><span class="ts-route-step-name">${escapeHtml(step.name)}</span>${stepPriceHtml(step,result,slot)}</summary><div class="training-route__step-body">${(step.details||[]).map(text=>`<p>${escapeHtml(text)}</p>`).join('')}${stepMetadataHtml(step,result)}${catalog}${lab}${pricing}${placeholder}${editable?manualStepHtml(step,result,line,slot):''}</div></details></li>`;
     }).join('') + '</ol>' + (result.costs?.length ? `<div class="training-dialogue__costs"><header>Рассчитанная часть стоимости</header>${result.costs.map(cost=>`<div class="training-cost-row"><span><b>${escapeHtml(cost.process_name||cost.name)}</b>${trainingCostTraceHtml(cost)}</span><strong>${cost.amount_total == null?'—':money(cost.amount_total)}</strong></div>`).join('')}</div>` : '');
   }
   function draw(editor) {
@@ -162,7 +187,7 @@
     const estimate=savedEstimate(slot);
     // Exact saved source identity only: similarly named goods must never share a calculation.
     const matches=estimate?.lines.filter(line=>String(line.requirements?.source_item_id)===slot.dataset.sourceId) || [];
-    if(matches.length!==1||!matches[0].requirements?.production||matches[0].requirements.production.manual_plan_id||slot.querySelector('[data-manual-step-price]'))return;
+    if(matches.length!==1||!matches[0].requirements?.production)return;
     const editor={slot,estimate,line:matches[0],busy:false};editors.set(slot,editor);draw(editor);
   }
   document.addEventListener('ps-product-selected',event=>mount(event.detail.content));

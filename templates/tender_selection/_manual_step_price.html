@@ -1,0 +1,22 @@
+<div class="ts-manual-step" data-manual-step-control data-price-quantity="{{ step.price_quantity|default:'' }}">
+  <div class="ts-manual-step__actions" data-manual-step-actions>
+    <small data-manual-step-meta{% if not step.manual_price %} hidden{% endif %}>{% if step.manual_price %}Изменено вручную · {{ step.manual_price.actor_name }} · {{ step.manual_price.at_label }}{% endif %}</small>
+    <button type="button" class="ts-quiet" data-return-automatic{% if not step.manual_price %} hidden{% endif %}>Вернуться к автоматической</button>
+    <button type="button" class="ts-quiet" data-open-manual-price>✎ <span>{% if step.manual_price %}Изменить цену{% else %}Указать цену вручную{% endif %}</span></button>
+  </div>
+  <form class="ts-manual-step__editor" data-manual-step-price action="{% url 'tender_selection:save_manual_step' tender.pk %}" method="post" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set">
+    <input type="hidden" name="source_id" value="{{ route.source_item_id }}">
+    <input type="hidden" name="plan_id" value="{{ route.plan_id }}">
+    <input type="hidden" name="step_id" value="{{ step.id }}">
+    <input type="hidden" name="mode" value="{{ step.manual_price.entry_mode|default:'unit' }}">
+    <div class="ts-manual-step__head"><strong>Цена этапа</strong><div class="ts-manual-step__segment" aria-label="Способ ввода цены"><button type="button" data-manual-price-mode="unit" aria-pressed="{% if step.manual_price.entry_mode == 'total' %}false{% else %}true{% endif %}">За единицу</button><button type="button" data-manual-price-mode="total" aria-pressed="{% if step.manual_price.entry_mode == 'total' %}true{% else %}false{% endif %}">За тираж</button></div></div>
+    <div class="ts-manual-step__fields">
+      <label><span data-manual-price-label>Цена за единицу</span><span class="ts-manual-step__input"><input name="amount" inputmode="decimal" value="{{ step.manual_price.entry_amount|default_if_none:'' }}" autocomplete="off" required><span>₽</span></span></label>
+      <div class="ts-manual-step__preview"><span data-manual-preview-label>За весь тираж</span><strong data-manual-preview>—</strong></div>
+    </div>
+    <p class="form-error" data-manual-price-error role="alert"></p>
+    <div class="ts-manual-step__buttons"><button type="button" class="button-secondary" data-cancel-manual-price>Отмена</button><button type="submit" class="button-success">Сохранить</button></div>
+  </form>
+</div>

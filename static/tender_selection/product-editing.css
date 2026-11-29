@@ -23,3 +23,13 @@
 .ts-product-unit-field select.ts-product-unit-select{color:transparent;text-shadow:none}
 .ts-product-unit-field select.ts-product-unit-select option{color:var(--ink);background:var(--surface)}
 .ts-product-unit-short{position:absolute;left:8px;right:22px;top:50%;transform:translateY(-50%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;color:var(--ink);font-size:13px;line-height:1.2}
+
+.ts-manual-step{margin-top:12px;padding-top:10px;border-top:1px solid var(--separator)}
+.ts-manual-step__actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}.ts-manual-step__actions small{color:var(--ink-3)}.ts-manual-step__actions .ts-quiet{min-height:30px;padding:4px 7px;color:var(--ink-3)}
+.ts-manual-step__editor{display:grid;gap:11px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}.ts-manual-step__editor[hidden]{display:none}
+.ts-manual-step__head{display:flex;justify-content:space-between;align-items:center;gap:10px}.ts-manual-step__head strong{font-size:14px}
+.ts-manual-step__segment{display:inline-grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:9px;background:var(--tint-neutral)}.ts-manual-step__segment button{min-height:30px;padding:5px 10px;border:0;border-radius:7px;background:transparent;color:var(--ink-2)}.ts-manual-step__segment button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.ts-manual-step__fields{display:grid;grid-template-columns:minmax(180px,1fr) minmax(230px,1.2fr);gap:12px;align-items:end}.ts-manual-step__fields label{display:grid;gap:5px;color:var(--ink-3);font-size:12px}.ts-manual-step__input{position:relative}.ts-manual-step__input input{width:100%;min-height:40px;padding:8px 34px 8px 10px;border:1px solid var(--field-border);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:16px}.ts-manual-step__input>span{position:absolute;right:11px;top:10px;color:var(--ink-3)}
+.ts-manual-step__preview{min-height:40px;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 10px;border-radius:8px;background:var(--tint-neutral)}.ts-manual-step__preview span{color:var(--ink-3);font-size:12px}.ts-manual-step__preview strong{text-align:right;font-size:14px}
+.ts-manual-step__editor .form-error{min-height:16px;margin:0}.ts-manual-step__buttons{display:flex;justify-content:flex-end;gap:8px}.ts-manual-step__buttons button{min-height:34px;padding:6px 12px}
+@media(max-width:620px){.ts-manual-step__head{align-items:flex-start;flex-direction:column}.ts-manual-step__fields{grid-template-columns:1fr}.ts-manual-step__buttons,.ts-manual-step__actions{justify-content:flex-start}}

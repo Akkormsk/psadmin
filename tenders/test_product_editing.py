@@ -261,3 +261,77 @@ class ProductEditingTests(TestCase):
         self.assertIn(source_route_snapshots(self.tender)[self.source.pk]['state'], ('ready', 'needs_review'))
         self.source.refresh_from_db()
         self.assertEqual(self.source.quantity, 100)
+
+    def test_manual_step_price_preserves_other_steps_and_latest_automatic_result(self):
+        import json
+        from django.urls import reverse
+        from .models import ProcessDefinition, TenderComputeJob
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        from .product_editing import save_manual_step, save_route_prices
+
+        self.save(product_editor(self.tender))
+        first = ProcessDefinition.objects.create(name='Печать', role=ProcessDefinition.ROLE_PRODUCTION)
+        second = ProcessDefinition.objects.create(name='Монтаж', role=ProcessDefinition.ROLE_PRODUCTION)
+
+        class Router:
+            def route(router, *, items, **kwargs):
+                return [RouteDecision(item.pk, (first.pk, second.pk), Decimal('0.9'), {}) for item in items]
+
+        job = TenderComputeJob.objects.create(tender=self.tender)
+        route_tender_batch(job, Router())
+        job.status = TenderComputeJob.Status.READY
+        job.save(update_fields=['status'])
+        snapshot = source_route_snapshots(self.tender)[self.source.pk]
+        steps = snapshot['steps']
+        costs = [
+            {'step_id': steps[0]['id'], 'process_name': steps[0]['name'], 'amount_total': '1000', 'source': 'Автоматически'},
+            {'step_id': steps[1]['id'], 'process_name': steps[1]['name'], 'amount_total': '2000', 'source': 'Автоматически'},
+        ]
+        production = {'stage': 'training_dialogue', 'route': {'processes': steps}, 'costs': costs,
+                      'production_steps': {
+                          str(steps[0]['id']): {'unit_cost': '10', 'total_cost': '1000', 'counterparty_name': 'Типография'},
+                          str(steps[1]['id']): {'unit_cost': '20', 'total_cost': '2000', 'counterparty_name': 'Монтажники'},
+                      },
+                      'totals': {'material_unit': '30', 'application_unit': '0', 'logistics_unit': '0'}}
+        save_products(self.user, self.tender.pk, product_editor(self.tender), route_updates={
+            f'good-{self.good.pk}': {'values': {'material': '30', 'application': '0', 'logistics': '0'},
+                                     'known': True, 'requirements': {'production': production}},
+        }, route_only=True)
+        snapshot = source_route_snapshots(self.tender)[self.source.pk]
+        self.assertEqual(snapshot['state'], 'ready', snapshot)
+
+        save_manual_step(self.user, self.tender.pk, self.source.pk, snapshot['plan_id'],
+                         steps[0]['id'], 'unit', '15')
+        line = self.tender.estimates.get().lines.get()
+        effective = line.requirements['production']
+        self.assertEqual([cost['amount_total'] for cost in effective['costs']], ['1500.00', '2000'])
+        self.assertEqual(effective['totals']['cost_total'], '3500.00')
+        self.assertEqual(effective['manual_prices'][0]['actor_name'], 'editor')
+
+        refreshed = deepcopy(production)
+        refreshed['costs'][1]['amount_total'] = '3000'
+        refreshed['production_steps'][str(steps[1]['id'])]['unit_cost'] = '30'
+        refreshed['production_steps'][str(steps[1]['id'])]['total_cost'] = '3000'
+        refreshed['totals']['material_unit'] = '40'
+        posted = {'id': line.pk, 'name': line.name, 'quantity': str(line.quantity),
+                  'nmck_unit': str(line.nmck_unit), 'group_key': '', 'group_name': '',
+                  'requirements': {'production': refreshed}}
+        save_route_prices(self.user, self.tender.estimates.get(), {'lines_json': json.dumps([posted])})
+        effective = self.tender.estimates.get().lines.get().requirements['production']
+        self.assertEqual([cost['amount_total'] for cost in effective['costs']], ['1500.00', '3000'])
+
+        self.client.force_login(self.user)
+        card = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]),
+                               {'analysis_snapshot': '1', 'full_card': '1'}, secure=True)
+        self.assertEqual(card.status_code, 200)
+        self.assertContains(card, 'data-manual-step-price')
+        self.assertContains(card, 'Изменено вручную')
+        response = self.client.post(reverse('tender_selection:save_manual_step', args=[self.tender.pk]), {
+            'source_id': self.source.pk, 'plan_id': snapshot['plan_id'], 'step_id': steps[0]['id'],
+            'mode': 'unit', 'action': 'automatic',
+        }, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['saved'], True)
+        automatic = self.tender.estimates.get().lines.get().requirements['production']
+        self.assertNotIn('manual_plan_id', automatic)
+        self.assertEqual([cost['amount_total'] for cost in automatic['costs']], ['1000', '3000'])

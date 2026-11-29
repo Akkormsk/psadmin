@@ -2907,7 +2907,7 @@ def source_route_snapshots(tender, sources=None):
                     if price:
                         step['manual_price'] = price
                         step['price_unit'] = str(Decimal(price['amount_total']) / quantity)
-                    step['price_quantity'] = quantity
+                    step['price_quantity'] = str(quantity.normalize())
         interaction = interactions.get(source.pk)
         from django.urls import reverse
         choice = {"question": interaction.question, "selected": plan.metadata.get("selected_choice", ""), "options": interaction.possible_answers.get("options", []), "url": reverse("tender_selection:owner_interaction_answer", args=[tender.pk, interaction.pk])} if interaction and current else None
