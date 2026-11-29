@@ -81,7 +81,7 @@ async function tsRefreshProductSnapshot({editorData=null,sourceId='',stepId=''}=
   document.addEventListener('click',event=>{if(!dirty()||!event.target.closest('a[href],[role="tab"],[data-workspace-close]'))return;if(!window.psConfirmProductLeave()){event.preventDefault();event.stopImmediatePropagation()}else cancel()},true);
 })();
 
-function tsManualPriceNumber(form){const value=Number(String(form.elements.amount.value).trim().replace(/\s/g,'').replace(',','.'));return Number.isFinite(value)&&value>=0?value:null}
+function tsManualPriceNumber(form){const raw=String(form.elements.amount.value).trim().replace(/\s/g,'').replace(',','.');if(!raw)return null;const value=Number(raw);return Number.isFinite(value)&&value>=0?value:null}
 function tsUpdateManualPricePreview(form){
   const mode=form.elements.mode.value,quantity=Number(form.closest('[data-manual-step-control]').dataset.priceQuantity||0),value=tsManualPriceNumber(form);
   form.querySelector('[data-manual-price-label]').textContent=mode==='unit'?'Цена за единицу':'Цена за весь тираж';
