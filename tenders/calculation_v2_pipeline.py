@@ -2839,6 +2839,10 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
                           "input_snapshot": {"name": item.name, "quantity": str(item.effective_quantity), "requirements": item.requirements, "input_fingerprint": fingerprints[item.pk]}},
             )
             plan = plans.get(item.pk)
+            if item.pk not in cached_ids and plan and not effective.process_ids and plan.steps.exists():
+                # Failed refresh never replaces a usable route or its prices.
+                plan.status = "stale"
+                plan.save(update_fields=["status", "updated_at"])
             if item.pk not in cached_ids and (plan is None or effective.process_ids):
                 metadata = {**effective.rationale, "input_fingerprint": fingerprints[item.pk],
                     "working_input_fingerprint": fingerprints[item.pk], "confidence": str(effective.confidence or 0),
@@ -2943,12 +2947,32 @@ def source_route_snapshots(tender, sources=None):
             subject = plan.commercial_item if plan.commercial_item.structure == TenderCommercialItem.Structure.SIMPLE else plan.component
             quantity = source.quantity
             if quantity is not None and quantity > 0:
+                from .models import StageCounterpartyLink
                 prices = manual_step_prices(plan, subject, quantity)
+                saved = ((subject.provenance or {}).get('card_edit') or {}).get('route_price') or {}
+                production = (saved.get('requirements') or {}).get('production') or {}
+                source_labels = dict(StageCounterpartyLink.PRICE_SOURCE_CHOICES)
+                totals = {}
+                for cost in production.get('costs') or []:
+                    if cost.get('amount_total') is not None:
+                        key = str(cost.get('step_id'))
+                        totals[key] = totals.get(key, Decimal('0')) + Decimal(str(cost['amount_total']))
                 for step in steps:
-                    price = prices.get(str(step['id']))
+                    key = str(step['id'])
+                    price = prices.get(key)
+                    automatic = (production.get('production_steps') or {}).get(key) or {}
+                    selected = ((production.get('catalog_steps') or {}).get(key) or {}).get('catalog_selection') or {}
+                    step['executor_name'] = automatic.get('counterparty_name') or selected.get('supplier_name') or selected.get('supplier_code') or ''
+                    source_type = automatic.get('price_source_type') or (StageCounterpartyLink.SOURCE_CATALOG_API if selected else '')
+                    step['price_source_label'] = source_labels.get(source_type, '')
+                    amount = totals.get(key)
                     if price:
                         step['manual_price'] = price
-                        step['price_unit'] = str(Decimal(price['amount_total']) / quantity)
+                        amount = Decimal(price['amount_total'])
+                        step['price_source_label'] = 'Ручной ввод'
+                    if amount is not None:
+                        step['price_total'] = str(amount)
+                        step['price_unit'] = str(amount / quantity)
                     step['price_quantity'] = format(quantity.normalize(), 'f')
                     step['price_unit_label'] = source.unit
         interaction = interactions.get(source.pk)

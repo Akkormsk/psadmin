@@ -175,8 +175,8 @@ class ProductWorkspaceTests(SimpleTestCase):
         snapshot_script = (root / 'static/tender_selection/product-editing.js').read_text()
         self.assertIn("event.target.closest('.training-route__steps > li > details.training-route__step > summary')", script)
         self.assertIn("if (step !== selected) step.open = false", script)
-        self.assertIn("const openStep = body.querySelector('[data-step-id][open]')", calculation_script)
-        self.assertIn("step.open=step.dataset.stepId===openStep", calculation_script)
+        detail = (root / 'templates/tender_selection/detail.html').read_text()
+        self.assertNotIn('{% include "tender_selection/_product_calculation_script.html" %}', detail)
         self.assertIn("const openStep=stepId?String(stepId):current.querySelector('[data-step-id][open]')", snapshot_script)
 
     def test_manual_price_post_reads_form_action_attribute(self):
@@ -244,3 +244,18 @@ class ProductWorkspaceTests(SimpleTestCase):
                     self.assertNotIn('0,00', html)
                 elif total == 0:
                     self.assertEqual(html.count('0,00'), 2)
+
+    def test_working_route_never_renders_legacy_apply_or_assumptions(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        detail = (root / 'templates/tender_selection/detail.html').read_text()
+        self.assertNotIn('{% include "tender_selection/_product_calculation_script.html" %}', detail)
+        route = {'state': 'ready', 'plan_id': 1, 'assumption': 'Уточняется материал', 'steps': [
+            {'id': 1, 'position': 1, 'name': 'Печать', 'price_total': '100', 'price_unit': '1',
+             'executor_name': 'Типография', 'price_source_label': 'Ручной ввод'}]}
+        html = render_to_string('tender_selection/_product_route.html', {'route': route})
+        self.assertIn('Типография', html)
+        self.assertIn('100', html)
+        self.assertNotIn('Применить себестоимость', html)
+        self.assertNotIn('Допущение маршрута</summary>', html)
+        self.assertIn('Уточняется материал', html)

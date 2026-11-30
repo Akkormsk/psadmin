@@ -817,8 +817,6 @@ def reconcile_working_route_prices(plan, component, removed):
     history = list(stored.get('price_history') or [])
     if lost:
         history.append({'action': 'route_removed_steps', 'previous': lost, 'at': timezone.now().isoformat()})
-        plan.metadata['price_warning'] = 'Из маршрута исключены этапы с сохранёнными ценами.'
-        plan.save(update_fields=['metadata', 'updated_at'])
     manual = _manual_price_state(stored, plan, subject, quantity)
     update = _apply_manual_step_prices(automatic, manual, steps, quantity, history) if manual.get('costs') else {**automatic, 'price_history': history}
     subject.provenance['card_edit']['route_price'] = update

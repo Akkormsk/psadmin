@@ -12,8 +12,8 @@ async function tsRefreshProductSnapshot({editorData=null,sourceId='',stepId=''}=
   if(editorData){const badge=document.querySelector('[data-card-refresh="tab-badge-products"] .ts-tab-badge');if(badge)badge.textContent=`${editorData.items.length} поз.`}
   document.dispatchEvent(new CustomEvent('ps-card-snapshot',{detail:{document:snapshot}}));
   await Promise.resolve();
-  if(openStep){const details=block.querySelector(`[data-step-id="${CSS.escape(openStep)}"]`);if(details)details.open=true}
   if(sourceId){const target=block.querySelector(`#product-source-${CSS.escape(String(sourceId))}`);target?.querySelector('[data-product-select]')?.click()}
+  if(openStep){const details=block.querySelector(`[data-step-id="${CSS.escape(openStep)}"]`);if(details)details.open=true}
   panel.scrollTop=panelScroll;window.scrollTo({top:windowScroll});
   return {snapshot,block};
 }

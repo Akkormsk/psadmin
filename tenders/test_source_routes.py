@@ -76,6 +76,11 @@ class SourceRouteTests(TestCase):
         self.assertEqual(list(plan.steps.values_list('pk', 'process_id')), previous_steps)
         from .calculation_v2_pipeline import source_route_snapshots
         self.assertEqual(source_route_snapshots(self.tender)[self.source.pk]['state'], 'stale')
+        self.router.route.side_effect = lambda **kwargs: [RouteDecision(item.pk, (self.stage.pk,), Decimal('.9'), {}) for item in kwargs['items']]
+        self.run_route()
+        self.assertEqual(ComponentRoutePlan.objects.count(), 1)
+        self.assertEqual(list(plan.steps.values_list('pk', 'process_id')), previous_steps)
+        self.assertEqual(source_route_snapshots(self.tender)[self.source.pk]['state'], 'ready')
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True,
         CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {
