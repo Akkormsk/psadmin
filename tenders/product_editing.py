@@ -727,7 +727,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     snapshot = source_route_snapshots(tender).get(source_id) or {}
     if not snapshot.get('steps') or snapshot.get('plan_id') != plan_id:
         raise ValueError('Маршрут изменился или не согласован. Обновите карточку.')
-    plan = ComponentRoutePlan.objects.select_for_update().select_related('commercial_item', 'component').filter(pk=plan_id).first()
+    plan = ComponentRoutePlan.objects.select_for_update(of=('self',)).select_related('commercial_item', 'component').filter(pk=plan_id).first()
     if plan is None:
         raise ValueError('Маршрут изменился или удалён. Обновите карточку.')
     good = plan.commercial_item
