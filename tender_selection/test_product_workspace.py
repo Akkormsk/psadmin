@@ -259,3 +259,15 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertNotIn('Применить себестоимость', html)
         self.assertNotIn('Допущение маршрута</summary>', html)
         self.assertIn('Уточняется материал', html)
+
+    def test_historical_removed_price_warning_does_not_pollute_working_route(self):
+        warning = 'Из маршрута исключены этапы с сохранёнными ценами.'
+        route = {'state': 'stale', 'price_warning': warning, 'steps': [
+            {'id': 1, 'position': 1, 'name': 'Закупка', 'price_total': '12000.01', 'price_unit': '120'},
+            {'id': 2, 'position': 2, 'name': 'Тиснение', 'price_total': '2000', 'price_unit': '20'}]}
+        html = render_to_string('tender_selection/_product_route.html', {'route': route})
+        self.assertNotIn(warning, html)
+        self.assertIn('Маршрут нужно проверить', html)
+        self.assertEqual(html.count('class="training-route__step"'), 2)
+        self.assertIn('Закупка', html)
+        self.assertIn('Тиснение', html)
