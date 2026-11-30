@@ -102,9 +102,22 @@ class ProductFinancialsTests(SimpleTestCase):
         present_product_financials([item], [], self.workspace([self.line(42, 30)]), self.estimate())
         context = {'finance': item['finance'], 'finance_key': item['finance_key'], 'finance_view': 'row'}
         html = render_to_string('tender_selection/_product_financials.html', context)
+        labels = ['data-label="НМЦК"', 'data-label="РРЦ"', 'data-label="Себестоимость"', 'data-label="Прибыль*"']
+        self.assertEqual([html.index(label) for label in labels], sorted(html.index(label) for label in labels))
+        self.assertEqual([cell['label'] for cell in item['finance']['cells']],
+                         ['НМЦК', 'РРЦ', 'Себестоимость', 'Прибыль*'])
         self.assertLess(html.index('300,00'), html.index('30,00'))
         self.assertIn('500,00', html)
         self.assertIn('50,00', html)
+        from pathlib import Path
+        columns = (Path(__file__).resolve().parents[1] / 'templates/tender_selection/_analysis_result.html').read_text()
+        self.assertLess(columns.index('<span>НМЦК, ₽'), columns.index('<span>РРЦ</span>'))
+        self.assertLess(columns.index('<span>РРЦ</span>'), columns.index('<span>Себестоимость</span>'))
+        self.assertLess(columns.index('<span>Себестоимость</span>'), columns.index('<span>Прибыль*</span>'))
+        empty_html = render_to_string('tender_selection/_product_financials.html', {
+            'finance': {'cells': []}, 'finance_key': 'empty', 'finance_view': 'row'})
+        self.assertEqual([empty_html.index(label) for label in labels],
+                         sorted(empty_html.index(label) for label in labels))
         context['finance_view'] = 'footer'
         html = render_to_string('tender_selection/_product_financials.html', context)
         self.assertIn('Себестоимость товара', html)

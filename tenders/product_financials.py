@@ -7,8 +7,8 @@ from .services import _parse_document_decimal, calculate_tender
 COST_FIELDS = ('material_unit', 'application_unit', 'logistics_unit')
 COLUMN_DEFINITIONS = (
     ('НМЦК', 'nmck_total', 'nmck_unit'),
-    ('Себестоимость', 'purchase_total', 'purchase_unit'),
     ('РРЦ', 'rrp_total', 'rrp_unit'),
+    ('Себестоимость', 'purchase_total', 'purchase_unit'),
     ('Прибыль*', 'profit', 'profit_unit'),
 )
 STATE_LABELS = {

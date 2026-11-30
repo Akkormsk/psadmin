@@ -1,8 +1,7 @@
 async function tsRefreshProductSnapshot({editorData=null,sourceId='',stepId=''}={}) {
   const panel=document.querySelector('#ts-panel-products'),current=panel?.querySelector('[data-analysis-result]');
   if(!panel||!current)throw new Error('Не удалось найти вкладку товаров. Обновите карточку.');
-  const openSteps=new Set([...current.querySelectorAll('[data-step-id][open]')].map(node=>node.dataset.stepId));
-  if(stepId)openSteps.add(String(stepId));
+  const openStep=stepId?String(stepId):current.querySelector('[data-step-id][open]')?.dataset.stepId||'';
   const panelScroll=panel.scrollTop,windowScroll=window.scrollY;
   const url=new URL(location.href);url.searchParams.set('analysis_snapshot','1');url.searchParams.delete('full_card');
   const fresh=await fetch(url,{cache:'no-store'});
@@ -13,7 +12,7 @@ async function tsRefreshProductSnapshot({editorData=null,sourceId='',stepId=''}=
   if(editorData){const badge=document.querySelector('[data-card-refresh="tab-badge-products"] .ts-tab-badge');if(badge)badge.textContent=`${editorData.items.length} поз.`}
   document.dispatchEvent(new CustomEvent('ps-card-snapshot',{detail:{document:snapshot}}));
   await Promise.resolve();
-  openSteps.forEach(id=>{const details=block.querySelector(`[data-step-id="${CSS.escape(id)}"]`);if(details)details.open=true});
+  if(openStep){const details=block.querySelector(`[data-step-id="${CSS.escape(openStep)}"]`);if(details)details.open=true}
   if(sourceId){const target=block.querySelector(`#product-source-${CSS.escape(String(sourceId))}`);target?.querySelector('[data-product-select]')?.click()}
   panel.scrollTop=panelScroll;window.scrollTo({top:windowScroll});
   return {snapshot,block};

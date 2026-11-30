@@ -5,7 +5,7 @@
   {% else %}
   <span class="ts-finance-values">
     {% if finance.cells %}{% for cell in finance.cells %}<span class="ts-finance-cell{% if cell.profit %} ts-finance-cell--profit{% endif %}{% if cell.total is not None %} is-known{% endif %}{% if cell.total < 0 %} is-negative{% endif %}" data-label="{{ cell.label }}"><b>{{ cell.total|rub_precise }}</b>{% if cell.unit is not None %}<small>{{ cell.unit|rub_precise }} / ед.</small>{% endif %}</span>{% endfor %}{% else %}
-    <span class="ts-finance-cell" data-label="НМЦК"><b>—</b></span><span class="ts-finance-cell" data-label="Себестоимость"><b>—</b></span><span class="ts-finance-cell" data-label="РРЦ"><b>—</b></span><span class="ts-finance-cell" data-label="Прибыль*"><b>—</b></span>
+    <span class="ts-finance-cell" data-label="НМЦК"><b>—</b></span><span class="ts-finance-cell" data-label="РРЦ"><b>—</b></span><span class="ts-finance-cell" data-label="Себестоимость"><b>—</b></span><span class="ts-finance-cell" data-label="Прибыль*"><b>—</b></span>
     {% endif %}
   </span>
   {% endif %}

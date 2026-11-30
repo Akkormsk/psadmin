@@ -32,6 +32,15 @@
     if (focus) content.querySelector('[data-product-close]').focus({preventScroll:true});
   }
   document.addEventListener('click', event => {
+    const summary = event.target.closest('.training-route__steps > li > details.training-route__step > summary');
+    if (!summary) return;
+    const selected = summary.parentElement;
+    const steps = selected.closest('[data-route-steps]');
+    steps.querySelectorAll('.training-route__step[open]').forEach(step => {
+      if (step !== selected) step.open = false;
+    });
+  });
+  document.addEventListener('click', event => {
     const indicator = event.target.closest('[data-regime-indicator]');
     document.querySelectorAll('[data-regime-indicator].is-open').forEach(node=>{
       if(node!==indicator)node.classList.remove('is-open');
@@ -89,7 +98,14 @@
       if(!fresh){
         node.dataset.financeState='stale';
         const status=node.querySelector('.ts-finance-status');
-        if(status)status.textContent='Состав изменился';
+        if(status){
+          const message='Товар не найден в обновлённой финансовой сводке; суммы могут быть устаревшими.';
+          status.textContent='ⓘ';
+          status.title=message;
+          status.setAttribute('aria-label',message);
+          status.setAttribute('role','img');
+          status.setAttribute('tabindex','0');
+        }
         return;
       }
       node.innerHTML=fresh.innerHTML;

@@ -1,6 +1,6 @@
 {% load tender_selection_extras %}
 {% include 'tender_selection/_product_route_status.html' %}
-{% if route.steps %}<ol class="training-route__steps">
+{% if route.steps %}<ol class="training-route__steps" data-route-steps>
 {% for step in route.steps %}
   <li><details class="training-route__step" data-step-id="{{ step.id }}">
     <summary><b>{{ step.position }}</b><span class="ts-route-step-name">{{ step.name }}</span><span class="ts-route-step-price"><small>{% if step.manual_price %}Вручную{% endif %}</small><strong>{% if step.manual_price %}{{ step.manual_price.amount_total|rub_precise }}{% else %}—{% endif %}</strong><small>{% if step.manual_price %}{{ step.price_unit|rub_precise }}{% else %}—{% endif %} / ед.</small></span></summary>
