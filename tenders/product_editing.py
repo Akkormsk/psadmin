@@ -501,6 +501,9 @@ def apply_working_products(tender, items, routes):
         item.update(commercial_id=good.pk, name=good.display_name, name_parts=[], quantity=good.quantity, unit=good.unit,
                     group_key=None, parent_display_name='', components=[], components_detail=[])
         item['source_id'] = source.pk if source else None
+        # Working price is authoritative for the working display, not source evidence.
+        price = _number(good.provenance['card_edit'].get('nmck'), optional=True)
+        item.update(price=price, sum=price * good.quantity if price is not None and good.quantity is not None else None)
         item.setdefault('national_regime', annotation())
         item['characteristics'] = [characteristic_display(row) for row in good.requirements.get('characteristics', [])]
         item['production_route'] = routes.get(source.pk) if source else None

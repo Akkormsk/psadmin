@@ -214,13 +214,14 @@ class ProductWorkspaceTests(SimpleTestCase):
         for state, message in (
             ('stale', 'Маршрут нужно проверить'),
             ('building', 'Маршрут строится'),
-            ('ready', 'Допущение маршрута'),
+            ('ready', 'Материал требует уточнения'),
         ):
             with self.subTest(state=state):
                 html = render_to_string('tender_selection/_product_route.html', {'route': {
                     'state': state, 'assumption': 'Материал требует уточнения', 'steps': [
                         {'id': 1, 'position': 1, 'name': 'Печать'}]}})
                 self.assertIn(message, html)
+                self.assertNotIn('Допущение маршрута</summary>', html)
                 self.assertIn('data-product-route-context', html)
                 self.assertIn('data-route-executor>Не выбран', html)
                 self.assertIn('data-route-price-source>Не задан', html)

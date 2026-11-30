@@ -61,7 +61,7 @@ class ProductFinancialsTests(SimpleTestCase):
             item = {'source_id': 42, 'quantity': 10, 'sum': 1000}
             present_product_financials([item], [], self.workspace([self.line(42, 20)], state), self.estimate())
             self.assertIsNone(item['finance']['profit'])
-            self.assertIsNone(item['finance']['rrp_total'])
+            self.assertEqual(item['finance']['rrp_total'], Decimal('800'))
         item = {'source_id': 42, 'quantity': 10}
         present_product_financials([item], [], self.workspace([self.line(42, 20), self.line(42, 30)]), self.estimate())
         self.assertIsNone(item['finance']['purchase_total'])
@@ -143,3 +143,52 @@ class ProductFinancialsTests(SimpleTestCase):
         item.update(sum='0', price='0', quantity='0')
         present_product_financials([item], [], None, None)
         self.assertEqual(item['finance']['nmck_total'], Decimal('0'))
+
+    def test_rrp_before_first_cost_without_creating_estimate(self):
+        item = {'source_id': 42, 'quantity': 10, 'sum': 1000, 'price': 100}
+        totals = present_product_financials([item], [], None, None, 1000, default_reduction=Decimal('30'))
+        self.assertEqual(item['finance']['rrp_total'], Decimal('700'))
+        self.assertEqual(item['finance']['rrp_unit'], Decimal('70'))
+        self.assertEqual(totals['rrp_total'], Decimal('700'))
+        self.assertIsNone(item['finance']['purchase_total'])
+        self.assertIsNone(item['finance']['profit'])
+
+    def test_known_zero_and_unknown_steps_are_distinct_in_group(self):
+        children = [{'source_id': source, 'quantity': 10} for source in (42, 43)]
+        quote = {'source_item_id': 11, 'member_source_ids': [42, 43], 'quantity': '10',
+                 'unit': 'набор', 'price': '100', 'sum': '1000', 'component_quantity': '10'}
+        lines = [self.line(source, cost, nmck_unit='0', group_key='source-11',
+            requirements={'source_item_id': source, 'source_group': quote,
+                          'card_edit': {'mode': 'route', 'known': True, 'nmck_known': True},
+                          'production': {'costs': [{'step_id': source, 'amount_total': str(cost*10)}]}})
+                 for source, cost in ((42, 0), (43, 20))]
+        group = {'key': 11, 'items': children, 'original': {'quantity': 10, 'price': 100, 'sum': 1000}}
+        totals = present_product_financials(children, [group], self.workspace(lines), self.estimate())
+        self.assertEqual(children[0]['finance']['purchase_total'], Decimal('0'))
+        self.assertEqual(group['finance']['profit'], Decimal('600'))
+        self.assertEqual(totals['profit'], Decimal('600'))
+        self.assertIsNone(children[0]['finance']['rrp_total'])
+        lines[1]['requirements']['card_edit']['known'] = False
+        present_product_financials(children, [group], self.workspace(lines), self.estimate())
+        self.assertIsNone(group['finance']['profit'])
+        self.assertEqual(group['finance']['purchase_total'], Decimal('200'))
+
+    def test_partial_explicit_zero_is_visible_without_profit(self):
+        item = {'source_id': 42, 'quantity': 10, 'sum': 1000}
+        line = self.line(42, 0)
+        line['requirements']['production'] = {'stage': 'training_dialogue',
+            'route': {'processes': [{'id': 'a'}, {'id': 'b'}]},
+            'costs': [{'step_id': 'a', 'amount_total': '0'}]}
+        totals = present_product_financials([item], [], self.workspace([line]), self.estimate(), 1000)
+        self.assertEqual(item['finance']['purchase_total'], Decimal('0'))
+        self.assertEqual(totals['purchase_total'], Decimal('0'))
+        self.assertIsNone(totals['profit'])
+        self.assertEqual(totals['rrp_total'], Decimal('800'))
+
+    def test_group_quote_before_estimate_is_not_allocated_to_children(self):
+        children = [{'source_id': 42, 'quantity': 10, 'sum': 1000}, {'source_id': 43, 'quantity': 10}]
+        group = {'key': 11, 'items': children, 'original': {'quantity': 10, 'price': 100, 'sum': 1000}}
+        present_product_financials(children, [group], None, None, 1000, default_reduction=Decimal('30'))
+        self.assertEqual(group['finance']['rrp_total'], Decimal('700'))
+        self.assertIsNone(children[0]['finance']['rrp_total'])
+        self.assertIsNone(children[1]['finance']['rrp_total'])

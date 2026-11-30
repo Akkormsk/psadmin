@@ -807,8 +807,10 @@ def tender_detail(request, pk):
     notification_total = (card or {}).get("money", {}).get("max_price")
     if notification_total is None:
         notification_total = tender.max_price
+    from tenders.models import TenderSettings
+    planned_reduction = estimate.reduction_percent if product_calculation and estimate else (TenderSettings.objects.first() or TenderSettings()).default_reduction_percent
     product_finance_totals = present_product_financials(display_items, display_item_groups,
-        product_calculation, estimate, notification_total)
+        product_calculation, estimate, notification_total, default_reduction=planned_reduction)
     if product_calculation and product_calculation["input_status"]["state"] == "unknown":
         calc_verdict = None
     if product_finance_totals and product_finance_totals["state"] == "partial":
@@ -931,6 +933,7 @@ def tender_detail(request, pk):
         "product_editor": editor_state,
         "product_editor_error": editor_error,
         "product_calculation": product_calculation,
+        "planned_reduction": planned_reduction,
         "product_finance_totals": product_finance_totals,
         "route_blocked_reason": route_blocked_reason,
         "calc_verdict": calc_verdict,

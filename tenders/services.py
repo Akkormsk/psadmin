@@ -3271,8 +3271,27 @@ def calculation_group_quotes(lines):
     return quotes
 
 
+def sale_coefficient(reduction_percent):
+    return (Decimal("100") - Decimal(str(reduction_percent))) / Decimal("100")
+
+
+def route_cost_complete(line):
+    if (line.get('requirements') or {}).get('card_edit'):
+        return bool(line['requirements']['card_edit'].get('known'))
+    if not line['name'] or line['quantity'] <= 0:
+        return False
+    production = line.get('requirements', {}).get('production') or {}
+    if production.get('stage') != 'training_dialogue':
+        return any(line[key] > 0 for key in COST_FIELDS)
+    steps = production.get('route', {}).get('processes') or []
+    required = {str(step['id']) for step in steps if step.get('id') is not None}
+    priced = {str(cost['step_id']) for cost in production.get('costs', []) if cost.get('step_id') is not None and cost.get('amount_total') is not None}
+    return bool(required) and len(required) == len(steps) and required.issubset(priced)
+
+
+
 def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate):
-    coefficient = (Decimal("100") - reduction_percent) / Decimal("100")
+    coefficient = sale_coefficient(reduction_percent)
     totals = {"nmck_total": Decimal("0"), "rrp_total": Decimal("0"), "purchase_total": Decimal("0"), "gross_profit": Decimal("0")}
     calculated_lines = []
     quotes = calculation_group_quotes(lines)
@@ -3319,8 +3338,8 @@ def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate):
         totals["gross_profit"] += revenue
         group_nmck[key] = quote
     for key, rows in members.items():
-        known = key in quotes or all(row["nmck_unit"] > 0 for row in rows)
-        complete = known and all(row["quantity"] > 0 and row.get("name") and any(row[field] > 0 for field in ("material_unit", "application_unit", "logistics_unit")) for row in rows)
+        known = key in quotes or all(row["nmck_unit"] > 0 or (row.get("requirements") or {}).get("card_edit", {}).get("nmck_known") for row in rows)
+        complete = known and all(row["quantity"] > 0 and row.get("name") and route_cost_complete(row) for row in rows)
         revenue = group_nmck[key] * coefficient
         group_vat = revenue * vat_rate / Decimal("100")
         expenses = group_costs[key] + group_vat

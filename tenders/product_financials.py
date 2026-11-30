@@ -2,7 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from .services import _parse_document_decimal, calculate_tender
+from .services import _parse_document_decimal, _money, sale_coefficient, calculate_tender, route_cost_complete as _cost_complete
 
 COST_FIELDS = ('material_unit', 'application_unit', 'logistics_unit')
 COLUMN_DEFINITIONS = (
@@ -22,7 +22,9 @@ def _source_decimal(value):
     return number if number is not None and number.is_finite() else None
 
 
-def _finish(finance, quantity):
+def _finish(finance, quantity, reduction=None):
+    if reduction is not None and finance['rrp_total'] is None and finance['nmck_total'] is not None:
+        finance['rrp_total'] = _money(finance['nmck_total'] * sale_coefficient(reduction))
     for _, total_key, unit_key in COLUMN_DEFINITIONS:
         total = finance[total_key]
         if finance.get(unit_key) is None and total is not None and quantity and quantity > 0:
@@ -51,22 +53,19 @@ def _original(item):
         'profit': None, 'profit_unit': None, 'state': 'unavailable', 'complete': False}
 
 
-def _cost_complete(line):
-    if line.get('requirements', {}).get('card_edit'):
-        return bool(line['requirements']['card_edit'].get('known'))
-    if not line['name'] or line['quantity'] <= 0:
-        return False
-    production = line.get('requirements', {}).get('production') or {}
-    if production.get('stage') != 'training_dialogue':
-        return any(line[key] > 0 for key in COST_FIELDS)
-    steps = production.get('route', {}).get('processes') or []
-    required = {step.get('id') for step in steps}
-    priced = {cost.get('step_id') for cost in production.get('costs', []) if cost.get('amount_total') is not None}
-    return bool(required) and None not in required and required.issubset(priced)
 
 
-def present_product_financials(items, groups, workspace, estimate, notification_total=None):
+def _has_known_cost(line, values):
+    # A real zero-priced stage is evidence of a partial calculation, not absence.
+    production = (line.get('requirements') or {}).get('production') or {}
+    return (_cost_complete(line) or values['purchase_total'] != 0
+            or any(cost.get('amount_total') is not None for cost in production.get('costs') or []))
+
+
+def present_product_financials(items, groups, workspace, estimate, notification_total=None, *, default_reduction=None):
     """Annotate existing display objects only; never create or save calculation data."""
+    reduction = estimate.reduction_percent if workspace is not None and estimate is not None else default_reduction
+    quoted_children = {id(item) for group in groups if not str(group["key"]).startswith("edit-") for item in group["items"]}
     for index, item in enumerate(items):
         if item.get('source_id') is not None:
             item['finance_key'] = f"source-{item['source_id']}"
@@ -74,13 +73,14 @@ def present_product_financials(items, groups, workspace, estimate, notification_
             item['finance_key'] = f"commercial-{item['commercial_id']}"
         else:
             item['finance_key'] = f'position-{index}'
-        item['finance'] = _finish(_original(item), _source_decimal(item.get('quantity')))
+        original = _original({} if id(item) in quoted_children else item)
+        item['finance'] = _finish(original, _source_decimal(item.get('quantity')), reduction)
     for group in groups:
         group['finance_key'] = f"group-{group['key']}"
         original = group.get('original') or {}
-        group['finance'] = _finish(_original(original), _source_decimal(original.get('quantity')))
+        group['finance'] = _finish(_original(original), _source_decimal(original.get('quantity')), reduction)
     if workspace is None or estimate is None:
-        return _finish(_original({'sum': notification_total}), None) if notification_total is not None else None
+        return _finish(_original({'sum': notification_total}), None, reduction) if notification_total is not None else None
     lines = []
     for saved in workspace['lines']:
         line = {**saved}
@@ -109,23 +109,27 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         if component_matches:
             group_key = component_matches[0][0].get('group_key')
             group_values = summary.get('groups', {}).get(group_key, {})
-            complete = all(_cost_complete(line) for line, _ in component_matches)
+            complete = (len(component_matches) == len(item['components_detail'])
+                        and len({line['id'] for line, _ in component_matches}) == len(component_matches)
+                        and all(_cost_complete(line) for line, _ in component_matches))
             finance = _original(item)
             finance.update(complete=complete, state=_state(freshness, complete))
-            finance['purchase_total'] = sum(values['purchase_total'] for _, values in component_matches)
+            known_costs = [values['purchase_total'] for line, values in component_matches if _has_known_cost(line, values)]
+            finance['purchase_total'] = sum(known_costs) if known_costs else None
             if freshness == 'current' and group_values.get('nmck_total') is not None:
                 finance.update(nmck_total=_source_decimal(group_values['nmck_total']),
                     rrp_total=_source_decimal(group_values.get('rrp_total')),
                     profit=_source_decimal(group_values.get('gross_profit')) if complete else None)
-            item['finance'] = _finish(finance, _source_decimal(item.get('quantity')))
+            item['finance'] = _finish(finance, _source_decimal(item.get('quantity')), reduction)
             for child in item['components_detail']:
                 matches = by_component.get(child.get('component_id'), [])
                 if len(matches) != 1:
                     continue
                 line, values = matches[0]
                 child_finance = _original(child)
-                child_finance.update(complete=_cost_complete(line), state=_state(freshness, _cost_complete(line)),
-                    purchase_total=values['purchase_total'], purchase_unit=values['purchase_unit'])
+                child_finance.update(complete=_cost_complete(line), state=_state(freshness, _cost_complete(line)))
+                if _has_known_cost(line, values):
+                    child_finance.update(purchase_total=values['purchase_total'], purchase_unit=values['purchase_unit'])
                 child['finance'] = _finish(child_finance, line['quantity'])
                 covered.add(line['id'])
             continue
@@ -135,10 +139,10 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         line, values = matches[0]
         complete = _cost_complete(line)
         covered.add(line['id'])
-        finance = _original(item)
+        finance = _original({} if id(item) in quoted_children else item)
         finance['complete'] = complete
         finance['state'] = _state(freshness, complete)
-        if values['purchase_total'] > 0 or complete:
+        if _has_known_cost(line, values):
             finance.update(purchase_total=values['purchase_total'], purchase_unit=values['purchase_unit'])
         if freshness == 'current':
             grouped_quote = values['nmck_total'] is None
@@ -150,16 +154,16 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         edit = line.get('requirements', {}).get('card_edit', {})
         if edit and not edit.get('known') and edit.get('mode') == 'route' and edit.get('route_known'):
             finance['state'] = 'stale'
-        item['finance'] = _finish(finance, line['quantity'])
+        item['finance'] = _finish(finance, _source_decimal(item.get('quantity')) or line['quantity'], reduction)
     for group in groups:
         if str(group['key']).startswith('edit-'):
             child_finances = [item['finance'] for item in group['items']]
             finance = _original({})
-            finance['complete'] = all(child['complete'] for child in child_finances)
+            finance['complete'] = bool(child_finances) and all(child['complete'] for child in child_finances)
             finance['state'] = _state(freshness, finance['complete'])
             for _, total, _ in COLUMN_DEFINITIONS:
                 known_values = [child[total] for child in child_finances if child[total] is not None]
-                finance[total] = sum(known_values) if len(known_values) == len(child_finances) else None
+                finance[total] = sum(known_values) if known_values and (total == 'purchase_total' or len(known_values) == len(child_finances)) else None
             group['finance'] = _finish(finance, None)
             continue
         source_ids = [item.get('source_id') for item in group['items']]
@@ -181,12 +185,12 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         finance = _original(group.get('original') or {})
         finance['complete'] = complete
         finance['state'] = _state(freshness, complete)
-        if Decimal(values['purchase_total']) > 0:
+        if any(_has_known_cost(line, calculated_values) for line, calculated_values in members):
             finance['purchase_total'] = Decimal(values['purchase_total'])
         if freshness == 'current':
             finance.update(nmck_total=_source_decimal(values['nmck_total']) if values['nmck_total'] is not None else finance['nmck_total'], rrp_total=_source_decimal(values['rrp_total']),
                 profit=_source_decimal(values['gross_profit']) if complete else None)
-        group['finance'] = _finish(finance, _source_decimal(quote.get('quantity')))
+        group['finance'] = _finish(finance, _source_decimal(quote.get('quantity')), reduction)
 
     if not lines or covered != {line['id'] for line in lines}:
         return None
@@ -195,7 +199,7 @@ def present_product_financials(items, groups, workspace, estimate, notification_
     finance = _original({'sum': notification_total})
     finance['complete'] = complete
     finance['state'] = _state(freshness, complete)
-    if summary['purchase_total'] > 0 or complete:
+    if any(_has_known_cost(line, values) for line, values in zip(lines, calculated)):
         finance['purchase_total'] = summary['purchase_total']
     if freshness == 'current':
         known_prices = not missing_items and all(values['nmck_total'] is None or values['nmck_total'] > 0 or line.get('requirements', {}).get('card_edit', {}).get('nmck_known') for line, values in zip(lines, calculated))
