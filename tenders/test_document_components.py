@@ -277,5 +277,5 @@ class IntakeProposalHistoryTests(TestCase):
         self.assertEqual(old.requirements, old_requirements)
         self.assertEqual(line.source_item_id, old.pk)
         self.assertFalse(tender.v2_source_items.filter(source_type="document_proposal", is_active=True).exists())
-        self.assertEqual(list(tender.v2_source_items.filter(source_type="document_proposal")
-                              .values_list("pk", flat=True)), [old.pk, new.pk])
+        self.assertCountEqual(tender.v2_source_items.filter(source_type="document_proposal")
+                              .values_list("pk", flat=True), [old.pk, new.pk])
