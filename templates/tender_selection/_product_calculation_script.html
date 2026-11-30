@@ -111,7 +111,7 @@
       steps=[];
       for(const name of result.route?.steps || [])steps.push({name,kind:'production',details:[]});
     }
-    return '<ol class="training-route__steps">' + steps.map((step,index) => {
+    return '<ol class="training-route__steps" data-route-steps>' + steps.map((step,index) => {
       const run = result.catalog_steps?.[step.id];
       const catalog = step.kind === 'catalog' ?
         (run?.catalog_search_started ? catalogSuggestionsHtml({...result,...run},line.nmck_unit,false) : '') +
@@ -125,7 +125,7 @@
   function draw(editor) {
     const {slot,line,estimate} = editor, result = line.requirements.production;
     const body = slot.querySelector('[data-product-calculation-body]');
-    const openSteps = new Set([...body.querySelectorAll('[data-step-id][open]')].map(step=>step.dataset.stepId));
+    const openStep = body.querySelector('[data-step-id][open]')?.dataset.stepId || '';
     const context = body.querySelector('[data-product-route-context]');
     const editable = estimate.editable && !result.is_confirmed && ['ready','needs_review'].includes(slot.dataset.routeState);
     body.innerHTML = operationsHtml(result,line,editable,slot) + '<p class="form-error" data-route-error></p>' + '<p class="ts-sub" data-calculation-status role="status"></p>';
@@ -136,7 +136,7 @@
     if (!editable) body.querySelectorAll('button,input,select,textarea').forEach(control=>{
       if(!control.closest('[data-product-route-context]'))control.disabled=true;
     });
-    body.querySelectorAll('[data-step-id]').forEach(step=>{if(openSteps.has(step.dataset.stepId))step.open=true});
+    body.querySelectorAll('[data-step-id]').forEach(step=>{step.open=step.dataset.stepId===openStep});
     const status = body.querySelector('[data-calculation-status]');
     if (result.stage !== 'training_dialogue') {
       if (editable) bindProductionControls(body,line,()=>save(estimate,status));

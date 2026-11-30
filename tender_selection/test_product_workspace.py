@@ -136,7 +136,8 @@ class ProductWorkspaceTests(SimpleTestCase):
             {'id': 1, 'position': 1, 'name': 'Закупка', 'description': 'Подбор продукции'},
             {'id': 2, 'position': 2, 'name': 'Печать', 'description': 'Нанесение'}]}
         html = render_to_string('tender_selection/_product_route.html', {'route': route})
-        self.assertIn('<ol class="training-route__steps">', html)
+        self.assertIn('<ol class="training-route__steps" data-route-steps>', html)
+        self.assertIn('data-route-steps', html)
         self.assertEqual(html.count('class="training-route__step"'), 2)
         self.assertNotIn('Предварительно', html)
         from html.parser import HTMLParser
@@ -166,6 +167,17 @@ class ProductWorkspaceTests(SimpleTestCase):
             ['Настроить этап', 'Настроить этап'],
         )
         self.assertNotIn('0,00', html)
+
+    def test_only_one_route_step_stays_open(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / 'static/tender_selection/products.js').read_text()
+        calculation_script = (root / 'templates/tender_selection/_product_calculation_script.html').read_text()
+        snapshot_script = (root / 'static/tender_selection/product-editing.js').read_text()
+        self.assertIn("event.target.closest('.training-route__steps > li > details.training-route__step > summary')", script)
+        self.assertIn("if (step !== selected) step.open = false", script)
+        self.assertIn("const openStep = body.querySelector('[data-step-id][open]')", calculation_script)
+        self.assertIn("step.open=step.dataset.stepId===openStep", calculation_script)
+        self.assertIn("const openStep=stepId?String(stepId):current.querySelector('[data-step-id][open]')", snapshot_script)
 
     def test_manual_price_post_reads_form_action_attribute(self):
         root = Path(__file__).resolve().parents[1]
