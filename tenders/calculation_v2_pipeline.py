@@ -205,7 +205,7 @@ def _route_input_matches(plan, source, processes, knowledge, answers):
         "name": source.original_text, "quantity": str(source.quantity), "unit": source.unit,
         "requirements": effective_item_requirements(source), "owner_answers": answers,
         "processes": _route_processes(processes), "knowledge": knowledge})
-    return plan.metadata.get("input_fingerprint") == legacy
+    return plan.metadata.get("input_fingerprint") in {legacy, fingerprint}
 
 
 def _intake_thinking(model, namespace):
@@ -2949,7 +2949,8 @@ def source_route_snapshots(tender, sources=None):
                     if price:
                         step['manual_price'] = price
                         step['price_unit'] = str(Decimal(price['amount_total']) / quantity)
-                    step['price_quantity'] = str(quantity.normalize())
+                    step['price_quantity'] = format(quantity.normalize(), 'f')
+                    step['price_unit_label'] = source.unit
         interaction = interactions.get(source.pk)
         from django.urls import reverse
         choice = {"question": interaction.question, "selected": plan.metadata.get("selected_choice", ""), "options": interaction.possible_answers.get("options", []), "url": reverse("tender_selection:owner_interaction_answer", args=[tender.pk, interaction.pk])} if interaction and current else None

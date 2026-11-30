@@ -12,6 +12,7 @@
 - **Bug verification:** Use a short regression test based on the reported scenario. Confirm it fails before the fix and passes after it. If the result is saved for later use, verify what the next step actually reads. Run this test before reporting the bug as fixed.
 - **Scoped cleanup:** When changing code, remove obsolete logic in the affected area. Merge duplicate tests only when the remaining test still catches the same failures.
 
+- **Responsive UI:** Use fluid widths, relative sizing and responsive grid/container breakpoints. Every screen must work on desktop, tablet and phone; avoid fixed pixel widths for content, forms and layout. Reuse shared controls.
 - **Minimal UI:** Show only text that directly affects the next user action. Move secondary explanations, routine status labels and evidence into accessible tooltips or compact info indicators; never hide actionable errors or uncertainty. Reuse shared styles.
 - **Working routes:** Keep one current working route per calculation component; reconcile existing steps by stable identity. Input discrepancies warn rather than block manual pricing. Rebuild only on explicit refresh or command; preserve prices of retained steps and do not invalidate routes for unrelated catalogue edits. Keep source evidence read-only and retain security, ownership and finalized-calculation protections.
 

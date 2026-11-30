@@ -138,7 +138,7 @@ class ProductWorkspaceTests(SimpleTestCase):
         html = render_to_string('tender_selection/_product_route.html', {'route': route})
         self.assertIn('<ol class="training-route__steps">', html)
         self.assertEqual(html.count('class="training-route__step"'), 2)
-        self.assertEqual(html.count('Предварительно'), 2)
+        self.assertNotIn('Предварительно', html)
         self.assertEqual(html.count('disabled>Настроить этап'), 2)
         self.assertNotIn('0,00', html)
 

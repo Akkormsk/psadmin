@@ -607,7 +607,7 @@ def working_route_snapshot_sources(tender, sources):
 
 def _plain_route_price(route):
     """Keep one reusable automatic snapshot without recursive manual metadata."""
-    return {key: deepcopy(route.get(key)) for key in ('values', 'known', 'basis', 'requirements')}
+    return {'values': deepcopy(route.get('values') or {}), 'known': bool(route.get('known')), 'basis': route.get('basis'), 'requirements': deepcopy(route.get('requirements') or {})}
 
 
 def _unknown_automatic_route(route):
@@ -678,7 +678,7 @@ def _apply_manual_step_prices(automatic, manual, steps, quantity, history):
         if key in overrides:
             costs.append({**overrides[key], 'process_name': step['name']})
         else:
-            costs.extend(automatic_costs.get(key, []))
+            costs.extend(cost for cost in automatic_costs.get(key, []) if cost.get('amount_total') is not None)
     totals = _totals_from_costs(costs, quantity)
     required = {str(step['id']) for step in steps}
     priced = {str(cost.get('step_id')) for cost in costs if cost.get('amount_total') is not None}
@@ -748,7 +748,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     automatic = _automatic_route_price(route)
     automatic_steps = deepcopy(((((automatic.get('requirements') or {}).get('production') or {}).get('route') or {}).get('processes') or []))
     snapshot_ids = [str(step['id']) for step in snapshot_steps]
-    steps = automatic_steps if [str(step.get('id')) for step in automatic_steps] == snapshot_ids else _storage_route_steps(snapshot_steps)
+    steps = _storage_route_steps(automatic_steps if [str(step.get('id')) for step in automatic_steps] == snapshot_ids else snapshot_steps)
     manual = _manual_price_state(route, plan, subject, quantity)
     if not manual:
         basis = component_basis(subject) if isinstance(subject, CalculationComponent) else input_basis(subject)
@@ -776,6 +776,9 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     else:
         update = {**automatic, 'price_history': history}
     key = f'good-{good.pk}' if subject == good else f'component-{subject.pk}'
+    from django.core.serializers.json import DjangoJSONEncoder
+    import json
+    update = json.loads(json.dumps(update, cls=DjangoJSONEncoder))
     return save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
 
 

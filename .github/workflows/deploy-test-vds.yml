@@ -323,6 +323,8 @@ jobs:
             tenders.test_document_acceptance.AcceptedRoutingFlowTests \
             tenders.test_document_acceptance.DocumentAcceptanceSmokeTests \
             tenders.test_source_routes.SourceRouteTests \
+            tenders.test_product_editing.ProductEditingTests.test_first_manual_batch_price_on_unpriced_tender_via_endpoint \
+            tenders.test_product_editing.ProductEditingTests.test_manual_step_price_preserves_other_steps_and_latest_automatic_result \
             tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_interrupted_manual_refresh_is_terminal_without_writes_or_paid_retry \
             tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_recent_heartbeat_keeps_manual_refresh_running \
             tenders.test_analysis_presentation.ActionableAnalysisMessagesTests \

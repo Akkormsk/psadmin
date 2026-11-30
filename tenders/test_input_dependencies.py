@@ -62,14 +62,14 @@ class InputDependenciesSmokeTests(TestCase):
             response = self.client.get(reverse('tender_worklist_estimate', args=[self.estimate.pk]))
         self.assertContains(response, 'Исходные данные изменились')
 
-    def test_route_revision_keeps_old_operations_and_saved_work_unit(self):
+    def test_route_refresh_keeps_existing_operations_and_saved_work_unit(self):
         self.prepare()
         self.stage([self.row(self.parents[0], relationship='enrich', quantity=100)])
         decide_document_proposals(self.admin, self.tender.pk, self.parents[0].pk, 'accept', schedule_routes=False)
         job = TenderComputeJob.objects.create(tender=self.tender, status='ready')
         route_tender_batch(job, self.router)
         newest = ComponentRoutePlan.objects.filter(component_id=self.old_plan.component_id).latest('pk')
-        self.assertEqual(newest.supersedes_id, self.old_plan.pk)
+        self.assertEqual(newest.pk, self.old_plan.pk)
         self.assertEqual(self.old_plan.steps.get().pk, self.old_step.pk)
         self.assertTrue(TenderComputeWorkUnit.objects.filter(operation_step=self.old_step, result={'cost': '500'}).exists())
 

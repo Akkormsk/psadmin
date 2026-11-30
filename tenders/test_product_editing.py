@@ -335,3 +335,37 @@ class ProductEditingTests(TestCase):
         automatic = self.tender.estimates.get().lines.get().requirements['production']
         self.assertNotIn('manual_plan_id', automatic)
         self.assertEqual([cost['amount_total'] for cost in automatic['costs']], ['1000', '3000'])
+
+    def test_first_manual_batch_price_on_unpriced_tender_via_endpoint(self):
+        from django.urls import reverse
+        from .models import ProcessDefinition, TenderComputeJob
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        stage = ProcessDefinition.objects.create(name='Закупка готового изделия')
+        second = ProcessDefinition.objects.create(name='Тиснение')
+        class Router:
+            def route(self, *, items, **kwargs):
+                return [RouteDecision(item.pk, (stage.pk, second.pk), Decimal('.9'), {}) for item in items]
+        job = TenderComputeJob.objects.create(tender=self.tender)
+        route_tender_batch(job, Router())
+        self.assertFalse(self.tender.estimates.exists())
+        snapshot = source_route_snapshots(self.tender)[self.source.pk]
+        self.client.force_login(self.user)
+        url = reverse('tender_selection:save_manual_step', args=[self.tender.pk])
+        data = {'source_id': self.source.pk, 'plan_id': snapshot['plan_id'], 'step_id': snapshot['steps'][0]['id'], 'mode': 'total', 'amount': '100'}
+        response = self.client.post(url, data, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()['saved'])
+        estimate = self.tender.estimates.get()
+        self.assertEqual(estimate.lines.get().material_unit, Decimal('1'))
+        self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('100'))
+        data.update(step_id=snapshot['steps'][1]['id'], mode='unit', amount='2')
+        response = self.client.post(url, data, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        estimate.refresh_from_db()
+        self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('300'))
+        self.assertEqual(len(estimate.lines.get().requirements['production']['costs']), 2)
+        data.update(action='automatic')
+        response = self.client.post(url, data, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        estimate.refresh_from_db()
+        self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('100'))
