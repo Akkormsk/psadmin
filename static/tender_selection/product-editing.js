@@ -91,7 +91,7 @@ function tsUpdateManualPricePreview(form){
 }
 async function tsPostManualPrice(control,data){
   const form=control.querySelector('[data-manual-step-price]'),error=form.querySelector('[data-manual-price-error]');
-  const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':data.csrfmiddlewaretoken},body:JSON.stringify(data)});
+  const response=await fetch(form.getAttribute('action'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':data.csrfmiddlewaretoken},body:JSON.stringify(data)});
   let result;try{result=await response.json()}catch{throw new Error('Сервер вернул некорректный ответ. Цена не изменена.')}
   if(!response.ok)throw new Error(result.error||'Не удалось сохранить цену.');
   error.textContent='';
