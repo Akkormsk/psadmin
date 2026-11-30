@@ -139,7 +139,32 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn('<ol class="training-route__steps">', html)
         self.assertEqual(html.count('class="training-route__step"'), 2)
         self.assertNotIn('Предварительно', html)
-        self.assertEqual(html.count('disabled>Настроить этап'), 2)
+        from html.parser import HTMLParser
+        class DisabledButtons(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.buttons = []
+                self.current_button = None
+
+            def handle_starttag(self, tag, attrs):
+                if tag == 'button':
+                    self.current_button = {'disabled': 'disabled' in dict(attrs), 'text': ''}
+
+            def handle_data(self, data):
+                if self.current_button is not None:
+                    self.current_button['text'] += data
+
+            def handle_endtag(self, tag):
+                if tag == 'button' and self.current_button is not None:
+                    self.buttons.append(self.current_button)
+                    self.current_button = None
+
+        buttons = DisabledButtons()
+        buttons.feed(html)
+        self.assertEqual(
+            [button['text'].strip() for button in buttons.buttons if button['disabled']],
+            ['Настроить этап', 'Настроить этап'],
+        )
         self.assertNotIn('0,00', html)
 
     def test_failed_document_binding_does_not_invent_route_operations(self):
