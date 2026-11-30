@@ -3289,6 +3289,17 @@ def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate):
         rrp_total = line["quantity"] * rrp_unit
         purchase_unit = line["material_unit"] + line["application_unit"] + line["logistics_unit"]
         purchase_total = line["quantity"] * purchase_unit
+        requirements = line.get("requirements") or {}
+        production = requirements.get("production") or {}
+        card_edit = requirements.get("card_edit") or {}
+        route_costs = production.get("costs")
+        if (card_edit.get("mode") == "route" and line["quantity"] > 0
+                and isinstance(route_costs, list) and route_costs):
+            purchase_total = sum(
+                (Decimal(str(cost["amount_total"])) for cost in route_costs),
+                Decimal("0"),
+            )
+            purchase_unit = purchase_total / line["quantity"]
         profit = rrp_total - purchase_total
         calculated_lines.append({"nmck_total": _money(nmck_total), "rrp_unit": _money(rrp_unit), "rrp_total": _money(rrp_total), "purchase_unit": _money(purchase_unit), "purchase_total": _money(purchase_total), "profit": _money(profit)})
         totals["nmck_total"] += nmck_total
