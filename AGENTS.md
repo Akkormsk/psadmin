@@ -14,6 +14,7 @@
 
 - **Responsive UI:** Use fluid widths, relative sizing and responsive grid/container breakpoints. Every screen must work on desktop, tablet and phone; avoid fixed pixel widths for content, forms and layout. Reuse shared controls.
 - **Minimal UI:** Show only text that directly affects the next user action. Move secondary explanations, routine status labels and evidence into accessible tooltips or compact info indicators; never hide actionable errors or uncertainty. Reuse shared styles.
+- **Route corrections and learning:** Do not add a free manual editor for route structure. Future Hermes owns user-driven route corrections and records every correction in learning history; distinguish reusable knowledge from calculation-specific exceptions. Existing route question controls remain temporary until Hermes replaces them. Manual stage pricing is not route editing.
 - **Working routes:** Keep one current working route per calculation component; reconcile existing steps by stable identity. Input discrepancies warn rather than block manual pricing. Rebuild only on explicit refresh or command; preserve prices of retained steps and do not invalidate routes for unrelated catalogue edits. Keep source evidence read-only and retain security, ownership and finalized-calculation protections.
 
 ## 2. Branch Lifecycle & Cleanup

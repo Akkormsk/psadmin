@@ -39,7 +39,7 @@ async function tsRefreshProductSnapshot({editorData=null,sourceId='',stepId=''}=
     const title=selected?`${selected.name} (${selected.code})`:shown;
     return `<label class="ts-product-inline-field ts-product-unit-field"><span class="ts-product-field-label">Единица ОКЕИ</span><select data-field="unit" data-customized="true" class="ts-product-unit-select" aria-label="Единица измерения ОКЕИ" title="${escape(title)}">${options}</select><span class="ts-product-unit-short" aria-hidden="true">${escape(shown)}</span></label>`;
   }
-  function financialCells(entry){const cells=entry?[...entry.querySelectorAll('.ts-finance-cell')].slice(1).map(node=>node.outerHTML):[];while(cells.length<3)cells.push('<span class="ts-finance-cell"><b>—</b></span>');return cells.join('')}
+  function financialCells(entry){const cells=entry?[...entry.querySelectorAll('.ts-finance-cell')].slice(1).map(node=>node.outerHTML):[];while(cells.length<3)cells.push(`<span class="ts-finance-cell" data-label="${['РРЦ','Себестоимость','Прибыль*'][cells.length]}"><b>—</b></span>`);return cells.join('')}
   function inlineRow(row,entry=null){
     const component=String(row.key).startsWith('component-'),fresh=String(row.key).startsWith('new-'),locked=Boolean(row.source_locked&&!component);
     const node=document.createElement('div');node.className='ts-product-inline-edit';node.dataset.editKey=row.key;node.dataset.productInlineEdit='';
@@ -85,7 +85,7 @@ function tsUpdateManualPricePreview(form){
   const mode=form.elements.mode.value,quantity=Number(form.closest('[data-manual-step-control]').dataset.priceQuantity||0),value=tsManualPriceNumber(form);
   form.querySelector('[data-manual-price-label]').textContent=mode==='unit'?'Цена за единицу':'Цена за весь тираж';
   form.querySelector('[data-manual-preview-label]').textContent=mode==='unit'?'За весь тираж':'Цена за единицу';
-  form.querySelector('[data-manual-preview]').textContent=value===null||!quantity?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(mode==='unit'?value*quantity:value/quantity)+' ₽';
+  form.querySelector('[data-manual-preview]').textContent=value===null||!quantity?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(mode==='unit'?value*quantity:value/quantity)+'\u00a0₽';
   form.querySelectorAll('[data-manual-price-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.manualPriceMode===mode)));
 }
 async function tsPostManualPrice(control,data){

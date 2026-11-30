@@ -272,3 +272,13 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertEqual(html.count('class="training-route__step"'), 2)
         self.assertIn('Закупка', html)
         self.assertIn('Тиснение', html)
+
+    def test_money_keeps_currency_attached_in_product_and_route(self):
+        from tender_selection.templatetags.tender_selection_extras import rub_precise
+        amount = rub_precise('12000.01')
+        self.assertEqual(amount, '12\u202f000,01\u00a0₽')
+        route = {'state': 'ready', 'steps': [{'id': 1, 'position': 1, 'name': 'Закупка', 'price_total': '12000.01', 'price_unit': '120'}]}
+        html = render_to_string('tender_selection/_product_route.html', {'route': route})
+        self.assertIn(amount, html)
+        html = render_to_string('tender_selection/_product_financials.html', {'finance_view': 'footer', 'finance': {'purchase_total': '12000.01', 'purchase_unit': '120'}})
+        self.assertIn(amount, html)

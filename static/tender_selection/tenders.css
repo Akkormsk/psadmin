@@ -382,7 +382,7 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
 .ts-column-lock{position:relative;display:inline-block;width:8px;height:6px;margin-left:3px;border:1px solid currentColor;border-radius:2px;vertical-align:1px;opacity:.7}.ts-column-lock::before{content:"";position:absolute;left:1px;top:-5px;width:4px;height:5px;border:1px solid currentColor;border-bottom:0;border-radius:4px 4px 0 0}
 .ts-product-financials { display:block; min-width:0; }
 .ts-finance-values { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; min-width:0; }
-.ts-finance-cell { display:block; min-width:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.ts-finance-cell { display:block; min-width:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:normal; }
 .ts-finance-cell b { display:block; font-size:12px; font-weight:600; }
 .ts-finance-cell small { display:block; margin-top:2px; font-size:10px; color:var(--ink-3); }
 .ts-finance-status { display:block; color:var(--ink-3); font-size:10px; text-align:right; }
@@ -435,7 +435,8 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
 
 .ts-product-calculation .ts-route-step-name { flex:1; min-width:0; overflow-wrap:anywhere; }
 .ts-route-step-price { flex-shrink:0; margin-left:auto; text-align:right; font-variant-numeric:tabular-nums; }
-.ts-route-step-price small { display:block; color:var(--ink-3); font-size:10px; font-weight:400; }
+.ts-route-step-price small { display:block; color:var(--ink-3); font-size:.75rem; font-weight:400; }
+.ts-route-step-price small:empty { display:none; }
 .ts-route-step-price strong { display:block; color:var(--ink); font-size:12px; }
 .ts-product-calculation .training-route__step > summary::after { margin-left:0; }
 .ts-route-step-placeholder { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
@@ -511,3 +512,75 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
   @media (max-width: 768px) {
     .kb-column { flex-basis: 82vw; }
     }
+
+/* Fluid tender workspace: adapt to the actual available panel, not device type. */
+[data-analysis-result] { container: tender-workspace / inline-size; min-inline-size:0; }
+.ts-products-list { container: tender-products / inline-size; }
+.ts-product-inspector { container: tender-inspector / inline-size; }
+.ts-product-calculation { container: tender-route / inline-size; min-inline-size:0; }
+.ts-product-content,.ts-product-heading,.ts-product-title-edit,.ts-product-title-edit h3 { min-inline-size:0; }
+.ts-product-heading { flex-wrap:wrap; }
+.ts-product-title-edit h3 { overflow-wrap:anywhere; }
+.ts-product-title-edit .ts-product-icon { flex:none; }
+.ts-product-select,.ts-products-columns,.ts-products-total {
+  grid-template-columns:minmax(0,2fr) minmax(4.5rem,.65fr) minmax(4rem,.35fr) minmax(0,4fr) 1rem;
+  gap:.65rem;
+}
+.ts-product-select .ts-product-quantity,.ts-product-select .ts-product-unit { white-space:normal; overflow-wrap:normal; }
+.ts-finance-values { gap:.65rem; }
+.ts-finance-cell b,.ts-finance-cell small,.ts-route-step-price strong,.ts-route-step-price small,
+.ts-product-cost-total b,.ts-product-cost-total small {
+  white-space:nowrap; overflow-wrap:normal; word-break:normal; font-variant-numeric:tabular-nums;
+}
+.ts-finance-cell b,.ts-route-step-price strong { font-size:.8125rem; }
+.ts-finance-cell small,.ts-product-cost-total small { font-size:.6875rem; }
+.ts-product-cost-total { grid-template-columns:minmax(0,1fr) max-content; gap:.25rem .75rem; }
+.ts-product-cost-total b { text-align:right; }
+.ts-product-cost-total > span { min-inline-size:0; overflow-wrap:normal; }
+.ts-products-total { display:grid; align-items:start; }
+.ts-products-total > strong { grid-column:1/4; }
+.ts-products-total > .ts-product-financials { grid-column:4; }
+.ts-product-financials[data-finance-view="detail"] .ts-finance-values { grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr)); }
+.ts-question-options label { min-inline-size:0; max-inline-size:100%; box-sizing:border-box; align-items:flex-start; }
+.ts-question-options label > input { flex:none; margin-top:.2em; }
+.ts-question-options label > span { min-inline-size:0; overflow-wrap:anywhere; font-size:.875rem; }
+.ts-product-calculation .training-route__steps,.ts-product-calculation .training-route__steps > li,
+.ts-product-calculation .training-route__step-body { min-inline-size:0; }
+.ts-product-calculation .training-route__step > summary { display:grid; grid-template-columns:1.5rem minmax(0,1fr) max-content auto; gap:.55rem; }
+.ts-product-calculation .training-route__step > summary > b { inline-size:1.5rem; block-size:1.5rem; }
+.ts-product-calculation .training-route__step > summary::after { grid-row:1; grid-column:4; }
+.ts-route-step-price { margin:0; }
+@container tender-workspace (max-width: 75rem) {
+  .ts-products-total { display:block; }
+  .ts-products-total > strong { display:block; margin-bottom:.5rem; }
+  .ts-products-total .ts-finance-values { grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr)); }
+  .ts-products-total .ts-finance-cell::before { content:attr(data-label); display:block; font-size:.6875rem; color:var(--ink-3); }
+}
+@container tender-workspace (max-width: 50rem) {
+  .ts-products-workspace,.ts-products-workspace.has-selection { display:block; }
+  .ts-products-workspace.has-selection > .ts-products-list { display:none; }
+  .ts-product-inspector { padding:0; margin:0; border:0; }
+}
+@container tender-products (max-width: 75rem) {
+  [data-products-workspace]:not(.has-selection) .ts-products-columns { display:none; }
+  [data-products-workspace]:not(.has-selection) .ts-product-select {
+    grid-template-columns:minmax(0,1fr) max-content max-content 1rem; gap:.5rem;
+  }
+  [data-products-workspace]:not(.has-selection) .ts-product-select > .ts-product-quantity { grid-column:2; grid-row:1; }
+  [data-products-workspace]:not(.has-selection) .ts-product-select > .ts-product-unit { grid-column:3; grid-row:1; }
+  [data-products-workspace]:not(.has-selection) .ts-product-select > [aria-hidden] { grid-column:4; grid-row:1; }
+  [data-products-workspace]:not(.has-selection) .ts-product-select > .ts-product-financials { grid-column:1/-1; }
+  .ts-product-select .ts-finance-values { grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr)); }
+  .ts-product-select .ts-finance-cell::before { content:attr(data-label); display:block; font-size:.6875rem; color:var(--ink-3); }
+}
+.has-selection .ts-product-select { grid-template-columns:minmax(0,1fr) max-content max-content auto; }
+@container tender-route (max-width: 31rem) {
+  .ts-product-calculation .training-route__step > summary { grid-template-columns:1.5rem minmax(0,1fr) auto; }
+  .ts-product-calculation .training-route__step > summary .ts-route-step-price { grid-row:2; grid-column:2/4; text-align:left; }
+  .ts-product-calculation .training-route__step > summary::after { grid-row:1; grid-column:3; }
+  .ts-route-step-metadata { grid-template-columns:minmax(0,1fr); }
+}
+@container tender-inspector (max-width: 23rem) {
+  .ts-product-cost-total { grid-template-columns:minmax(0,1fr); }
+  .ts-product-cost-total b,.ts-product-cost-total small { grid-column:1; text-align:left; }
+}
