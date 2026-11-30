@@ -3282,7 +3282,7 @@ def route_cost_complete(line):
         return False
     production = line.get('requirements', {}).get('production') or {}
     if production.get('stage') != 'training_dialogue':
-        return any(line[key] > 0 for key in COST_FIELDS)
+        return any(line[key] > 0 for key in ('material_unit', 'application_unit', 'logistics_unit'))
     steps = production.get('route', {}).get('processes') or []
     required = {str(step['id']) for step in steps if step.get('id') is not None}
     priced = {str(cost['step_id']) for cost in production.get('costs', []) if cost.get('step_id') is not None and cost.get('amount_total') is not None}
