@@ -3,12 +3,12 @@ Complete TEST verification of the exact route-cost total fix.
 
 # Completed
 - Merged the isolated calculation fix into `test-server`.
-- Local endpoint, finance, compatibility, and order-independent test passed: 35 tests.
-- First TEST deployment installed commit `59101f8f969c763d464b968b27894bd4040426f7`; the container became healthy, but a separate test failed on unordered IDs before public SHA verification.
-- Made the failing test compare source IDs without relying on database row order.
+- Local endpoint, finance, compatibility, and order-independent tests passed: 35 tests.
+- TEST deployment completed on SHA `fe5ee4088dd4fb6ab8ff643f2cbb0e4aad848570`; Actions `46395553814` passed 170 tests (1 optional skip), public URL, health, and container SHA checks.
+- Corrected the unrelated order-sensitive assertion without changing business logic.
 
 # Current State
-The follow-up test-only change is not yet delivered. TEST verification remains incomplete; PROD has not been touched.
+Iteration 3 is TEST_VERIFIED on `fe5ee4088dd4fb6ab8ff643f2cbb0e4aad848570`. The interface was unchanged; PROD was not touched.
 
 # Next Step
-Run the focused failing test and assistant coverage audit, open and merge the follow-up PR, then verify the TEST workflow's deployed SHA, health, and public URL.
+After owner acceptance of iteration 3, continue to roadmap iteration 4: product finances, including RRP, profit, totals, incomplete prices, and sets.
