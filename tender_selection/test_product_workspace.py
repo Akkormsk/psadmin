@@ -167,6 +167,14 @@ class ProductWorkspaceTests(SimpleTestCase):
         )
         self.assertNotIn('0,00', html)
 
+    def test_manual_price_post_reads_form_action_attribute(self):
+        root = Path(__file__).resolve().parents[1]
+        template = (root / 'templates/tender_selection/_manual_step_price.html').read_text()
+        script = (root / 'static/tender_selection/product-editing.js').read_text()
+        self.assertIn('name="action" value="set"', template)
+        self.assertIn("fetch(form.getAttribute('action')", script)
+        self.assertNotIn('fetch(form.action', script)
+
     def test_failed_document_binding_does_not_invent_route_operations(self):
         message = 'Сведения документов не сопоставлены с товарами.'
         html = render_to_string('tender_selection/_product_route.html', {
