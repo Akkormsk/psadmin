@@ -89,7 +89,14 @@
       if(!fresh){
         node.dataset.financeState='stale';
         const status=node.querySelector('.ts-finance-status');
-        if(status)status.textContent='Состав изменился';
+        if(status){
+          const message='Товар не найден в обновлённой финансовой сводке; суммы могут быть устаревшими.';
+          status.textContent='ⓘ';
+          status.title=message;
+          status.setAttribute('aria-label',message);
+          status.setAttribute('role','img');
+          status.setAttribute('tabindex','0');
+        }
         return;
       }
       node.innerHTML=fresh.innerHTML;

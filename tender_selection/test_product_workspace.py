@@ -175,6 +175,14 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn("fetch(form.getAttribute('action')", script)
         self.assertNotIn('fetch(form.action', script)
 
+    def test_missing_finance_snapshot_uses_accessible_info_indicator(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / 'static/tender_selection/products.js').read_text()
+        self.assertNotIn("status.textContent='Состав изменился'", script)
+        self.assertIn("status.textContent='ⓘ'", script)
+        self.assertIn("status.setAttribute('aria-label',message)", script)
+        self.assertIn("status.setAttribute('tabindex','0')", script)
+
     def test_failed_document_binding_does_not_invent_route_operations(self):
         message = 'Сведения документов не сопоставлены с товарами.'
         html = render_to_string('tender_selection/_product_route.html', {
