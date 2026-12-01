@@ -297,16 +297,26 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery):
     if estimate is None:
         lines = []
         vat_rate = (TenderSettings.objects.first() or TenderSettings()).vat_rate
+        freshness = "unknown"
     else:
-        lines = list(estimate.lines.values("name", "quantity", "nmck_unit", "material_unit",
+        lines = list(estimate.lines.values("id", "commercial_item_id", "component_id",
+                                           "name", "quantity", "nmck_unit", "material_unit",
                                            "application_unit", "logistics_unit", "group_key",
                                            "requirements"))
         vat_rate = estimate.vat_rate_snapshot
-    _, summary = calculate_tender(lines, reduction, delivery, vat_rate)
+        from .input_freshness import estimate_input_status
+        freshness = estimate_input_status(estimate)["state"]
+    calculated, summary = calculate_tender(lines, reduction, delivery, vat_rate)
+    from .product_financials import compact_financial_preview
+    preview = compact_financial_preview(
+        user, tender, estimate, lines, calculated, summary, freshness,
+        tender.max_price, reduction, delivery, vat_rate,
+    )
     return {
         "reduction_percent": str(reduction),
         "russia_delivery": str(delivery),
         "summary": {key: str(value) if key != "groups" else value for key, value in summary.items()},
+        **preview,
     }
 
 

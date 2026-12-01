@@ -62,6 +62,79 @@ def _has_known_cost(line, values):
             or any(cost.get('amount_total') is not None for cost in production.get('costs') or []))
 
 
+def compact_financial_preview(user, tender, estimate, lines, calculated, summary, freshness,
+                              notification_total, reduction, delivery, vat_rate):
+    """Build the small finance response used by card previews and manual route prices."""
+    rows = []
+    seen_keys = set()
+    full_refresh_required = not lines
+    known_prices = bool(lines)
+    complete = bool(lines)
+    known_cost = False
+    stale_line = False
+    for line, values in zip(lines, calculated):
+        requirements = line.get('requirements') or {}
+        edit = requirements.get('card_edit') or {}
+        source_id = requirements.get('source_item_id')
+        finance_key = (f"component-{line['component_id']}" if line.get('component_id') else
+                       f"source-{source_id}" if source_id is not None else
+                       f"commercial-{line['commercial_item_id']}" if line.get('commercial_item_id') else None)
+        if line.get('group_key') or not finance_key or finance_key in seen_keys:
+            full_refresh_required = True
+        if finance_key:
+            seen_keys.add(finance_key)
+        line_complete = _cost_complete(line)
+        line_known_price = (values['nmck_total'] is None or line['nmck_unit'] > 0
+                            or bool(edit.get('nmck_known')))
+        known_prices = known_prices and line_known_price
+        complete = complete and line_complete
+        has_known_cost = _has_known_cost(line, values)
+        known_cost = known_cost or has_known_cost
+        state = _state(freshness, line_complete)
+        if freshness == 'current' and not line_known_price:
+            state = 'partial'
+        if edit.get('mode') == 'route' and not edit.get('known') and edit.get('route_known'):
+            state = 'stale'
+        stale_line = stale_line or state == 'stale'
+        finance = {
+            'purchase_total': _source_decimal(values['purchase_total']) if has_known_cost else None,
+            'purchase_unit': _source_decimal(values['purchase_unit']) if has_known_cost else None,
+            'complete': line_complete, 'state': state,
+        }
+        if freshness == 'current' and line_known_price and values['nmck_total'] is not None:
+            finance.update(
+                nmck_total=_source_decimal(values['nmck_total']),
+                nmck_unit=_source_decimal(line['nmck_unit']),
+                rrp_total=_source_decimal(values['rrp_total']),
+                rrp_unit=_source_decimal(values['rrp_unit']),
+                profit=_source_decimal(values['profit']) if line_complete else None,
+                profit_unit=_source_decimal(values['profit'] / line['quantity'])
+                if line_complete and line['quantity'] else None,
+            )
+        rows.append({'finance_key': finance_key, 'finance': finance})
+
+    economy_complete = complete and known_prices and freshness == 'current' and not stale_line
+    overall_state = 'stale' if stale_line and freshness == 'current' else (
+        freshness if freshness != 'current' or known_prices else 'partial')
+    totals = {
+        'nmck_total': summary['nmck_total'],
+        'rrp_total': summary['rrp_total'],
+        'purchase_total': summary['purchase_total'] if known_cost else None,
+        'profit': summary['gross_profit'] if economy_complete else None,
+        'state': overall_state,
+        'complete': economy_complete,
+    }
+    from .tender_economy import economy_results_html, tender_economy
+    economy = tender_economy(user, tender, estimate, totals, notification_total,
+                             reduction, delivery, vat_rate)
+    economy['results_html'] = economy_results_html(economy)
+    return {
+        'lines': rows,
+        'full_refresh_required': full_refresh_required,
+        'economy': economy,
+    }
+
+
 def present_product_financials(items, groups, workspace, estimate, notification_total=None, *, default_reduction=None, actual_price=None):
     """Annotate existing display objects only; never create or save calculation data."""
     reduction = estimate.reduction_percent if workspace is not None and estimate is not None else default_reduction

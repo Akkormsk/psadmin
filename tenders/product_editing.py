@@ -569,7 +569,11 @@ def save_route_prices(user, estimate, data):
 def working_route_sources(tender, sources):
     """Present current working inputs to the existing router; source rows remain evidence."""
     owners = {}
-    for good in tender.v2_commercial_items.filter(provenance__card_edit__isnull=False).prefetch_related('source_items'):
+    source_ids = [source.pk for source in sources]
+    goods = tender.v2_commercial_items.filter(provenance__card_edit__isnull=False)
+    if source_ids:
+        goods = goods.filter(source_items__pk__in=source_ids)
+    for good in goods.prefetch_related('source_items'):
         for source in good.source_items.all():
             owners.setdefault(source.pk, []).append(good)
     result = []
@@ -598,9 +602,13 @@ def component_route_source(component):
 
 
 def working_route_snapshot_sources(tender, sources):
+    source_ids = [source.pk for source in sources]
     result = {source.pk: source for source in working_route_sources(tender, sources)}
     components = CalculationComponent.objects.filter(commercial_item__tender=tender, commercial_item__status='active',
-        commercial_item__provenance__card_edit__isnull=False, status='active').select_related('commercial_item', 'source_item')
+        commercial_item__provenance__card_edit__isnull=False, status='active')
+    if source_ids:
+        components = components.filter(source_item_id__in=source_ids)
+    components = components.select_related('commercial_item', 'source_item')
     for component in components:
         source = component_route_source(component)
         if source is not None:
@@ -720,7 +728,7 @@ def _merge_automatic_route_price(subject, automatic, quantity):
     return {**automatic, 'price_history': list(stored.get('price_history') or [])}
 
 
-def _update_existing_route_cost(tender, good, subject, update):
+def _update_existing_route_cost(user, tender, good, subject, update):
     """Price-only fast path: keep existing line identities and input snapshots."""
     if tender.status == Tender.DISMISSED:
         raise ValueError('Сначала верните тендер из архива.')
@@ -773,7 +781,9 @@ def _update_existing_route_cost(tender, good, subject, update):
     # Reload the changed line to use the same stored decimal precision as the
     # full writer. The shared calculator handles exact batch costs and groups.
     line.refresh_from_db()
-    inputs = [{'name': row.name, 'quantity': row.quantity, 'nmck_unit': row.nmck_unit,
+    inputs = [{'id': row.pk, 'commercial_item_id': row.commercial_item_id,
+               'component_id': row.component_id, 'name': row.name,
+               'quantity': row.quantity, 'nmck_unit': row.nmck_unit,
                'group_key': row.group_key, 'group_name': row.group_name,
                'requirements': row.requirements,
                **{field + '_unit': getattr(row, field + '_unit') for field in COST_FIELDS}}
@@ -791,14 +801,47 @@ def _update_existing_route_cost(tender, good, subject, update):
     # Keep the original conditions fingerprint: a price edit cannot certify
     # changed requirements or conditions.
     estimate.save(update_fields=['summary_snapshot', 'updated_at'])
-    changed = next((values for saved, values in zip(lines, calculated) if saved.pk == line.pk), None)
     from .estimate_actions import economy_revision
+    from .product_financials import compact_financial_preview
+    from .input_freshness import estimate_input_status
     def decimal_text(value):
         return None if value is None else str(value)
+    compact = compact_financial_preview(
+        user, tender, estimate, inputs, calculated, summary,
+        estimate_input_status(estimate)['state'], tender.max_price,
+        estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot,
+    )
+    production = (line.requirements.get('production') or {})
+    route_steps = production.get('route', {}).get('processes') or []
+    route_totals = {}
+    for cost in production.get('costs') or []:
+        if cost.get('amount_total') is not None:
+            step_key = str(cost.get('step_id'))
+            route_totals[step_key] = route_totals.get(step_key, Decimal('0')) + Decimal(str(cost['amount_total']))
+    manual_ids = {str(cost.get('step_id')) for cost in production.get('manual_prices') or []}
+    route_payload = [{
+        'id': str(step['id']),
+        'total': decimal_text(route_totals.get(str(step['id']))),
+        'unit': decimal_text(route_totals[str(step['id'])] / line.quantity)
+                if str(step['id']) in route_totals and line.quantity else None,
+        'manual': str(step['id']) in manual_ids,
+    } for step in route_steps]
+    source_id = (line.requirements or {}).get('source_item_id')
+    finance_key = (f'component-{line.component_id}' if line.component_id else
+                   f'source-{source_id}' if source_id else f'commercial-{line.commercial_item_id}')
+    product_finance = next((row['finance'] for row in compact['lines']
+                            if row['finance_key'] == finance_key), {})
+    product_payload = {
+        'finance_key': finance_key, 'source_id': source_id,
+        'finance': product_finance, 'route_steps': route_payload,
+    }
     summary_payload = {key: decimal_text(value) for key, value in summary.items() if key != 'groups'}
     return {
         'summary': summary_payload,
-        'line': None if changed is None else {key: decimal_text(value) for key, value in changed.items()},
+        'product': product_payload,
+        'lines': compact['lines'],
+        'display': compact['economy'],
+        'full_refresh_required': compact['full_refresh_required'] or line.group_key,
         'estimate_id': estimate.pk,
         'revision': economy_revision(estimate),
     }
@@ -811,7 +854,10 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     tender = Tender.objects.select_for_update().get(pk=tender_id)
     from .calculation_v2_pipeline import source_route_snapshots
     from .models import ComponentRoutePlan
-    snapshot = source_route_snapshots(tender).get(source_id) or {}
+    source = TenderSourceItem.objects.filter(tender=tender, pk=source_id).select_related('parent', 'supersedes').first()
+    if source is None:
+        raise ValueError('Исходная позиция не найдена. Обновите карточку.')
+    snapshot = source_route_snapshots(tender, sources=[source]).get(source_id) or {}
     if not snapshot.get('steps') or snapshot.get('plan_id') != plan_id:
         raise ValueError('Маршрут изменился или не согласован. Обновите карточку.')
     plan = ComponentRoutePlan.objects.select_for_update(of=('self',)).select_related('commercial_item', 'component').filter(pk=plan_id).first()
@@ -866,7 +912,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     from django.core.serializers.json import DjangoJSONEncoder
     import json
     update = json.loads(json.dumps(update, cls=DjangoJSONEncoder))
-    fast = _update_existing_route_cost(tender, good, subject, update)
+    fast = _update_existing_route_cost(user, tender, good, subject, update)
     if fast:
         return fast
     save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)

@@ -328,6 +328,7 @@ class ProductEditingTests(TestCase):
         self.assertEqual(card.status_code, 200)
         self.assertContains(card, 'data-manual-step-price')
         self.assertContains(card, 'Изменено вручную')
+        self.assertContains(card, 'data-route-step-total')
         response = self.client.post(reverse('tender_selection:save_manual_step', args=[self.tender.pk]), {
             'source_id': self.source.pk, 'plan_id': snapshot['plan_id'], 'step_id': steps[0]['id'],
             'mode': 'unit', 'action': 'automatic',
@@ -367,6 +368,9 @@ class ProductEditingTests(TestCase):
         data.update(step_id=snapshot['steps'][1]['id'], mode='unit', amount='2')
         response = self.client.post(url, data, content_type='application/json', secure=True)
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['economy']['product']['finance']['purchase_total'], '300.10')
+        self.assertEqual(len(response.json()['economy']['product']['route_steps']), 2)
+        self.assertIn('Чистая прибыль', response.json()['economy']['display']['results_html'])
         estimate.refresh_from_db()
         self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('300.10'))
         line = estimate.lines.get()

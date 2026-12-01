@@ -3,7 +3,7 @@
 {% if route.steps %}<ol class="training-route__steps" data-route-steps>
 {% for step in route.steps %}
   <li><details class="training-route__step" data-step-id="{{ step.id }}">
-    <summary><b>{{ step.position }}</b><span class="ts-route-step-name">{{ step.name }}</span><span class="ts-route-step-price"><small>{% if step.manual_price %}Вручную{% endif %}</small><strong>{{ step.price_total|rub_precise }}</strong><small>{{ step.price_unit|rub_precise }} / ед.</small></span></summary>
+    <summary><b>{{ step.position }}</b><span class="ts-route-step-name">{{ step.name }}</span><span class="ts-route-step-price" data-route-step-price="{{ step.id }}"><small data-route-step-source>{% if step.manual_price %}Вручную{% endif %}</small><strong data-route-step-total>{{ step.price_total|rub_precise }}</strong><small data-route-step-unit>{{ step.price_unit|rub_precise }} / ед.</small></span></summary>
     <div class="training-route__step-body">
       
       {% include 'tender_selection/_route_step_metadata.html' %}

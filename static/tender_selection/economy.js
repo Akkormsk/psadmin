@@ -12,6 +12,59 @@
     financials:new Map([...node.querySelectorAll('[data-product-finance]')].map(el=>[el.dataset.productFinance+':'+el.dataset.financeView,{html:el.innerHTML,state:el.dataset.financeState}])),
     note:node.querySelector('.ts-finance-explanation')?.innerHTML
   });
+  const money = value => value===null||value===undefined||value==='None'?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(String(value).replace(',','.')))+' ₽';
+  const has = (object,key) => Object.prototype.hasOwnProperty.call(object,key);
+  const states = {current:'',partial:'Рассчитана часть',stale:'Прежний расчёт',unknown:'Актуальность не подтверждена',unavailable:'Нет расчёта'};
+  function applyFinance(node, finance) {
+    if(finance.state!==undefined)node.dataset.financeState=finance.state;
+    if(node.dataset.financeView==='footer'){
+      const total=node.querySelector('.ts-product-cost-total');
+      if(!total)return;
+      if(has(finance,'purchase_total'))total.querySelector('b').textContent=money(finance.purchase_total);
+      let unit=total.querySelector('small');
+      if(has(finance,'purchase_unit')){
+        if(finance.purchase_unit===null){unit?.remove()}
+        else{if(!unit){unit=document.createElement('small');total.append(unit)}unit.textContent=money(finance.purchase_unit)+' / ед.'}
+      }
+    }else{
+      const fields={НМЦК:'nmck',РРЦ:'rrp','Себестоимость':'purchase','Себестоимость (часть)':'purchase','Прибыль*':'profit'};
+      node.querySelectorAll('.ts-finance-cell').forEach(cell=>{
+        const key=fields[cell.dataset.label];if(!key)return;
+        const totalKey=key+'_total',unitKey=key+'_unit';
+        if(key==='purchase'&&has(finance,totalKey)){
+          cell.dataset.label=finance.complete?'Себестоимость':'Себестоимость (часть)';
+        }
+        if(has(finance,totalKey)){
+          const value=finance[totalKey],bold=cell.querySelector('b');
+          if(bold)bold.textContent=money(value);
+          cell.classList.toggle('is-known',value!==null);
+          cell.classList.toggle('is-negative',value!==null&&Number(value)<0);
+        }
+        if(has(finance,unitKey)){
+          let small=cell.querySelector('small');
+          if(finance[unitKey]===null){small?.remove()}
+          else{if(!small){small=document.createElement('small');cell.append(small)}small.textContent=money(finance[unitKey])+' / ед.'}
+        }
+      });
+    }
+    const status=node.querySelector('.ts-finance-status');
+    if(status&&finance.state!==undefined){status.textContent=['stale','partial','unknown'].includes(finance.state)?'ⓘ':'';status.title=states[finance.state]||''}
+  }
+  function applyFinances(lines) {
+    for(const row of lines||[]){
+      root.querySelectorAll('[data-product-finance]').forEach(node=>{
+        if(node.dataset.productFinance===row.finance_key)applyFinance(node,row.finance);
+      });
+    }
+  }
+  function applyEconomy(display) {
+    if(!display)return;
+    for(const [key,value] of Object.entries({offer:display.offer,purchase:display.purchase,vat:display.vat,expenses:display.expenses})){
+      const node=root.querySelector('[data-economy-value="'+key+'"]');if(node)node.textContent=money(value);
+    }
+    const results=root.querySelector('[data-economy-results]');
+    if(results&&display.results_html!==undefined)results.innerHTML=display.results_html;
+  }
   function apply(form,snapshot) {
     if(!snapshot)return;
     for(const [key,value] of snapshot.outputs){const el=form.querySelector('[data-economy-value="'+key+'"]');if(el)el.textContent=value;}
@@ -20,6 +73,16 @@
     const note=root.querySelector('.ts-finance-explanation');if(note&&snapshot.note!==undefined)note.innerHTML=snapshot.note;
   }
   function cancelPending(){clearTimeout(timer);controller?.abort();controller=null;pending=false;}
+  async function fullPreview(form,data,signal){
+    const url=new URL(location.href);
+    url.searchParams.set('analysis_snapshot','1');url.searchParams.set('economy_preview','1');url.searchParams.delete('full_card');
+    url.searchParams.set('reduction',data.reduction_percent);url.searchParams.set('delivery',data.russia_delivery);
+    const response=await fetch(url,{cache:'no-store',signal});
+    if(!response.ok)throw Error('Не удалось обновить расчёт.');
+    const snapshot=new DOMParser().parseFromString(await response.text(),'text/html');
+    if(!snapshot.querySelector('[data-economy-form]'))throw Error('Сервер вернул неполную сводку.');
+    apply(form,readSnapshot(snapshot));
+  }
   function sync(form){
     const actions=form?.querySelector('[data-economy-actions]');if(!actions)return;
     actions.hidden=!dirty;actions.querySelector('[type=submit]').disabled=pending||busy||!valid;
@@ -38,18 +101,26 @@
       const payload=await response.json();
       if(!response.ok||payload.error)throw Error(payload.error||'Не удалось обновить расчёт.');
       if(controller!==request||form!==formFor())return;
-      const summary=payload.summary||{};
-      const number=value=>value===null||value===undefined||value==='None'?null:Number(String(value).replace(',','.'));
-      const money=value=>value===null?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' ₽';
-      const valuesMap={offer:number(summary.rrp_total),purchase:number(summary.purchase_total),vat:number(summary.vat),expenses:number(summary.all_expenses)};
-      for(const [key,value] of Object.entries(valuesMap)){const el=form.querySelector('[data-economy-value="'+key+'"]');if(el)el.textContent=money(value);}
-      const profit=number(summary.net_profit),roi=number(summary.roi);
-      const hero=form.querySelector('.ts-economy__hero');
-      if(hero){const cells=hero.querySelectorAll('strong');if(cells[0])cells[0].textContent=money(profit);if(cells[1])cells[1].textContent=roi===null?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(roi)+'%';hero.classList.toggle('is-unknown',profit===null);hero.classList.toggle('is-loss',profit!==null&&profit<0);}
+      if(payload.full_refresh_required)await fullPreview(form,data,request.signal);
+      else{applyFinances(payload.lines);applyEconomy(payload.economy);}
       error(form);valid=true;
     }catch(e){if(e.name!=='AbortError'&&controller===request){valid=false;error(form,e.message);apply(form,baseline);}}
     finally{if(controller===request){pending=false;sync(form);}}
   }
+  document.addEventListener('ps-manual-price-saved',event=>{
+    const economy=event.detail,form=formFor();
+    if(!economy||economy.full_refresh_required||form?.querySelector('[data-economy-actions]:not([hidden])')){
+      window.tsRefreshProductSnapshot?.({sourceId:economy?.product?.source_id||''});
+      return;
+    }
+    if(economy.product){
+      for(const node of root.querySelectorAll('[data-product-finance]')){
+        if(node.dataset.productFinance===economy.product.finance_key)applyFinance(node,economy.product.finance);
+      }
+    }
+    applyEconomy(economy.display);
+    baseline=readSnapshot(root);
+  });
   function schedule(form){cancelPending();pending=true;valid=false;sync(form);error(form);timer=setTimeout(()=>preview(form),80);}
   root.addEventListener('input',event=>{
     const form=event.target.closest('[data-economy-form]');if(!form||busy||!form.querySelector('[data-economy-actions]'))return;
@@ -72,7 +143,7 @@
       const response=await fetch(form.getAttribute('action'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.elements.csrfmiddlewaretoken.value},body:JSON.stringify(values(form))});
       const data=await response.json();if(!response.ok)throw Error(data.error||'Не удалось сохранить расчёт.');
       dirty=false;form.elements.revision.value=data.revision;
-      document.dispatchEvent(new CustomEvent('ps-product-calculation-saved',{detail:data.summary}));
+      document.dispatchEvent(new CustomEvent('ps-product-economy-saved',{detail:data.summary}));
     }catch(e){error(formFor()||form,e.message||'Не удалось сохранить расчёт.');}
     finally{busy=false;sync(formFor()||form);}
   });
