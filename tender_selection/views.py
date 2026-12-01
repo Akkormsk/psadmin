@@ -547,6 +547,7 @@ def tender_detail(request, pk):
         else reverse("tender_selection:list")
     )
     analysis_snapshot = request.GET.get("analysis_snapshot") == "1"
+    preview = analysis_snapshot and request.GET.get("economy_preview") == "1"
     if tender.opened_at is None and not analysis_snapshot:  # для «жирного» непрочитанного в списке — только реальный заход, не фон
         tender.opened_at = timezone.now()
         tender.save(update_fields=["opened_at"])
@@ -795,7 +796,7 @@ def tender_detail(request, pk):
         from tenders.services import verdict_for
 
         estimate = TenderEstimate.objects.filter(pk=estimate_id).first()
-        if estimate:
+        if estimate and not preview:
             calc_verdict = verdict_for(estimate, tender)
 
     from tenders.product_workspace import estimate_workspace
@@ -808,12 +809,46 @@ def tender_detail(request, pk):
     if notification_total is None:
         notification_total = tender.max_price
     from tenders.models import TenderSettings
-    planned_reduction = estimate.reduction_percent if product_calculation and estimate else (TenderSettings.objects.first() or TenderSettings()).default_reduction_percent
+    from tenders.estimate_actions import economy_editable, economy_inputs
+    from tenders.services import actual_sale_price
+    from tenders.tender_economy import tender_economy
+    settings = TenderSettings.objects.first() or TenderSettings()
+    display_estimate = estimate if product_calculation else None
+    planned_reduction = display_estimate.reduction_percent if display_estimate else settings.default_reduction_percent
+    delivery = display_estimate.russia_delivery if display_estimate else Decimal("0")
+    vat_rate = display_estimate.vat_rate_snapshot if display_estimate else settings.vat_rate
+    actual_price = actual_sale_price(tender)
+    calculation_estimate = display_estimate
+    if preview:
+        if not economy_editable(request.user, tender, display_estimate):
+            return JsonResponse({"error": "Экономика недоступна для изменения."}, status=403)
+        try:
+            new_reduction, delivery = economy_inputs(request.GET.get("reduction"), request.GET.get("delivery"))
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        if actual_price is not None and new_reduction != planned_reduction:
+            return JsonResponse({"error": "Плановое снижение зафиксировано."}, status=400)
+        planned_reduction = new_reduction
+        if display_estimate:
+            from copy import copy
+            calculation_estimate = copy(display_estimate)
+            calculation_estimate.reduction_percent = planned_reduction
+            calculation_estimate.russia_delivery = delivery
     product_finance_totals = present_product_financials(display_items, display_item_groups,
-        product_calculation, estimate, notification_total, default_reduction=planned_reduction)
+        product_calculation, calculation_estimate, notification_total, default_reduction=planned_reduction, actual_price=actual_price)
+    economy = tender_economy(request.user, tender, display_estimate, product_finance_totals,
+                             notification_total, planned_reduction, delivery, vat_rate)
+    if preview:
+        response = render(request, "tender_selection/_economy_preview.html", {
+            "tender": tender, "tender_economy": economy, "display_items": display_items,
+            "display_item_groups": display_item_groups, "planned_reduction": planned_reduction,
+            "product_finance_totals": product_finance_totals,
+        })
+        response["Cache-Control"] = "no-store"
+        return response
     if product_calculation and product_calculation["input_status"]["state"] == "unknown":
         calc_verdict = None
-    if product_finance_totals and product_finance_totals["state"] == "partial":
+    if not economy["complete"]:
         calc_verdict = None
 
     lifecycle = _tender_lifecycle(tender, estimate)
@@ -934,6 +969,7 @@ def tender_detail(request, pk):
         "product_editor_error": editor_error,
         "product_calculation": product_calculation,
         "planned_reduction": planned_reduction,
+        "tender_economy": economy,
         "product_finance_totals": product_finance_totals,
         "route_blocked_reason": route_blocked_reason,
         "calc_verdict": calc_verdict,
@@ -1781,3 +1817,17 @@ def save_manual_step_action(request, pk):
     except (ValueError, TypeError, KeyError) as exc:
         return JsonResponse({'error': str(exc)}, status=400)
     return JsonResponse({'saved': True, 'editor': editor})
+
+
+@superuser_required
+@require_POST
+def save_tender_economy_action(request, pk):
+    import json
+    from tenders.estimate_actions import save_tender_economy
+    try:
+        data = json.loads(request.body)
+        result = save_tender_economy(request.user, pk, data["reduction_percent"], data["russia_delivery"],
+                                     revision=data["revision"])
+    except (ValueError, TypeError, KeyError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result)

@@ -1,0 +1,8 @@
+{% for item in display_items %}
+  {% include "tender_selection/_finance_preview_cells.html" with finance=item.finance finance_key=item.finance_key %}
+  {% for component in item.components_detail %}{% include "tender_selection/_finance_preview_cells.html" with finance=component.finance finance_key=component.finance_key %}{% endfor %}
+{% endfor %}
+{% for group in display_item_groups %}{% include "tender_selection/_finance_preview_cells.html" with finance=group.finance finance_key=group.finance_key %}{% endfor %}
+{% if product_finance_totals %}{% include "tender_selection/_product_financials.html" with finance=product_finance_totals finance_key="total" finance_view="total" %}{% endif %}
+{% include "tender_selection/_finance_note.html" %}
+{% include "tender_selection/_tender_economy.html" %}

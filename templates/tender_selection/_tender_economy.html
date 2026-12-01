@@ -1,0 +1,38 @@
+{% load tender_selection_extras %}
+{% if tender_economy %}
+<section class="ts-economy" id="tender-economy" data-tender-economy aria-labelledby="tender-economy-title">
+  <div class="ts-economy__head"><h3 id="tender-economy-title">Экономика тендера</h3><a class="ts-quiet" href="#ts-panel-analysis">К сценариям ↗</a></div>
+  {% with e=tender_economy %}
+  <form class="ts-economy__grid" data-economy-form action="{% url 'tender_selection:save_tender_economy' tender.pk %}" method="post">
+    {% csrf_token %}
+    <input type="hidden" name="revision" value="{{ e.revision }}">
+    <div class="ts-economy__inputs">
+      <div class="ts-economy__line"><span>НМЦК</span><strong>{{ e.nmck|rub_precise }}</strong></div>
+      {% if e.base is not None %}<div class="ts-economy__line"><span title="Рабочая база отличается от официальной НМЦК">Расчётная база ⓘ</span><strong>{{ e.base|rub_precise }}</strong></div>{% endif %}
+      {% if e.actual %}
+        <input type="hidden" name="reduction_percent" value="{{ e.reduction|floatformat:'2u' }}">
+      {% else %}
+        <div class="ts-economy__line"><label for="ts-economy-reduction">Плановое снижение</label><span class="ts-economy__field"><input id="ts-economy-reduction" name="reduction_percent" type="number" min="0" max="100" step=".01" value="{{ e.reduction|floatformat:'2u' }}"{% if not e.editable %} readonly{% endif %} required><span>%</span></span></div>
+        {% if e.editable %}<input data-economy-slider type="range" aria-label="Плановое снижение" min="0" max="100" step=".01" value="{{ e.reduction|floatformat:'2u' }}"><div class="ts-economy__ticks"><span>0%</span><span>50%</span><span>100%</span></div>{% endif %}
+      {% endif %}
+      <div class="ts-economy__offer"><span>{% if e.actual %}Цена контракта{% else %}Цена предложения{% endif %}</span><strong data-economy-value="offer">{{ e.offer|rub_precise }}</strong></div>
+      <div class="ts-economy__line"><span>{% if not e.complete and e.purchase is not None %}Себестоимость · известная часть{% else %}Себестоимость товаров{% endif %}</span><strong data-economy-value="purchase">{{ e.purchase|rub_precise }}</strong></div>
+      <div class="ts-economy__line"><label for="ts-economy-delivery" title="Только расходы, не включённые в маршруты товаров">Общая доставка ⓘ</label><span class="ts-economy__field ts-economy__delivery"><input id="ts-economy-delivery" name="russia_delivery" inputmode="decimal" value="{{ e.delivery|floatformat:'2u' }}"{% if not e.editable %} readonly{% endif %} required><span>₽</span></span></div>
+      <div class="ts-economy__line"><span>НДС · {{ e.vat_rate|floatformat:"-2" }}%</span><strong data-economy-value="vat">{{ e.vat|rub_precise }}</strong></div>
+      <div class="ts-economy__line ts-economy__expenses"><b>Всего расходов</b><strong data-economy-value="expenses">{{ e.expenses|rub_precise }}</strong></div>
+      {% if e.editable %}<div class="ts-economy__actions" data-economy-actions hidden>{% if e.new_estimate %}<small>При сохранении будет создан расчёт.</small>{% endif %}<button type="button" class="button-secondary" data-economy-cancel>Отмена</button><button type="submit" class="button-success">Сохранить</button></div>{% endif %}
+      <p class="form-error ts-economy__error" data-economy-error role="alert"></p>
+    </div>
+    <div class="ts-economy__results" data-economy-results>
+      <div class="ts-economy__hero{% if e.profit is None %} is-unknown{% elif e.profit < 0 %} is-loss{% endif %}">
+        <div><small>Чистая прибыль{% if e.actual %} (расчётная){% endif %}</small><strong>{{ e.profit|rub_precise }}</strong></div>
+        <div><small title="Чистая прибыль / все расходы × 100%">ROI ⓘ</small><strong>{% if e.roi is not None %}{{ e.roi|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
+      </div>
+      {% if e.segments %}<div class="ts-economy__bar" role="img" aria-label="Структура цены предложения">{% for segment in e.segments %}<span class="ts-economy__part--{{ segment.kind }}" style="flex-basis:{{ segment.percent }}%" title="{{ segment.label }}"></span>{% endfor %}</div>
+      <div class="ts-economy__legend">{% for segment in e.segments %}<span><i class="ts-economy__part--{{ segment.kind }}"></i>{{ segment.label }}</span>{% endfor %}</div>{% endif %}
+      {% if e.profit is None %}<p class="ts-sub">{% if e.state == 'stale' or e.state == 'unknown' %}Проверьте актуальность расчёта.{% else %}Не все цены известны. Итоговая прибыль и ROI пока неизвестны.{% endif %}</p>{% elif e.profit < 0 %}<p class="ts-warn">Расходы превышают цену предложения.</p>{% endif %}
+    </div>
+  </form>
+  {% endwith %}
+</section>
+{% endif %}

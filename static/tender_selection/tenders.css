@@ -584,3 +584,45 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
   .ts-product-cost-total { grid-template-columns:minmax(0,1fr); }
   .ts-product-cost-total b,.ts-product-cost-total small { grid-column:1; text-align:left; }
 }
+
+
+/* Iteration 5: one economy panel below the products. */
+.ts-economy { margin-top:1.75rem; padding-top:1.25rem; border-top:1px solid var(--separator); container: tender-economy / inline-size; min-width:0; }
+.ts-economy__head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.75rem; }
+.ts-economy__head h3 { margin:0; }
+.ts-economy__grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(1rem,3vw,3rem); margin-top:1rem; }
+.ts-economy__inputs,.ts-economy__results { min-width:0; }
+.ts-economy__line,.ts-economy__offer { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:.35rem .75rem; padding:.5rem 0; }
+.ts-economy__line>span:first-child,.ts-economy__line>label,.ts-economy__hero small { color:var(--ink-3); }
+.ts-economy__line>strong,.ts-economy__offer strong,.ts-economy__hero strong { white-space:nowrap; word-break:normal; overflow-wrap:normal; font-variant-numeric:tabular-nums; }
+.ts-economy__line>strong,.ts-economy__offer strong { margin-left:auto; }
+.ts-economy__field { display:inline-flex; align-items:center; gap:.35rem; padding:.25rem .5rem; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); max-width:100%; box-sizing:border-box; }
+.ts-economy__field input { width:7ch; min-width:0; max-width:100%; text-align:right; padding:.25rem; margin:0; box-sizing:content-box; border:0; border-radius:0; background:transparent; color:var(--ink); font:inherit; }
+.ts-economy__delivery input { width:14ch; max-width:65vw; }
+.ts-economy__field:focus-within { outline:2px solid var(--accent); }
+.ts-economy__inputs input[type=range] { width:100%; display:block; accent-color:var(--positive-ink); margin:.6rem 0 .15rem; }
+.ts-economy__ticks { display:flex; justify-content:space-between; font-size:.75rem; color:var(--ink-3); margin-bottom:.75rem; }
+.ts-economy__offer { border-block:1px solid var(--separator); margin:.5rem 0; padding:.8rem 0; }
+.ts-economy__offer strong { font-size:1.45rem; }
+.ts-economy__expenses { border-top:1px solid var(--separator); margin-top:.5rem; }
+.ts-economy__hero { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.9rem; background:var(--tint-positive); border-radius:var(--radius-md); padding:1rem; }
+.ts-economy__hero small { display:block; font-size:.8125rem; margin-bottom:.25rem; }
+.ts-economy__hero strong { display:block; color:var(--positive-ink); font-size:clamp(1.25rem,2vw,1.8rem); }
+.ts-economy__hero.is-loss,.ts-economy__hero.is-unknown { background:var(--tint-neutral); }
+.ts-economy__hero.is-loss strong { color:var(--negative-ink); }
+.ts-economy__hero.is-unknown strong { color:var(--ink-3); }
+.ts-economy__bar { display:flex; height:.7rem; overflow:hidden; border-radius:.5rem; margin:1rem 0 .65rem; }
+.ts-economy__part--cost { background:var(--border); }
+.ts-economy__part--delivery { background:var(--border-positive); }
+.ts-economy__part--vat { background:var(--ink-3); }
+.ts-economy__part--profit { background:var(--positive-ink); }
+.ts-economy__legend { display:flex; flex-wrap:wrap; gap:.5rem 1rem; color:var(--ink-3); font-size:.75rem; }
+.ts-economy__legend span { display:inline-flex; align-items:center; gap:.3rem; }
+.ts-economy__legend i { inline-size:.55rem; block-size:.55rem; border-radius:2px; }
+.ts-economy__actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.5rem; margin-top:.75rem; }
+.ts-economy__actions small { color:var(--ink-3); }
+.ts-economy__actions[hidden],.ts-economy__error:empty { display:none; }
+@container tender-economy (max-width:48rem) {
+  .ts-economy__grid { grid-template-columns:minmax(0,1fr); }
+  .ts-economy__results { border-top:1px solid var(--separator); padding-top:1rem; }
+}
