@@ -271,11 +271,10 @@ def economy_inputs(reduction, delivery):
 
 def economy_editable(user, tender, estimate):
     from tender_selection.models import Tender
-    return (user.is_superuser and tender.status != Tender.DISMISSED and
-            tender.outcome_status in (Tender.OUTCOME_DRAFT, Tender.OUTCOME_PENDING, Tender.OUTCOME_WON) and
-            (tender.outcome_status != Tender.OUTCOME_WON or (tender.contract_price is not None and estimate is not None)) and
-            (estimate is None or estimate.status != TenderEstimate.Status.FINALIZED) and
-            (estimate is not None or tender.source != Tender.EAT))
+    # Working economics are hypothetical, not the recorded auction outcome.
+    # Do not create an estimate implicitly for an archived or unsupported tender.
+    return user.is_superuser and (estimate is not None or (
+        tender.status != Tender.DISMISSED and tender.source != Tender.EAT))
 
 
 def economy_revision(estimate):
@@ -287,7 +286,6 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     from tender_selection.models import Tender
     from tender_selection.services import create_tender_estimate
     from .models import TenderSettings
-    from .services import actual_sale_price
     if not user.is_superuser:
         raise EstimateActionError("Недостаточно прав.")
     reduction, delivery = economy_inputs(reduction_percent, russia_delivery)
@@ -299,8 +297,6 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
         raise EstimateActionError("Экономика этого расчёта недоступна для изменения.")
     if revision is not None and revision != economy_revision(estimate):
         raise EstimateActionError("Расчёт изменился. Обновите карточку.")
-    if actual_sale_price(tender) is not None and reduction != estimate.reduction_percent:
-        raise EstimateActionError("После победы плановое снижение не изменяется.")
     if estimate is None:
         estimate = TenderEstimate.objects.get(pk=create_tender_estimate(user, tender.pk)["estimate_id"])
         estimate.vat_rate_snapshot = (TenderSettings.objects.first() or TenderSettings()).vat_rate

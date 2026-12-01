@@ -810,14 +810,12 @@ def tender_detail(request, pk):
         notification_total = tender.max_price
     from tenders.models import TenderSettings
     from tenders.estimate_actions import economy_editable, economy_inputs
-    from tenders.services import actual_sale_price
     from tenders.tender_economy import tender_economy
     settings = TenderSettings.objects.first() or TenderSettings()
     display_estimate = estimate if product_calculation else None
     planned_reduction = display_estimate.reduction_percent if display_estimate else settings.default_reduction_percent
     delivery = display_estimate.russia_delivery if display_estimate else Decimal("0")
     vat_rate = display_estimate.vat_rate_snapshot if display_estimate else settings.vat_rate
-    actual_price = actual_sale_price(tender)
     calculation_estimate = display_estimate
     if preview:
         if not economy_editable(request.user, tender, display_estimate):
@@ -826,8 +824,6 @@ def tender_detail(request, pk):
             new_reduction, delivery = economy_inputs(request.GET.get("reduction"), request.GET.get("delivery"))
         except ValueError as exc:
             return JsonResponse({"error": str(exc)}, status=400)
-        if actual_price is not None and new_reduction != planned_reduction:
-            return JsonResponse({"error": "Плановое снижение зафиксировано."}, status=400)
         planned_reduction = new_reduction
         if display_estimate:
             from copy import copy
@@ -835,7 +831,7 @@ def tender_detail(request, pk):
             calculation_estimate.reduction_percent = planned_reduction
             calculation_estimate.russia_delivery = delivery
     product_finance_totals = present_product_financials(display_items, display_item_groups,
-        product_calculation, calculation_estimate, notification_total, default_reduction=planned_reduction, actual_price=actual_price)
+        product_calculation, calculation_estimate, notification_total, default_reduction=planned_reduction)
     economy = tender_economy(request.user, tender, display_estimate, product_finance_totals,
                              notification_total, planned_reduction, delivery, vat_rate)
     if preview:

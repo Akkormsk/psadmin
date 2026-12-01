@@ -53,7 +53,7 @@ class TenderEconomyTests(TestCase):
             "revision":revision}, content_type="application/json", secure=True)
         self.assertEqual(conflict.status_code, 400)
 
-    def test_partial_actual_price_and_finalized_protection(self):
+    def test_completed_tender_economy_remains_hypothetical(self):
         from .estimate_actions import economy_revision
         line = self.estimate.lines.get()
         requirements = deepcopy(line.requirements)
@@ -67,23 +67,35 @@ class TenderEconomyTests(TestCase):
         requirements["card_edit"]["known"] = True
         line.requirements = requirements
         line.save(update_fields=["requirements"])
-        self.tender.outcome_status = Tender.OUTCOME_WON
         self.tender.contract_price = Decimal("6234.56")
-        self.tender.save(update_fields=["outcome_status", "contract_price"])
-        result = self.snapshot()
-        self.assertEqual(result.context["tender_economy"]["offer"], Decimal("6234.56"))
-        self.assertEqual(result.context["product_finance_totals"]["rrp_total"], Decimal("6234.56"))
-        self.assertEqual(result.context["tender_economy"]["profit"], Decimal("1422.83"))
-        self.estimate.refresh_from_db()
-        self.assertEqual(self.estimate.reduction_percent, Decimal("30"))
-        result = self.client.post(self.save_url, {"reduction_percent":"20", "russia_delivery":"500",
-            "revision":economy_revision(self.estimate)}, content_type="application/json", secure=True)
-        self.assertEqual(result.status_code, 400)
+        self.tender.contract_reduction_percent = Decimal("37.65")
+        self.tender.bid_price = Decimal("6400")
         self.estimate.status = TenderEstimate.Status.FINALIZED
         self.estimate.save(update_fields=["status", "updated_at"])
-        result = self.client.post(self.save_url, {"reduction_percent":"30", "russia_delivery":"500",
-            "revision":economy_revision(self.estimate)}, content_type="application/json", secure=True)
-        self.assertEqual(result.status_code, 400)
+        for outcome in (Tender.OUTCOME_PUBLISHED, Tender.OUTCOME_LOST, Tender.OUTCOME_WON):
+            self.tender.outcome_status = outcome
+            self.tender.save(update_fields=["outcome_status", "contract_price",
+                                            "contract_reduction_percent", "bid_price"])
+            self.estimate.refresh_from_db()
+            before = self.estimate.reduction_percent
+            result = self.snapshot(economy_preview="1", reduction="20", delivery="500")
+            self.assertEqual(result.status_code, 200)
+            self.assertTrue(result.context["tender_economy"]["editable"])
+            self.assertEqual(result.context["product_finance_totals"]["rrp_total"], Decimal("8000"))
+            self.assertEqual(result.context["tender_economy"]["profit"], Decimal("2600"))
+            self.estimate.refresh_from_db()
+            self.assertEqual(self.estimate.reduction_percent, before)
+            result = self.client.post(self.save_url, {"reduction_percent":"20", "russia_delivery":"500",
+                "revision":economy_revision(self.estimate)}, content_type="application/json", secure=True)
+            self.assertEqual(result.status_code, 200, result.content)
+            self.tender.refresh_from_db()
+            self.assertEqual(self.tender.outcome_status, outcome)
+            self.assertEqual(self.tender.contract_price, Decimal("6234.56"))
+            self.assertEqual(self.tender.contract_reduction_percent, Decimal("37.65"))
+            self.assertEqual(self.tender.bid_price, Decimal("6400"))
+            self.estimate.refresh_from_db()
+            self.assertEqual(self.estimate.status, TenderEstimate.Status.FINALIZED)
+            self.assertEqual(self.snapshot().context["tender_economy"]["profit"], Decimal("2600"))
 
     def test_assistant_uses_same_save_and_invalid_values_rejected(self):
         from .assistant_tools import execute_tool
@@ -97,7 +109,7 @@ class TenderEconomyTests(TestCase):
         self.assertEqual(self.estimate.reduction_percent, Decimal("10"))
         self.assertEqual(self.estimate.russia_delivery, Decimal("100"))
 
-    def test_economy_slider_visible_with_partial_cost_and_locked_when_finalized(self):
+    def test_economy_slider_visible_with_partial_cost_even_when_finalized(self):
         line = self.estimate.lines.get()
         requirements = deepcopy(line.requirements)
         requirements["card_edit"]["known"] = False
@@ -111,8 +123,8 @@ class TenderEconomyTests(TestCase):
         self.estimate.save(update_fields=["status", "updated_at"])
         response = self.snapshot()
         self.assertContains(response, 'data-economy-slider')
-        self.assertContains(response, 'disabled aria-describedby="ts-economy-locked"')
-        self.assertFalse(response.context["tender_economy"]["editable"])
+        self.assertNotContains(response, 'disabled aria-describedby="ts-economy-locked"')
+        self.assertTrue(response.context["tender_economy"]["editable"])
 
     def test_corrected_nmck_warning_tracks_preview_without_changing_official_price(self):
         from .tender_economy import tender_economy
