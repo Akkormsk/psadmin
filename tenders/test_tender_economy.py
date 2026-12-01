@@ -38,6 +38,9 @@ class TenderEconomyTests(TestCase):
                                   secure=True)
         self.assertEqual(compact.status_code, 200)
         self.assertEqual(Decimal(compact.json()["summary"]["net_profit"]), Decimal("2600"))
+        self.assertEqual(Decimal(compact.json()["economy"]["profit"]), Decimal("2600"))
+        self.assertEqual(compact.json()["lines"][0]["finance_key"], f"source-{self.estimate.lines.get().requirements['source_item_id']}")
+        self.assertIn("Чистая прибыль", compact.json()["economy"]["results_html"])
         self.assertNotIn("card", compact.json())
         preview = self.snapshot(economy_preview="1", reduction="20", delivery="500")
         self.assertEqual(preview.status_code, 200)
@@ -60,6 +63,19 @@ class TenderEconomyTests(TestCase):
         conflict = self.client.post(self.save_url, {"reduction_percent":"21", "russia_delivery":"0",
             "revision":revision}, content_type="application/json", secure=True)
         self.assertEqual(conflict.status_code, 400)
+
+    def test_compact_preview_does_not_show_profit_for_incomplete_cost(self):
+        line = self.estimate.lines.get()
+        requirements = deepcopy(line.requirements)
+        requirements["card_edit"]["known"] = False
+        line.requirements = requirements
+        line.save(update_fields=["requirements"])
+        preview_url = reverse("tender_selection:preview_tender_economy", args=[self.tender.pk])
+        response = self.client.get(preview_url, {"reduction_percent":"20", "russia_delivery":"0"},
+                               secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIsNone(response.json()["economy"]["profit"])
+        self.assertIn("пока неизвестны", response.json()["economy"]["results_html"])
 
     def test_completed_tender_economy_remains_hypothetical(self):
         from .estimate_actions import economy_revision

@@ -43,6 +43,9 @@
       badge.textContent = label;
       container.replaceChildren(badge);
     }
+    document.addEventListener('ps-product-economy-saved', function () {
+      resultNotice('Расчёт обновлён');
+    });
     document.addEventListener('ps-product-calculation-saved', async function () {
       if (badgeRequest) badgeRequest.abort();
       var request = new AbortController();

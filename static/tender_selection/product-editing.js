@@ -109,17 +109,18 @@ async function tsPostManualPrice(control,data){
   }
   form.hidden=true;
   actions.hidden=false;
-  if(result.economy){
-    const economy=result.economy;
-    const purchase=document.querySelector('[data-economy-value="purchase"]');
-    const rrp=document.querySelector('[data-economy-value="offer"]');
-    const vat=document.querySelector('[data-economy-value="vat"]');
-    const expenses=document.querySelector('[data-economy-value="expenses"]');
-    const money=value=>value===null||value===undefined||value==='None'?null:new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(String(value).replace(',','.')));
-    if(purchase&&economy.summary.purchase_total!==undefined)purchase.textContent=(money(economy.summary.purchase_total)??'—')+' ₽';
-    if(rrp&&economy.summary.rrp_total!==undefined)rrp.textContent=(money(economy.summary.rrp_total)??'—')+' ₽';
-    if(vat&&economy.summary.vat!==undefined)vat.textContent=(money(economy.summary.vat)??'—')+' ₽';
-    if(expenses&&economy.summary.all_expenses!==undefined)expenses.textContent=(money(economy.summary.all_expenses)??'—')+' ₽';
+  const economy=result.economy;
+  if(economy?.product&&!economy.full_refresh_required){
+    for(const step of economy.product.route_steps||[]){
+      const price=document.querySelector(`[data-route-step-price="${CSS.escape(step.id)}"]`);
+      if(!price)continue;
+      const source=price.querySelector('[data-route-step-source]');
+      const total=price.querySelector('[data-route-step-total]');
+      const unit=price.querySelector('[data-route-step-unit]');
+      if(source)source.textContent=step.manual?'Вручную':'';
+      if(total)total.textContent=step.total===null?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(step.total))+' ₽';
+      if(unit)unit.textContent=step.unit===null?'':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(step.unit))+' ₽ / ед.';
+    }
     document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:economy}));
   }else{
     await tsRefreshProductSnapshot({editorData:result.editor,sourceId:data.source_id,stepId:data.step_id});

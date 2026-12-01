@@ -1,4 +1,6 @@
 """Economy presentation: unknown costs must never masquerade as zero."""
+from django.template.loader import render_to_string
+
 from .estimate_actions import economy_editable, economy_revision
 from .services import economy_amounts, _parse_document_decimal
 
@@ -30,3 +32,7 @@ def tender_economy(user, tender, estimate, totals, notification_total, reduction
             if value > 0:
                 result["segments"].append({"label": label, "kind": kind, "percent": format(value / offer * 100, ".6f")})
     return result
+
+
+def economy_results_html(economy):
+    return render_to_string("tender_selection/_economy_results.html", {"tender_economy": economy})

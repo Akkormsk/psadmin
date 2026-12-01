@@ -2922,6 +2922,7 @@ def run_next_tender_understanding_job(*, router: BatchRouter | None = None, enri
 
 def source_route_snapshots(tender, sources=None):
     """Current accepted-position routes, shared by card, estimate and assistant; SELECT only."""
+    scoped = sources is not None
     sources = list(routing_source_items(tender) if sources is None else sources)
     from .product_editing import working_route_snapshot_sources
     sources = working_route_snapshot_sources(tender, sources)
@@ -2933,7 +2934,11 @@ def source_route_snapshots(tender, sources=None):
     job = TenderComputeJob.objects.filter(tender=tender, version__startswith="v2").order_by("-pk").first()
     active = bool(job and job.status in {"queued", "preparing_input", "running", "routing", "preparing"})
     from .document_enrichment import document_proposal_changes
-    pending_parents = {item.parent_id for item in TenderSourceItem.objects.filter(tender=tender, source_type="document_proposal", is_active=False).select_related("parent") if document_proposal_changes(item)}
+    pending = TenderSourceItem.objects.filter(tender=tender, source_type="document_proposal", is_active=False)
+    if scoped:
+        source_ids = {source.pk for source in sources}
+        pending = pending.filter(parent_id__in=source_ids)
+    pending_parents = {item.parent_id for item in pending.select_related("parent") if document_proposal_changes(item)}
     answers = _route_owner_answer_map(sources)
     interactions = {question.source_item_id: question for question in OwnerInteraction.objects.filter(tender=tender, source_item__in=sources, compute_line__isnull=False, status__in=["suggested", "resolved"], context__optional_route_choice=True).order_by("pk")}
     result = {}
