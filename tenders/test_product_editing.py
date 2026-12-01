@@ -357,6 +357,8 @@ class ProductEditingTests(TestCase):
         response = self.client.post(url, data, content_type='application/json', secure=True)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(response.json()['saved'])
+        self.assertIsNotNone(response.json()['economy'])
+        self.assertIn('summary', response.json()['economy'])
         estimate = self.tender.estimates.get()
         self.assertEqual(estimate.lines.get().material_unit, Decimal('1'))
         self.assertEqual(estimate.lines.get().requirements['production']['totals']['cost_total'], '100.10')

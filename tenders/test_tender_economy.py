@@ -33,6 +33,12 @@ class TenderEconomyTests(TestCase):
         from .estimate_actions import economy_revision
         lines = list(self.estimate.lines.values())
         original = deepcopy(self.estimate.summary_snapshot)
+        preview_url = reverse("tender_selection:preview_tender_economy", args=[self.tender.pk])
+        compact = self.client.get(preview_url, {"reduction_percent":"20", "russia_delivery":"500"},
+                                  secure=True)
+        self.assertEqual(compact.status_code, 200)
+        self.assertEqual(Decimal(compact.json()["summary"]["net_profit"]), Decimal("2600"))
+        self.assertNotIn("card", compact.json())
         preview = self.snapshot(economy_preview="1", reduction="20", delivery="500")
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.context["tender_economy"]["profit"], Decimal("2600"))
@@ -44,6 +50,8 @@ class TenderEconomyTests(TestCase):
         result = self.client.post(self.save_url, {"reduction_percent":"20", "russia_delivery":"500",
             "revision":revision}, content_type="application/json", secure=True)
         self.assertEqual(result.status_code, 200, result.content)
+        self.assertIn("summary", result.json())
+        self.assertEqual(Decimal(result.json()["summary"]["net_profit"]), Decimal("2600"))
         self.estimate.refresh_from_db()
         self.assertEqual(self.estimate.summary_snapshot["net_profit"], "2600.00")
         self.assertEqual(list(self.estimate.lines.values()), lines)

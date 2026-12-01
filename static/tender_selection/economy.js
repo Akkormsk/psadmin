@@ -29,19 +29,28 @@
   async function preview(form){
     controller?.abort();const request=new AbortController();controller=request;pending=true;sync(form);
     try{
-      const data=values(form),url=new URL(location.href);
-      url.searchParams.set('analysis_snapshot','1');url.searchParams.set('economy_preview','1');url.searchParams.delete('full_card');
-      url.searchParams.set('reduction',data.reduction_percent);url.searchParams.set('delivery',data.russia_delivery);
+      const data=values(form);
+      const previewUrl=form.dataset.economyPreviewUrl;
+      const url=new URL(previewUrl,location.origin);
+      url.searchParams.set('reduction_percent',data.reduction_percent);
+      url.searchParams.set('russia_delivery',data.russia_delivery);
       const response=await fetch(url,{cache:'no-store',signal:request.signal});
-      if(!response.ok||response.redirected){let message='Не удалось обновить расчёт.';try{message=(await response.json()).error||message;}catch{}throw Error(message);}
-      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-      if(!doc.querySelector('[data-economy-form]'))throw Error('Не удалось получить расчёт.');
+      const payload=await response.json();
+      if(!response.ok||payload.error)throw Error(payload.error||'Не удалось обновить расчёт.');
       if(controller!==request||form!==formFor())return;
-      apply(form,readSnapshot(doc));error(form);valid=true;
+      const summary=payload.summary||{};
+      const number=value=>value===null||value===undefined||value==='None'?null:Number(String(value).replace(',','.'));
+      const money=value=>value===null?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' ₽';
+      const valuesMap={offer:number(summary.rrp_total),purchase:number(summary.purchase_total),vat:number(summary.vat),expenses:number(summary.all_expenses)};
+      for(const [key,value] of Object.entries(valuesMap)){const el=form.querySelector('[data-economy-value="'+key+'"]');if(el)el.textContent=money(value);}
+      const profit=number(summary.net_profit),roi=number(summary.roi);
+      const hero=form.querySelector('.ts-economy__hero');
+      if(hero){const cells=hero.querySelectorAll('strong');if(cells[0])cells[0].textContent=money(profit);if(cells[1])cells[1].textContent=roi===null?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(roi)+'%';hero.classList.toggle('is-unknown',profit===null);hero.classList.toggle('is-loss',profit!==null&&profit<0);}
+      error(form);valid=true;
     }catch(e){if(e.name!=='AbortError'&&controller===request){valid=false;error(form,e.message);apply(form,baseline);}}
     finally{if(controller===request){pending=false;sync(form);}}
   }
-  function schedule(form){cancelPending();pending=true;valid=false;sync(form);error(form);timer=setTimeout(()=>preview(form),180);}
+  function schedule(form){cancelPending();pending=true;valid=false;sync(form);error(form);timer=setTimeout(()=>preview(form),80);}
   root.addEventListener('input',event=>{
     const form=event.target.closest('[data-economy-form]');if(!form||busy||!form.querySelector('[data-economy-actions]'))return;
     const slider=form.querySelector('[data-economy-slider]');
@@ -63,7 +72,7 @@
       const response=await fetch(form.getAttribute('action'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.elements.csrfmiddlewaretoken.value},body:JSON.stringify(values(form))});
       const data=await response.json();if(!response.ok)throw Error(data.error||'Не удалось сохранить расчёт.');
       dirty=false;form.elements.revision.value=data.revision;
-      await tsRefreshProductSnapshot();document.dispatchEvent(new CustomEvent('ps-product-calculation-saved'));
+      document.dispatchEvent(new CustomEvent('ps-product-calculation-saved',{detail:data.summary}));
     }catch(e){error(formFor()||form,e.message||'Не удалось сохранить расчёт.');}
     finally{busy=false;sync(formFor()||form);}
   });
