@@ -14,8 +14,6 @@
 
 - **Responsive UI:** Use fluid widths, relative sizing and responsive grid/container breakpoints. Every screen must work on desktop, tablet and phone; avoid fixed pixel widths for content, forms and layout. Reuse shared controls.
 - **Minimal UI:** Show only text that directly affects the next user action. Move secondary explanations, routine status labels and evidence into accessible tooltips or compact info indicators; never hide actionable errors or uncertainty. Reuse shared styles.
-- **Route corrections and learning:** Do not add a free manual editor for route structure. Future Hermes owns user-driven route corrections and records every correction in learning history; distinguish reusable knowledge from calculation-specific exceptions. Existing route question controls remain temporary until Hermes replaces them. Manual stage pricing is not route editing.
-- **Working routes:** Keep one current working route per calculation component; reconcile existing steps by stable identity. Input discrepancies warn rather than block manual pricing. Rebuild only on explicit refresh or command; preserve prices of retained steps and do not invalidate routes for unrelated catalogue edits. Keep source evidence read-only and retain security, ownership and finalized-calculation protections.
 
 ## 2. Branch Lifecycle & Cleanup
 - **Hierarchy:** `main` (PROD) ← `test-server` (staging, auto-deploys on push) ← `feature/*` (1 chat = 1 feature).
@@ -23,7 +21,7 @@
 
 ## 3. Documentation & Modular Protocols
 - **Single Source of Truth:** `docs/assistant_protocol.md` is the high-level system index and invariant registry. Do not create `CLAUDE.md` or random notes.
-- **Domain Modularity:** When updating documentation adds or expands a distinct business domain, proactively split that domain into `docs/protocols/<domain>.md` and link it in the main index. Read ONLY the protocol file relevant to the current task.
+- **Domain Modularity:** When updating documentation adds or expands a distinct business domain, proactively split that domain into `docs/protocols/<domain>.md` and link it in the main index. Before changing a domain, read its applicable protocol(s) via the index. Keep domain behavior and temporary product decisions in those protocols, not in AGENTS.md. Keep active task progress in its temporary handoff.
 - **Statuses & Sync:** Use honest statuses (`PROD_VERIFIED`, `TEST_VERIFIED`, `CODE_ONLY`, `DECIDED_BACKLOG`, `DEFERRED`, `REJECTED`) with deployed SHA. Update the relevant protocol in the same commit set as code/TEST changes. Remember: `test-server` deploys on every push; PROD deploy requires explicit approval (and extra confirmation during 09:00–19:00 MSK).
 
 ## 4. Assistant Capabilities (M3.1 / M3.2)

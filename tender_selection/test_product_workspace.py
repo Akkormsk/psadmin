@@ -203,6 +203,61 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn(message, html)
         self.assertNotIn('class="training-route__step"', html)
 
+    def test_route_alternatives_hidden_until_hermes(self):
+        html = render_to_string('tender_selection/_product_route.html', {
+            'tender': SimpleNamespace(pk=7),
+            'route': {'state': 'ready', 'plan_id': 1,
+                      'interaction': {'question': 'Рабочее решение для маршрута',
+                                      'options': ['С закупкой', 'Без закупки'],
+                                      'selected': 'С закупкой', 'url': '/answer'},
+                      'steps': [{'id': 1, 'position': 1, 'name': 'Закупка',
+                                 'price_total': '12000', 'price_unit': '120'}]}})
+        self.assertNotIn('data-owner-answer', html)
+        self.assertNotIn('Рабочее решение для маршрута', html)
+        self.assertNotIn('Без закупки', html)
+        self.assertIn('Закупка', html)
+        self.assertIn('data-route-step-total', html)
+
+
+    def test_risk_panel_displays_existing_factor_levels_without_inventing_ratings(self):
+        risk = {'risk_level': 'high', 'risk_facts': {'documents_sufficient': True, 'batch_days': 5},
+                'risk_factors': [{'level': 'high', 'code': 'short_batch', 'text': 'Короткий срок заявки'},
+                                 {'level': 'medium', 'code': 'item_1875_confirmation', 'text': 'Подтвердить происхождение'}],
+                'application_security': '1%', 'contract_security': '5%', 'penalties': 'По контракту',
+                'execution_deadline': {'date': '31.12.2026'}, 'legal_risks': 'Сохранённое заключение'}
+        html = render_to_string('tender_selection/_risk_block.html', {'risk': risk, 'risk_docs': ['Контракт.pdf']})
+        self.assertIn('data-risk-level="high"', html)
+        self.assertIn('5 кал. дн. на заявку', html)
+        self.assertIn('Короткий срок заявки', html)
+        self.assertIn('Подтвердить происхождение', html)
+        self.assertIn('Сохранённое заключение', html)
+        self.assertIn('Контракт.pdf', html)
+        from tender_selection.templatetags.tender_selection_extras import risk_panel
+        rows = {row['key']: row for row in risk_panel(risk)['rows']}
+        self.assertEqual(rows['deadlines']['level'], 'high')
+        self.assertEqual(rows['national']['level'], 'medium')
+        self.assertEqual(rows['security']['level'], 'unknown')
+        self.assertEqual(rows['penalties']['level'], 'unknown')
+        self.assertEqual(rows['samples']['label'], 'Нет оценки')
+        self.assertNotIn('ts-risk-chip--low', html)
+
+    def test_risk_panel_distinguishes_incomplete_and_stale_assessments(self):
+        from tender_selection.templatetags.tender_selection_extras import risk_panel
+        for flag in ('preliminary', 'degraded', 'stale'):
+            with self.subTest(flag=flag):
+                risk = {'risk_level': 'low', flag: True, 'risk_facts': {'documents_sufficient': True}}
+                html = render_to_string('tender_selection/_risk_block.html', {'risk': risk})
+                self.assertIn('data-risk-level="unknown"', html)
+                self.assertNotIn('aria-current="true"', html)
+        risk = {'risk_level': 'high', 'stale': True, 'risk_factors': [
+            {'code': 'samples', 'level': 'high', 'text': 'Старый фактор'}]}
+        self.assertEqual(risk_panel(risk)['level'], 'unknown')
+        self.assertEqual(risk_panel(risk)['factors'][0]['level'], 'unknown')
+        self.assertEqual(risk_panel({'risk_level': 'low', 'risk_facts': {
+            'documents_sufficient': True}})['level'], 'low')
+        empty = render_to_string('tender_selection/_risk_block.html', {})
+        self.assertNotIn('data-risk-level', empty)
+
     def test_route_status_renders_missing_route_without_exception(self):
         for context in ({}, {'route': {}}, {'route': {'state': 'pending', 'steps': []}}):
             with self.subTest(context=context):
