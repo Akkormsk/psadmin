@@ -203,6 +203,21 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn(message, html)
         self.assertNotIn('class="training-route__step"', html)
 
+    def test_route_alternatives_hidden_until_hermes(self):
+        html = render_to_string('tender_selection/_product_route.html', {
+            'tender': SimpleNamespace(pk=7),
+            'route': {'state': 'ready', 'plan_id': 1,
+                      'interaction': {'question': 'Рабочее решение для маршрута',
+                                      'options': ['С закупкой', 'Без закупки'],
+                                      'selected': 'С закупкой', 'url': '/answer'},
+                      'steps': [{'id': 1, 'position': 1, 'name': 'Закупка',
+                                 'price_total': '12000', 'price_unit': '120'}]}})
+        self.assertNotIn('data-owner-answer', html)
+        self.assertNotIn('Рабочее решение для маршрута', html)
+        self.assertNotIn('Без закупки', html)
+        self.assertIn('Закупка', html)
+        self.assertIn('data-route-step-total', html)
+
     def test_route_status_renders_missing_route_without_exception(self):
         for context in ({}, {'route': {}}, {'route': {'state': 'pending', 'steps': []}}):
             with self.subTest(context=context):
