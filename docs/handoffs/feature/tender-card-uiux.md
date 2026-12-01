@@ -16,6 +16,24 @@
 # Next Step
 Владелец подтвердил работу маршрутов и ручных цен 30.11.2026, вёрстку отложил. Итерация 4: финансовые показатели товаров, целевые тесты и приёмка TEST. Затем итерация 5 — полная экономика, сначала HTML-макет. PROD не менять.
 
+## 01.12.2026 — локальное устранение задержки ручной цены
+
+Причина: сохранение ручной цены выполняло точечное обновление строки расчёта,
+но затем браузер запрашивал полный `_analysis_result` через
+`tsRefreshProductSnapshot`; этот GET снова собирал карточку, товары,
+характеристики, маршруты и ТЗ. Экономический preview также запрашивал detail
+страницу и парсил весь HTML.
+
+Изменение: POST ручной цены возвращает compact `economy` snapshot и может
+обновлять existing estimate без повторного GET карточки. Preview снижения,
+бегунка и доставки переведен на read-only JSON GET общего backend calculator.
+После успешного save economy больше не вызывается full snapshot refresh.
+Ручные цены, история, маршруты и раскрытый товар сохраняются.
+
+Статус: CODE_ONLY до целевого TEST deployment. Целевые 27 тестов PASS локально,
+strict assistant coverage PASS. Фактический TEST SHA и замеры server/DB/browser
+будут дописаны после развертывания.
+
 ## Технические проверки и незавершённые задачи
 - Причина HTML вместо JSON воспроизведена: в JSONField попадал представленческий `Decimal` количества, что давало необработанный 500. Перед записью снимок очищается от полей представления; точечная регрессия подтвердила JSON-ответ реального endpoint.
 - Существующие реализации: tenders/product_editing.py (save_products, save_route_prices, save_manual_step, manual_step_prices), tenders/calculation_v2_pipeline.py (source_route_snapshots), tenders/routes.py (_assemble_costs, _totals_from_costs), tenders/product_financials.py, tenders/services.py (calculate_tender), tenders/estimate_actions.py, tenders/input_freshness.py. UI: tender_selection/views.py, urls.py; templates/tender_selection/_product_entry.html, _product_editor.html, _product_route.html, _route_step_metadata.html, _product_calculation_script.html, _analysis_result.html; static/tender_selection/product-editing.js, products.js, tenders.css.

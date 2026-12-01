@@ -282,6 +282,35 @@ def economy_revision(estimate):
 
 
 @transaction.atomic
+def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery):
+    from tender_selection.models import Tender
+    from .models import TenderSettings
+    if not user.is_superuser:
+        raise EstimateActionError("Недостаточно прав.")
+    reduction, delivery = economy_inputs(reduction_percent, russia_delivery)
+    tender = Tender.objects.select_for_update().filter(pk=tender_id).first()
+    if tender is None:
+        raise EstimateActionError("Тендер не найден.")
+    estimate = tender.estimates.order_by("-updated_at", "-pk").first()
+    if not economy_editable(user, tender, estimate):
+        raise EstimateActionError("Экономика этого расчёта недоступна для изменения.")
+    if estimate is None:
+        lines = []
+        vat_rate = (TenderSettings.objects.first() or TenderSettings()).vat_rate
+    else:
+        lines = list(estimate.lines.values("name", "quantity", "nmck_unit", "material_unit",
+                                           "application_unit", "logistics_unit", "group_key",
+                                           "requirements"))
+        vat_rate = estimate.vat_rate_snapshot
+    _, summary = calculate_tender(lines, reduction, delivery, vat_rate)
+    return {
+        "reduction_percent": str(reduction),
+        "russia_delivery": str(delivery),
+        "summary": {key: str(value) if key != "groups" else value for key, value in summary.items()},
+    }
+
+
+@transaction.atomic
 def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, revision=None):
     from tender_selection.models import Tender
     from tender_selection.services import create_tender_estimate
@@ -312,4 +341,5 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     estimate.russia_delivery = delivery
     estimate.save(update_fields=["reduction_percent", "russia_delivery", "vat_rate_snapshot", "summary_snapshot", "updated_at"])
     return {"saved": True, "estimate_id": estimate.pk, "revision": economy_revision(estimate),
-            "reduction_percent": str(reduction), "russia_delivery": str(delivery)}
+            "reduction_percent": str(reduction), "russia_delivery": str(delivery),
+            "summary": {key: str(value) if key != "groups" else value for key, value in summary.items()}}

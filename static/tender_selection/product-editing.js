@@ -94,7 +94,36 @@ async function tsPostManualPrice(control,data){
   let result;try{result=await response.json()}catch{throw new Error('Сервер вернул некорректный ответ. Цена не изменена.')}
   if(!response.ok)throw new Error(result.error||'Не удалось сохранить цену.');
   error.textContent='';
-  await tsRefreshProductSnapshot({editorData:result.editor,sourceId:data.source_id,stepId:data.step_id});
+  const actions=control.querySelector('[data-manual-step-actions]');
+  const meta=actions.querySelector('[data-manual-step-meta]');
+  const open=actions.querySelector('[data-open-manual-price]');
+  const automatic=actions.querySelector('[data-return-automatic]');
+  if(data.action==='automatic'){
+    if(meta){meta.hidden=true;meta.textContent='';}
+    if(open)open.querySelector('span').textContent='Указать цену вручную';
+    if(automatic)automatic.hidden=true;
+  }else{
+    if(meta){meta.hidden=false;meta.textContent='Изменено вручную · сохранено сейчас';}
+    if(open)open.querySelector('span').textContent='Изменить цену';
+    if(automatic)automatic.hidden=false;
+  }
+  form.hidden=true;
+  actions.hidden=false;
+  if(result.economy){
+    const economy=result.economy;
+    const purchase=document.querySelector('[data-economy-value="purchase"]');
+    const rrp=document.querySelector('[data-economy-value="offer"]');
+    const vat=document.querySelector('[data-economy-value="vat"]');
+    const expenses=document.querySelector('[data-economy-value="expenses"]');
+    const money=value=>value===null||value===undefined||value==='None'?null:new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(String(value).replace(',','.')));
+    if(purchase&&economy.summary.purchase_total!==undefined)purchase.textContent=(money(economy.summary.purchase_total)??'—')+' ₽';
+    if(rrp&&economy.summary.rrp_total!==undefined)rrp.textContent=(money(economy.summary.rrp_total)??'—')+' ₽';
+    if(vat&&economy.summary.vat!==undefined)vat.textContent=(money(economy.summary.vat)??'—')+' ₽';
+    if(expenses&&economy.summary.all_expenses!==undefined)expenses.textContent=(money(economy.summary.all_expenses)??'—')+' ₽';
+    document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:economy}));
+  }else{
+    await tsRefreshProductSnapshot({editorData:result.editor,sourceId:data.source_id,stepId:data.step_id});
+  }
 }
 document.addEventListener('click',async event=>{
   const control=event.target.closest('[data-manual-step-control]');if(!control)return;

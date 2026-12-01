@@ -3,7 +3,7 @@
 <section class="ts-economy" id="tender-economy" data-tender-economy aria-labelledby="tender-economy-title">
   <div class="ts-economy__head"><h3 id="tender-economy-title">Экономика тендера</h3><a class="ts-quiet" href="#ts-panel-analysis">К сценариям ↗</a></div>
   {% with e=tender_economy %}
-  <form class="ts-economy__grid" data-economy-form action="{% url 'tender_selection:save_tender_economy' tender.pk %}" method="post">
+  <form class="ts-economy__grid" data-economy-form action="{% url 'tender_selection:save_tender_economy' tender.pk %}" data-economy-preview-url="{% url 'tender_selection:preview_tender_economy' tender.pk %}" method="post">
     {% csrf_token %}
     <input type="hidden" name="revision" value="{{ e.revision }}">
     <div class="ts-economy__inputs">

@@ -1812,7 +1812,22 @@ def save_manual_step_action(request, pk):
                                   action=data.get('action', 'set'))
     except (ValueError, TypeError, KeyError) as exc:
         return JsonResponse({'error': str(exc)}, status=400)
-    return JsonResponse({'saved': True, 'editor': editor})
+    if isinstance(editor, dict) and 'summary' in editor:
+        return JsonResponse({'saved': True, 'economy': editor})
+    return JsonResponse({'saved': True, 'economy': None, 'editor': editor})
+
+
+@superuser_required
+@require_GET
+def preview_tender_economy_action(request, pk):
+    from tenders.estimate_actions import preview_tender_economy
+    try:
+        result = preview_tender_economy(request.user, pk,
+                                        request.GET["reduction_percent"],
+                                        request.GET["russia_delivery"])
+    except (ValueError, TypeError, KeyError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result)
 
 
 @superuser_required

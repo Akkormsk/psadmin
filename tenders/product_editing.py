@@ -726,7 +726,7 @@ def _update_existing_route_cost(tender, good, subject, update):
         raise ValueError('Сначала верните тендер из архива.')
     estimate = tender.estimates.select_for_update().order_by('-updated_at', '-pk').first()
     if estimate is None:
-        return False
+        return None
     if estimate.status == TenderEstimate.Status.FINALIZED:
         raise ValueError('Расчёт зафиксирован. Изменение рабочего состава требует отдельного решения.')
     lines = list(estimate.lines.select_for_update().all())
@@ -735,7 +735,7 @@ def _update_existing_route_cost(tender, good, subject, update):
         line.commercial_item_id == good.pk and not line.component_id if simple
         else line.component_id == subject.pk)]
     if len(matches) != 1:
-        return False
+        return None
     line = matches[0]
     basis = input_basis(good)
     edit = (line.requirements or {}).get('card_edit') or {}
@@ -750,7 +750,7 @@ def _update_existing_route_cost(tender, good, subject, update):
             or any(not isinstance((row.requirements or {}).get('card_edit'), dict)
                    or 'known' not in row.requirements['card_edit']
                    or 'nmck_known' not in row.requirements['card_edit'] for row in lines)):
-        return False
+        return None
     update = {**update, 'basis': basis if simple else component_basis(subject)}
     subject_edit['route_price'] = update
     provenance['card_edit'] = subject_edit
@@ -778,7 +778,7 @@ def _update_existing_route_cost(tender, good, subject, update):
                'requirements': row.requirements,
                **{field + '_unit': getattr(row, field + '_unit') for field in COST_FIELDS}}
               for row in lines]
-    _, summary = calculate_tender(inputs, estimate.reduction_percent,
+    calculated, summary = calculate_tender(inputs, estimate.reduction_percent,
                                  estimate.russia_delivery, estimate.vat_rate_snapshot)
     previous = estimate.summary_snapshot or {}
     estimate.summary_snapshot = {**previous, **{
@@ -791,7 +791,17 @@ def _update_existing_route_cost(tender, good, subject, update):
     # Keep the original conditions fingerprint: a price edit cannot certify
     # changed requirements or conditions.
     estimate.save(update_fields=['summary_snapshot', 'updated_at'])
-    return True
+    changed = next((values for saved, values in zip(lines, calculated) if saved.pk == line.pk), None)
+    from .estimate_actions import economy_revision
+    def decimal_text(value):
+        return None if value is None else str(value)
+    summary_payload = {key: decimal_text(value) for key, value in summary.items() if key != 'groups'}
+    return {
+        'summary': summary_payload,
+        'line': None if changed is None else {key: decimal_text(value) for key, value in changed.items()},
+        'estimate_id': estimate.pk,
+        'revision': economy_revision(estimate),
+    }
 
 
 @transaction.atomic
@@ -856,9 +866,28 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     from django.core.serializers.json import DjangoJSONEncoder
     import json
     update = json.loads(json.dumps(update, cls=DjangoJSONEncoder))
-    if _update_existing_route_cost(tender, good, subject, update):
-        return product_editor(tender)
-    return save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
+    fast = _update_existing_route_cost(tender, good, subject, update)
+    if fast:
+        return fast
+    save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
+    estimate = tender.estimates.order_by('-updated_at', '-pk').first()
+    if estimate is None:
+        return None
+    line = estimate.lines.filter(commercial_item_id=good.pk).first()
+    if line is None and subject != good:
+        line = estimate.lines.filter(component_id=subject.pk).first()
+    if line is None:
+        line = estimate.lines.first()
+    from django.core.serializers.json import DjangoJSONEncoder
+    summary = deepcopy(estimate.summary_snapshot or {})
+    serialized = json.loads(json.dumps(summary, cls=DjangoJSONEncoder))
+    from .estimate_actions import economy_revision
+    return {
+        'summary': serialized,
+        'line': None,
+        'estimate_id': estimate.pk,
+        'revision': economy_revision(estimate),
+    }
 
 
 def reconcile_working_route_prices(plan, component, removed):
