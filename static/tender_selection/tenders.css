@@ -600,7 +600,8 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
 .ts-economy__field input { width:7ch; min-width:0; max-width:100%; text-align:right; padding:.25rem; margin:0; box-sizing:content-box; border:0; border-radius:0; background:transparent; color:var(--ink); font:inherit; }
 .ts-economy__delivery input { width:14ch; max-width:65vw; }
 .ts-economy__field:focus-within { outline:2px solid var(--accent); }
-.ts-economy__inputs input[type=range] { width:100%; display:block; accent-color:var(--positive-ink); margin:.6rem 0 .15rem; }
+.ts-economy__inputs input.ts-economy__slider[type=range] { appearance:auto; -webkit-appearance:auto; width:100%; max-width:100%; box-sizing:border-box; display:block; min-height:1.5rem; padding:0; accent-color:var(--positive-ink); margin:.6rem 0 .15rem; cursor:pointer; }
+.ts-economy__slider:disabled { cursor:not-allowed; opacity:.5; }
 .ts-economy__ticks { display:flex; justify-content:space-between; font-size:.75rem; color:var(--ink-3); margin-bottom:.75rem; }
 .ts-economy__offer { border-block:1px solid var(--separator); margin:.5rem 0; padding:.8rem 0; }
 .ts-economy__offer strong { font-size:1.45rem; }

@@ -96,3 +96,40 @@ class TenderEconomyTests(TestCase):
         self.estimate.refresh_from_db()
         self.assertEqual(self.estimate.reduction_percent, Decimal("10"))
         self.assertEqual(self.estimate.russia_delivery, Decimal("100"))
+
+    def test_economy_slider_visible_with_partial_cost_and_locked_when_finalized(self):
+        line = self.estimate.lines.get()
+        requirements = deepcopy(line.requirements)
+        requirements["card_edit"]["known"] = False
+        line.requirements = requirements
+        line.save(update_fields=["requirements"])
+        response = self.snapshot()
+        self.assertContains(response, 'data-economy-slider')
+        self.assertIsNone(response.context["tender_economy"]["roi"])
+        self.assertTrue(response.context["tender_economy"]["editable"])
+        self.estimate.status = TenderEstimate.Status.FINALIZED
+        self.estimate.save(update_fields=["status", "updated_at"])
+        response = self.snapshot()
+        self.assertContains(response, 'data-economy-slider')
+        self.assertContains(response, 'disabled aria-describedby="ts-economy-locked"')
+        self.assertFalse(response.context["tender_economy"]["editable"])
+
+    def test_corrected_nmck_warning_tracks_preview_without_changing_official_price(self):
+        from .tender_economy import tender_economy
+        from django.template.loader import render_to_string
+        totals = {"nmck_total": Decimal("20000"), "rrp_total": Decimal("14000")}
+        args = (self.user, self.tender, self.estimate, totals, Decimal("10000"))
+        economy = tender_economy(*args, Decimal("30"), Decimal("0"), Decimal("5"))
+        html = render_to_string("tender_selection/_tender_economy.html",
+                                {"tender": self.tender, "tender_economy": economy})
+        self.assertIn("НМЦК скорректирована", html)
+        self.assertIn("Официальная НМЦК:", html)
+        self.assertNotIn("Расчётная база", html)
+        self.assertIn("Цена предложения превышает официальную НМЦК", html)
+        totals["rrp_total"] = Decimal("9000")
+        economy = tender_economy(*args, Decimal("55"), Decimal("0"), Decimal("5"))
+        html = render_to_string("tender_selection/_tender_economy.html",
+                                {"tender": self.tender, "tender_economy": economy})
+        self.assertNotIn("Цена предложения превышает официальную НМЦК", html)
+        self.assertEqual(economy["nmck"], Decimal("10000"))
+        self.assertEqual(economy["base"], Decimal("20000"))

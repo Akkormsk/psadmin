@@ -17,6 +17,7 @@ def tender_economy(user, tender, estimate, totals, notification_total, reduction
         if not amounts["all_expenses"]:
             amounts["roi"] = None
     result = {"nmck": nmck, "base": base if base != nmck else None, "offer": offer,
+              "offer_above_nmck": actual is None and nmck is not None and offer is not None and offer > nmck,
               "purchase": purchase, "delivery": delivery, "vat_rate": vat_rate, "reduction": reduction,
               "actual": actual is not None, "editable": economy_editable(user, tender, estimate),
               "revision": economy_revision(estimate), "new_estimate": estimate is None,
