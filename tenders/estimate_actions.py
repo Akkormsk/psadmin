@@ -252,3 +252,68 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
         line_model.objects.bulk_create(created)
     meta["incomplete"] = not calculation_complete
     return estimate, None, meta
+
+
+def economy_inputs(reduction, delivery):
+    try:
+        reduction = Decimal(str(reduction).replace(",", "."))
+        delivery = Decimal(str(delivery).replace(" ", "").replace("\u00a0", "").replace("\u202f", "").replace(",", "."))
+        if (not reduction.is_finite() or not delivery.is_finite() or
+                not Decimal("0") <= reduction <= Decimal("100") or
+                not Decimal("0") <= delivery <= Decimal("999999999999.99") or
+                reduction != reduction.quantize(Decimal("0.01")) or
+                delivery != delivery.quantize(Decimal("0.01"))):
+            raise ValueError
+        return reduction, delivery
+    except (ValueError, TypeError, InvalidOperation):
+        raise EstimateActionError("Проверьте снижение (0–100%) и доставку: не более двух знаков после запятой.")
+
+
+def economy_editable(user, tender, estimate):
+    from tender_selection.models import Tender
+    return (user.is_superuser and tender.status != Tender.DISMISSED and
+            tender.outcome_status in (Tender.OUTCOME_DRAFT, Tender.OUTCOME_PENDING, Tender.OUTCOME_WON) and
+            (tender.outcome_status != Tender.OUTCOME_WON or (tender.contract_price is not None and estimate is not None)) and
+            (estimate is None or estimate.status != TenderEstimate.Status.FINALIZED) and
+            (estimate is not None or tender.source != Tender.EAT))
+
+
+def economy_revision(estimate):
+    return f"{estimate.pk}:{estimate.updated_at.isoformat()}" if estimate is not None else "new"
+
+
+@transaction.atomic
+def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, revision=None):
+    from tender_selection.models import Tender
+    from tender_selection.services import create_tender_estimate
+    from .models import TenderSettings
+    from .services import actual_sale_price
+    if not user.is_superuser:
+        raise EstimateActionError("Недостаточно прав.")
+    reduction, delivery = economy_inputs(reduction_percent, russia_delivery)
+    tender = Tender.objects.select_for_update().filter(pk=tender_id).first()
+    if tender is None:
+        raise EstimateActionError("Тендер не найден.")
+    estimate = tender.estimates.select_for_update().order_by("-updated_at", "-pk").first()
+    if not economy_editable(user, tender, estimate):
+        raise EstimateActionError("Экономика этого расчёта недоступна для изменения.")
+    if revision is not None and revision != economy_revision(estimate):
+        raise EstimateActionError("Расчёт изменился. Обновите карточку.")
+    if actual_sale_price(tender) is not None and reduction != estimate.reduction_percent:
+        raise EstimateActionError("После победы плановое снижение не изменяется.")
+    if estimate is None:
+        estimate = TenderEstimate.objects.get(pk=create_tender_estimate(user, tender.pk)["estimate_id"])
+        estimate.vat_rate_snapshot = (TenderSettings.objects.first() or TenderSettings()).vat_rate
+    lines = list(estimate.lines.values("name", "quantity", "nmck_unit", "material_unit", "application_unit",
+                                      "logistics_unit", "group_key", "requirements"))
+    _, summary = calculate_tender(lines, reduction, delivery, estimate.vat_rate_snapshot)
+    old = estimate.summary_snapshot or {}
+    estimate.summary_snapshot = {**old, **{key: value if key == "groups" else str(value) for key, value in summary.items()}}
+    if "groups" not in summary:
+        estimate.summary_snapshot.pop("groups", None)
+    estimate.summary_snapshot["is_incomplete"] = old.get("is_incomplete", True)
+    estimate.reduction_percent = reduction
+    estimate.russia_delivery = delivery
+    estimate.save(update_fields=["reduction_percent", "russia_delivery", "vat_rate_snapshot", "summary_snapshot", "updated_at"])
+    return {"saved": True, "estimate_id": estimate.pk, "revision": economy_revision(estimate),
+            "reduction_percent": str(reduction), "russia_delivery": str(delivery)}

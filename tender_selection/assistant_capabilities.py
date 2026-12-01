@@ -254,3 +254,15 @@ register_tool(AssistantTool(
     {}, True, False, True, lambda user, payload: intake_readiness_for(user),
     source="tender_selection.services.intake_readiness_for",
 ))
+
+
+from tenders.estimate_actions import save_tender_economy
+register_tool(AssistantTool(
+    "tender.economy_save", "Изменить экономику тендера",
+    "Сохраняет плановое снижение и общую доставку без изменения товаров, маршрутов и цен этапов.",
+    {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}},
+     "reduction_percent": {"type": "number", "required": True, "label": "Плановое снижение, %"},
+     "russia_delivery": {"type": "number", "required": True, "label": "Общая доставка, ₽"}},
+    False, True, True, lambda user, payload: _tender_action(save_tender_economy, user, payload, "tender_id", "reduction_percent", "russia_delivery"),
+    source="tenders.estimate_actions.save_tender_economy",
+))

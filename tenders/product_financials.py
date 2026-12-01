@@ -62,9 +62,11 @@ def _has_known_cost(line, values):
             or any(cost.get('amount_total') is not None for cost in production.get('costs') or []))
 
 
-def present_product_financials(items, groups, workspace, estimate, notification_total=None, *, default_reduction=None):
+def present_product_financials(items, groups, workspace, estimate, notification_total=None, *, default_reduction=None, actual_price=None):
     """Annotate existing display objects only; never create or save calculation data."""
     reduction = estimate.reduction_percent if workspace is not None and estimate is not None else default_reduction
+    if actual_price is not None:
+        reduction = None
     quoted_children = {id(item) for group in groups if not str(group["key"]).startswith("edit-") for item in group["items"]}
     for index, item in enumerate(items):
         if item.get('source_id') is not None:
@@ -88,7 +90,7 @@ def present_product_financials(items, groups, workspace, estimate, notification_
             line[key] = Decimal(str(saved[key]))
         lines.append(line)
     calculated, summary = calculate_tender(lines, estimate.reduction_percent,
-        estimate.russia_delivery, estimate.vat_rate_snapshot)
+        estimate.russia_delivery, estimate.vat_rate_snapshot, offer_total=actual_price)
     by_source, by_commercial, by_component, by_group = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     for line, values in zip(lines, calculated):
         pair = (line, values)
