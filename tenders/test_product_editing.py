@@ -300,9 +300,11 @@ class ProductEditingTests(TestCase):
         snapshot = source_route_snapshots(self.tender)[self.source.pk]
         self.assertEqual(snapshot['state'], 'ready', snapshot)
 
+        original_line_id = self.tender.estimates.get().lines.get().pk
         save_manual_step(self.user, self.tender.pk, self.source.pk, snapshot['plan_id'],
                          steps[0]['id'], 'unit', '15')
         line = self.tender.estimates.get().lines.get()
+        self.assertEqual(line.pk, original_line_id)
         effective = line.requirements['production']
         self.assertEqual([cost['amount_total'] for cost in effective['costs']], ['1500.00', '2000'])
         self.assertEqual(effective['totals']['cost_total'], '3500.00')
@@ -359,12 +361,14 @@ class ProductEditingTests(TestCase):
         self.assertEqual(estimate.lines.get().material_unit, Decimal('1'))
         self.assertEqual(estimate.lines.get().requirements['production']['totals']['cost_total'], '100.10')
         self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('100.10'))
+        original_line_id = estimate.lines.get().pk
         data.update(step_id=snapshot['steps'][1]['id'], mode='unit', amount='2')
         response = self.client.post(url, data, content_type='application/json', secure=True)
         self.assertEqual(response.status_code, 200, response.content)
         estimate.refresh_from_db()
         self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('300.10'))
         line = estimate.lines.get()
+        self.assertEqual(line.pk, original_line_id)
         self.assertEqual(len(line.requirements['production']['costs']), 2)
         self.assertEqual(line.requirements['production']['totals']['cost_total'], '300.10')
         self.assertEqual(line.material_unit, Decimal('3'))

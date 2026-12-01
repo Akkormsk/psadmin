@@ -720,6 +720,80 @@ def _merge_automatic_route_price(subject, automatic, quantity):
     return {**automatic, 'price_history': list(stored.get('price_history') or [])}
 
 
+def _update_existing_route_cost(tender, good, subject, update):
+    """Price-only fast path: keep existing line identities and input snapshots."""
+    if tender.status == Tender.DISMISSED:
+        raise ValueError('Сначала верните тендер из архива.')
+    estimate = tender.estimates.select_for_update().order_by('-updated_at', '-pk').first()
+    if estimate is None:
+        return False
+    if estimate.status == TenderEstimate.Status.FINALIZED:
+        raise ValueError('Расчёт зафиксирован. Изменение рабочего состава требует отдельного решения.')
+    lines = list(estimate.lines.select_for_update().all())
+    simple = subject == good
+    matches = [line for line in lines if (
+        line.commercial_item_id == good.pk and not line.component_id if simple
+        else line.component_id == subject.pk)]
+    if len(matches) != 1:
+        return False
+    line = matches[0]
+    basis = input_basis(good)
+    edit = (line.requirements or {}).get('card_edit') or {}
+    provenance = deepcopy(subject.provenance or {})
+    subject_edit = provenance.get('card_edit') or {}
+    quantity = good.quantity if simple else subject.effective_quantity
+    # Only optimize a materialized, unchanged route-mode line. Legacy or
+    # changed inputs still go through the existing full writer.
+    if (edit.get('mode') != 'route' or subject_edit.get('mode') != 'route'
+            or edit.get('basis') != basis or quantity != line.quantity
+            or 'nmck_known' not in edit or 'known' not in edit
+            or any(not isinstance((row.requirements or {}).get('card_edit'), dict)
+                   or 'known' not in row.requirements['card_edit']
+                   or 'nmck_known' not in row.requirements['card_edit'] for row in lines)):
+        return False
+    update = {**update, 'basis': basis if simple else component_basis(subject)}
+    subject_edit['route_price'] = update
+    provenance['card_edit'] = subject_edit
+    subject.provenance = provenance
+    subject.save(update_fields=['provenance'])
+    requirements = deepcopy(line.requirements)
+    production = (update.get('requirements') or {}).get('production')
+    if production:
+        requirements['production'] = deepcopy(production)
+    else:
+        requirements.pop('production', None)
+    requirements['card_edit'].update(
+        known=bool(update.get('known') and good.quantity is not None
+                   and (simple or subject.parent_id is None)),
+        route_known=bool(update.get('known')))
+    line.requirements = requirements
+    for field in COST_FIELDS:
+        setattr(line, field + '_unit', _number(update['values'].get(field), optional=True) or Decimal('0'))
+    line.save(update_fields=['requirements', *[field + '_unit' for field in COST_FIELDS]])
+    # Reload the changed line to use the same stored decimal precision as the
+    # full writer. The shared calculator handles exact batch costs and groups.
+    line.refresh_from_db()
+    inputs = [{'name': row.name, 'quantity': row.quantity, 'nmck_unit': row.nmck_unit,
+               'group_key': row.group_key, 'group_name': row.group_name,
+               'requirements': row.requirements,
+               **{field + '_unit': getattr(row, field + '_unit') for field in COST_FIELDS}}
+              for row in lines]
+    _, summary = calculate_tender(inputs, estimate.reduction_percent,
+                                 estimate.russia_delivery, estimate.vat_rate_snapshot)
+    previous = estimate.summary_snapshot or {}
+    estimate.summary_snapshot = {**previous, **{
+        key: value if key == 'groups' else str(value) for key, value in summary.items()}}
+    if 'groups' not in summary:
+        estimate.summary_snapshot.pop('groups', None)
+    estimate.summary_snapshot['is_incomplete'] = not lines or any(
+        not row.requirements['card_edit']['known'] or not row.requirements['card_edit']['nmck_known']
+        for row in lines)
+    # Keep the original conditions fingerprint: a price edit cannot certify
+    # changed requirements or conditions.
+    estimate.save(update_fields=['summary_snapshot', 'updated_at'])
+    return True
+
+
 @transaction.atomic
 def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount, *, action='set'):
     if not user.is_superuser:
@@ -782,6 +856,8 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     from django.core.serializers.json import DjangoJSONEncoder
     import json
     update = json.loads(json.dumps(update, cls=DjangoJSONEncoder))
+    if _update_existing_route_cost(tender, good, subject, update):
+        return product_editor(tender)
     return save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
 
 
