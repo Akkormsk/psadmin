@@ -227,8 +227,8 @@
   {% endif %}    </div>
     <div class="ts-tab-panel" id="ts-panel-analysis" role="tabpanel" aria-labelledby="ts-tab-analysis" tabindex="0" hidden>
   {% if not is_fz223 %}
-  <details class="panel panel--separated" {% if active_stage == "review" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Оценка рисков</h2><span class="ts-stage-summary" data-card-refresh="risk-summary"><span class="ts-summary-pill ts-summary-pill--{% if risk.risk_level == 'low' %}positive{% elif risk.risk_level == 'medium' %}warning{% elif risk.risk_level == 'high' %}negative{% else %}neutral{% endif %}">{% if risk.risk_level %}Риск: {% if risk.risk_level == "low" %}низкий{% elif risk.risk_level == "medium" %}средний{% elif risk.risk_level == "high" %}высокий{% else %}требуется проверка{% endif %}{% elif not card %}Нет данных извещения{% elif risk_needs_fetch %}Оценка выполняется{% else %}Нет данных{% endif %}</span></span></summary>
+  <details class="panel panel--separated ts-risk-panel" open>
+    <summary class="panel-header"><h2 class="panel-title">Оценка рисков</h2><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
     {% if not card %}
     <p class="ts-warn">Нет данных извещения — оценить риски пока нечем.</p>
     {% else %}
@@ -594,21 +594,43 @@
   .ts-stats-details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
   .ts-stats-table { font-size: 12px; margin-top: 10px; }
   .ts-stats-table td { vertical-align: top; }
-  .ts-risk-table { font-size: 13px; }
-  .ts-risk-table th { text-align: left; color: var(--ink-3); font-weight: 600; white-space: nowrap; padding-right: 16px; width: 190px; vertical-align: top; }
-  .ts-risk-table td { vertical-align: top; }
-  .ts-risk-narrative { margin: 14px 0 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
-  .ts-risk-level { margin: 4px 0 8px; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
-  .ts-risk-level--low { background: var(--tint-positive); color: var(--positive-ink); }
-  .ts-risk-level--medium { background: var(--tint-warning); color: var(--warning-ink); }
-  .ts-risk-level--high { background: var(--tint-negative); color: var(--negative-ink); }
-  .ts-risk-level--unknown { background: var(--surface-muted); color: var(--ink-2); }
-  .ts-risk-factors { margin: 12px 0; font-size: 13px; }
-  .ts-risk-factors ul { margin: 6px 0 0; padding-left: 20px; }
-  .ts-risk-factor { margin: 4px 0; }
-  .ts-risk-factor--medium { color: var(--warning-ink); }
-  .ts-risk-factor--high { color: var(--negative-ink); font-weight: 600; }
-  @media (max-width: 640px) { .ts-dl > div { grid-template-columns: 1fr; gap: 2px; } .ts-risk-table th { white-space: normal; width: auto; } .ts-stage-summary { margin-left:22px; justify-content:flex-start; text-align:left; } .tender-saved-bid { align-items:flex-start; } }
+  .ts-risk-overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:20px; padding:14px 16px; margin:4px 0 12px; background:var(--surface-muted); border-radius:10px; }
+  .ts-risk-verdict { display:block; font-size:20px; line-height:1.35; margin-top:3px; }
+  .ts-risk-ink--high { color:var(--negative-ink); }
+  .ts-risk-ink--medium { color:var(--warning-ink); }
+  .ts-risk-ink--low { color:var(--positive-ink); }
+  .ts-risk-ink--unknown { color:var(--ink-2); }
+  .ts-risk-scale { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; text-align:center; font-size:11px; color:var(--ink-3); }
+  .ts-risk-scale span::before { content:""; display:block; height:5px; border-radius:5px; margin-bottom:5px; background:var(--separator); }
+  .ts-risk-scale--low { color:var(--positive-ink); font-weight:700; }
+  .ts-risk-scale--medium { color:var(--warning-ink); font-weight:700; }
+  .ts-risk-scale--high { color:var(--negative-ink); font-weight:700; }
+  .ts-risk-scale span[aria-current="true"]::before { background:currentColor; }
+  .ts-risk-attention { display:grid; gap:7px; padding:10px 0 14px; font-size:13px; }
+  .ts-risk-attention-row { display:flex; align-items:flex-start; gap:9px; overflow-wrap:anywhere; }
+  .ts-risk-chip { display:inline-flex; flex:none; align-items:center; justify-content:center; font-size:11px; font-weight:600; line-height:1.4; padding:3px 8px; border-radius:999px; white-space:nowrap; background:var(--tint-neutral); color:var(--ink-2); }
+  .ts-risk-chip--high { color:var(--negative-ink); background:var(--tint-negative); }
+  .ts-risk-chip--medium { color:var(--warning-ink); background:var(--tint-warning); }
+  .ts-risk-chip--low { color:var(--positive-ink); background:var(--tint-positive); }
+  .ts-risk-rows { border-top:1px solid var(--separator); }
+  .ts-risk-row { border-bottom:1px solid var(--separator); }
+  .ts-risk-row-head { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) auto 12px; gap:12px; align-items:center; padding:12px 3px; cursor:pointer; list-style:none; font-size:13px; }
+  .ts-risk-row-head::-webkit-details-marker { display:none; }
+  .ts-risk-row-head:hover { background:var(--surface-muted); }
+  .ts-risk-row-head:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+  .ts-risk-fact { color:var(--ink-2); overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+  .ts-risk-chevron { color:var(--ink-3); font-size:20px; line-height:1; }
+  .ts-risk-row[open] > summary .ts-risk-chevron { transform:rotate(90deg); }
+  .ts-risk-detail { padding:10px 14px; margin:0 0 10px; border-radius:8px; background:var(--surface-muted); font-size:13px; overflow-wrap:anywhere; }
+  .ts-risk-detail dl { margin:0; display:grid; gap:8px; }
+  .ts-risk-detail dt { color:var(--ink-3); font-size:12px; }
+  .ts-risk-detail dd { margin:2px 0 0; white-space:pre-wrap; }
+  .ts-risk-conclusion { padding:12px 0; border-bottom:1px solid var(--separator); font-size:13px; }
+  .ts-risk-conclusion summary { cursor:pointer; font-weight:600; }
+  .ts-risk-narrative { margin:8px 0; font-size:13px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ts-risk-footer { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin:12px 0 0; flex-wrap:wrap; }
+  .ts-risk-panel[open] > .panel-header [data-card-refresh="risk-summary"] { display:none; }
+  @media(max-width:640px) { .ts-risk-overview { grid-template-columns:1fr; gap:10px; } .ts-risk-row-head { grid-template-columns:minmax(0,1fr) auto 12px; gap:5px 8px; } .ts-risk-fact { grid-column:1/-1; grid-row:2; } .ts-risk-chip { grid-column:2; grid-row:1; } .ts-risk-chevron { grid-column:3; grid-row:1; } .ts-dl > div { grid-template-columns:1fr; gap:2px; } .ts-stage-summary { margin-left:22px; justify-content:flex-start; text-align:left; } .tender-saved-bid { align-items:flex-start; } }
 </style>
 <script src="{% static 'tender_selection/tabs.js' %}?v=20261119-route-blocks" defer></script>
 <script src="{% static 'tender_selection/product-editing.js' %}?v=20261201-economy-1" defer></script>
@@ -816,8 +838,9 @@
         .then(function (r) { return r.json(); })
         .then(function (data) {
           block.innerHTML = data.html;
-          var badge = document.querySelector('[data-risk-tab-badge]');
-          if (badge && data.tab_badge) badge.innerHTML = data.tab_badge;
+          document.querySelectorAll('[data-risk-tab-badge], [data-card-refresh="risk-summary"]').forEach(function (badge) {
+            if (data.tab_badge) badge.innerHTML = data.tab_badge;
+          });
         })
         .catch(function () {
           block.innerHTML = '<p class="ts-sub">Не удалось загрузить оценку рисков. <button type="button" class="ts-doc-link" data-risk-refresh>Попробовать ещё раз</button></p>';

@@ -71,3 +71,74 @@ def rub_precise(value):
 def friendly_unit(value):
     from tenders.units import display_unit
     return display_unit(value)
+
+
+@register.simple_tag
+def risk_panel(risk):
+    """Group saved facts and policy factors for display only; never classify risks."""
+    risk = risk or {}
+    facts = risk.get("risk_facts") or {}
+    qualified = bool(risk.get("stale") or risk.get("preliminary") or risk.get("degraded"))
+    labels = {"high": "Высокий", "medium": "Средний", "low": "Низкий",
+              "unknown": "Неизвестно"}
+    level = risk.get("risk_level")
+    if level not in labels or risk.get("stale") or (level == "low" and (
+            qualified or str(facts.get("documents_sufficient")).lower() != "true")):
+        level = "unknown"
+    rank = {"high": 0, "medium": 1, "unknown": 2, "low": 3}
+
+    def normalized(factor):
+        value = factor.get("level")
+        if value not in labels or risk.get("stale") or (value == "low" and qualified):
+            value = "unknown"
+        return {**factor, "level": value, "label": labels[value]}
+
+    factors = sorted((normalized(f) for f in (risk.get("risk_factors") or [])),
+                     key=lambda f: rank[f["level"]])
+    deadline = risk.get("execution_deadline") or {}
+    batch = facts.get("batch_days")
+    date = deadline.get("date")
+    deadline_value = f"До {date}" if date else None
+    batch_value = f"{batch} кал. дн. на заявку" if batch is not None else None
+    schedule = " · ".join(v for v in (deadline_value, batch_value) if v)
+    delivery_labels = {"one_time": "Разовая поставка", "requests_with_end": "По заявкам",
+                       "requests_open_ended": "По заявкам без ясного срока или объёма"}
+    national_labels = {"blocked": "Запрет", "confirmation_required": "Подтверждение происхождения"}
+    samples_labels = {"none": "Не требуются", "required": "Требуются образцы",
+                      "impossible_deadline": "Критический срок образцов"}
+
+    def row(key, title, value, details, codes=(), prefix=None):
+        matching = [f for f in factors if f.get("code") in codes or (
+            prefix and str(f.get("code", "")).startswith(prefix))]
+        status = matching[0]["level"] if matching else "unknown"
+        if not matching:
+            label = "Нет оценки"
+        else:
+            label = labels[status]
+        return {"key": key, "title": title, "value": value or "Нет данных",
+                "details": [(name, text or "Нет данных") for name, text in details],
+                "level": status, "label": label}
+
+    rows = [
+        row("national", "Национальный режим",
+            national_labels.get(facts.get("national_regime")) or risk.get("national_regime"),
+            [("Требования", risk.get("national_regime"))],
+            ("national_regime",), "item_1875_"),
+        row("deadlines", "Сроки исполнения", schedule,
+            [("Срок контракта", deadline_value), ("Оценка срока", deadline.get("assessment"))]
+            + ([("Срок одной заявки", batch_value)] if batch is not None else []),
+            ("short_deadline", "short_batch")),
+        row("delivery", "Условия поставки",
+            delivery_labels.get(facts.get("delivery_mode")) or risk.get("delivery_mode"),
+            [("Порядок поставки", risk.get("delivery_mode"))], ("delivery_by_requests",)),
+        row("security", "Обеспечение",
+            " · ".join(v for v in (risk.get("application_security"), risk.get("contract_security")) if v),
+            [("Обеспечение заявки", risk.get("application_security")),
+             ("Обеспечение контракта", risk.get("contract_security")),
+             ("Освобождение по ст. 96 44-ФЗ", risk.get("security_exemption"))]),
+        row("samples", "Образцы", samples_labels.get(facts.get("samples")) or risk.get("sample_requirements"),
+            [("Требования к образцам", risk.get("sample_requirements"))], ("samples",)),
+        row("penalties", "Пени и штрафы", risk.get("penalties"),
+            [("Ответственность по контракту", risk.get("penalties"))]),
+    ]
+    return {"level": level, "label": labels[level], "factors": factors, "rows": rows}
