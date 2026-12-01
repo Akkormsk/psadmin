@@ -210,4 +210,6 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         if known_prices:
             finance.update(nmck_total=summary['nmck_total'], rrp_total=summary['rrp_total'],
                 profit=summary['gross_profit'] if complete else None)
+            if complete:
+                finance['economy_amounts'] = {key: summary[key] for key in ('vat', 'all_expenses', 'net_profit', 'roi')}
     return _finish(finance, None)

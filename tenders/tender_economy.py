@@ -12,6 +12,10 @@ def tender_economy(user, tender, estimate, totals, notification_total, reduction
     purchase = totals.get("purchase_total")
     complete = totals.get("state") == "current" and totals.get("complete") and totals.get("profit") is not None
     amounts = economy_amounts(offer, purchase if complete else None, delivery, vat_rate) if offer is not None else {}
+    if complete and totals.get("economy_amounts") and offer == totals.get("rrp_total"):
+        amounts = dict(totals["economy_amounts"])
+        if not amounts["all_expenses"]:
+            amounts["roi"] = None
     result = {"nmck": nmck, "base": base if base != nmck else None, "offer": offer,
               "purchase": purchase, "delivery": delivery, "vat_rate": vat_rate, "reduction": reduction,
               "actual": actual is not None, "editable": economy_editable(user, tender, estimate),

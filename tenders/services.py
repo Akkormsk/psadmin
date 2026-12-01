@@ -3301,7 +3301,7 @@ def economy_amounts(revenue, purchase_total, delivery, vat_rate):
 
 
 def actual_sale_price(tender):
-    return tender.contract_price if tender is not None and tender.outcome_status == "won" and tender.contract_price is not None else None
+    return tender.contract_price if getattr(tender, "outcome_status", None) == "won" and getattr(tender, "contract_price", None) is not None else None
 
 
 def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate, *, offer_total=None):

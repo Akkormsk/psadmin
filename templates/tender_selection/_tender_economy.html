@@ -20,7 +20,7 @@
       <div class="ts-economy__line"><label for="ts-economy-delivery" title="Только расходы, не включённые в маршруты товаров">Общая доставка ⓘ</label><span class="ts-economy__field ts-economy__delivery"><input id="ts-economy-delivery" name="russia_delivery" inputmode="decimal" value="{{ e.delivery|floatformat:'2u' }}"{% if not e.editable %} readonly{% endif %} required><span>₽</span></span></div>
       <div class="ts-economy__line"><span>НДС · {{ e.vat_rate|floatformat:"-2" }}%</span><strong data-economy-value="vat">{{ e.vat|rub_precise }}</strong></div>
       <div class="ts-economy__line ts-economy__expenses"><b>Всего расходов</b><strong data-economy-value="expenses">{{ e.expenses|rub_precise }}</strong></div>
-      {% if e.editable %}<div class="ts-economy__actions" data-economy-actions hidden>{% if e.new_estimate %}<small>При сохранении будет создан расчёт.</small>{% endif %}<button type="button" class="button-secondary" data-economy-cancel>Отмена</button><button type="submit" class="button-success">Сохранить</button></div>{% endif %}
+      {% if e.editable %}<div class="ts-economy__actions" data-economy-actions hidden><small data-economy-status role="status"></small>{% if e.new_estimate %}<small>При сохранении будет создан расчёт.</small>{% endif %}<button type="button" class="button-secondary" data-economy-cancel>Отмена</button><button type="submit" class="button-success">Сохранить</button></div>{% endif %}
       <p class="form-error ts-economy__error" data-economy-error role="alert"></p>
     </div>
     <div class="ts-economy__results" data-economy-results>
