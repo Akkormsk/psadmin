@@ -45,10 +45,10 @@
     }
     document.addEventListener('ps-strategy-plan-saved', function (event) {
       var data=event.detail, e=data.economy;
-      if(!e||!e.complete)return;
+      if(!e||!e.complete||data.actual_result)return;
       var fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
       var container=workspace.querySelector('[data-card-refresh="tab-badge-results"]');
-      if(container){var badge=container.querySelector('.ts-tab-badge');if(badge)badge.textContent='ROI '+fmt.format(Number(e.roi))+'%';}
+      if(container){var badge=container.querySelector('.ts-tab-badge');if(badge){badge.textContent='ROI '+fmt.format(Number(e.roi))+'%';badge.className='ts-tab-badge ts-tab-badge--'+(data.roi_state||'neutral');}}
       var panel=workspace.querySelector('#ts-panel-results [data-plan-result-summary]');
       if(panel){
         var profit=panel.querySelector('.ts-summary-value'),roi=panel.querySelector('.ts-summary-pill--roi');

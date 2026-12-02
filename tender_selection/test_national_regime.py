@@ -166,8 +166,9 @@ class ItemRiskTests(TestCase):
         from django.template.loader import render_to_string
         html = render_to_string('tender_selection/_risk_block.html', {'risk': result, 'risk_error': self.tender.risk_error})
         self.assertIn('Ручка', html)
-        self.assertIn('Повторить проверку документов', html)
-        self.assertIn('Для полной оценки нужны доступные документы', html)
+        self.assertIn('Повторить проверку', html)
+        self.assertIn('aria-label="Основание оценки"', html)
+        self.assertNotIn('Для полной оценки нужны доступные документы', html)
 
     def test_existing_position_gains_saved_evidence_without_replacing_accepted_changes(self):
         from tenders.calculation_v2_pipeline import ingest_source_items, _fingerprint, _notification_rows

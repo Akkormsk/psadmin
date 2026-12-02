@@ -287,10 +287,10 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, 
     if not user.is_superuser:
         raise EstimateActionError("Недостаточно прав.")
     reduction, delivery = economy_inputs(reduction_percent, russia_delivery)
-    tender = Tender.objects.filter(pk=tender_id).first()
+    tender = Tender.objects.only("id", "status", "source", "max_price").filter(pk=tender_id).first()
     if tender is None:
         raise EstimateActionError("Тендер не найден.")
-    estimate = tender.estimates.order_by("-updated_at", "-pk").first()
+    estimate = tender.estimates.only("id", "tender_id", "updated_at", "vat_rate_snapshot").order_by("-updated_at", "-pk").first()
     if not economy_editable(user, tender, estimate):
         raise EstimateActionError("Экономика этого расчёта недоступна для изменения.")
     if scenario_only and (estimate is None or revision != economy_revision(estimate)):
@@ -317,6 +317,8 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, 
              (row.get("requirements") or {}).get("card_edit", {}).get("nmck_known"))
             for row, values in zip(lines, calculated)
         ) and all(not group["is_incomplete"] for group in summary.get("groups", {}).values()))
+        if not TenderEstimate.objects.filter(pk=estimate.pk, updated_at=estimate.updated_at).exists():
+            raise EstimateActionError("Расчёт изменился. Обновите карточку.")
         return {"economy": {"complete": complete, "revision": economy_revision(estimate),
                             "offer": summary["rrp_total"],
                             "profit": summary["net_profit"] if complete else None,
@@ -368,6 +370,8 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
             "reduction_percent": str(reduction), "russia_delivery": str(delivery),
             "summary": {key: str(value) if key != "groups" else value for key, value in summary.items()}}
     if include_display:
+        from .services import actual_sale_price
+        result["actual_result"] = actual_sale_price(tender) is not None
         from .product_financials import compact_financial_preview
         from .input_freshness import estimate_input_status
         freshness = estimate_input_status(estimate, financial_only=True)["financial_state"]

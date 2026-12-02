@@ -90,7 +90,8 @@
     if(button.matches('[data-strategy-reset]')){schedule(form,form.dataset.plan);return;}
     if(!button.matches('[data-strategy-apply]')||!valid)return;
     if(productDraft()){status(form,'Сохраните или отмените изменения экономики в Товарах.');return;}
-    saving=true;toggleApply(form,false);status(form,'Сохранение…');
+    saving=true;toggleApply(form,false);status(form);
+    for(const el of form.querySelectorAll('input[type=range],input[type=number],button'))el.disabled=true;
     try{
       const response=await fetch(form.dataset.saveUrl,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify({reduction_percent:number(form).value,russia_delivery:form.dataset.delivery,revision:form.dataset.revision,include_display:true})});
       const data=await response.json();if(!response.ok||data.error)throw Error(data.error||'Не удалось применить сценарий.');
@@ -109,11 +110,12 @@
         const good=Number(form.dataset.good),thin=Number(form.dataset.thin),roi=Number(saved.roi);
         row.cells[4].className='ts-strategy-roi--'+(roi>=good?'good':roi>=thin?'thin':Number(saved.profit)<0?'loss':'below');
       }
+      data.roi_state=Number(saved.roi)>=Number(form.dataset.good)?'positive':Number(saved.roi)>=Number(form.dataset.thin)?'warning':'negative';
       document.dispatchEvent(new CustomEvent('ps-strategy-plan-saved',{detail:data}));
       if(data.full_refresh_required&&typeof window.tsRefreshProductSnapshot==='function')await window.tsRefreshProductSnapshot();
       status(form);
     }catch(error){status(form,error.message);}
-    finally{saving=false;if(dirty)refresh();else toggleApply(form,valid);}
+    finally{saving=false;if(dirty)refresh();else{for(const el of form.querySelectorAll('input[type=range],input[type=number],button'))el.disabled=false;toggleApply(form,valid);}}
   });
   for(const event of ['ps-manual-price-saved','ps-product-economy-saved','ps-product-calculation-saved'])document.addEventListener(event,markDirty);
   document.addEventListener('ps-card-snapshot',()=>{if(!saving)markDirty()});

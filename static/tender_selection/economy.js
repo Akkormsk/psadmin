@@ -37,7 +37,7 @@
         if(has(finance,totalKey)){
           const value=finance[totalKey],bold=cell.querySelector('b');
           if(bold)bold.textContent=money(value);
-          cell.classList.toggle('is-known',value!==null);
+          cell.classList.remove('is-provisional');cell.classList.toggle('is-known',value!==null);
           cell.classList.toggle('is-negative',value!==null&&Number(value)<0);
         }
         if(has(finance,unitKey)){
