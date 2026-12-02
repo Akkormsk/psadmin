@@ -52,7 +52,7 @@
 {% endif %}
 <div class="ts-risk-footer">
   <span class="ts-sub">{% if risk.preliminary %}Предварительная оценка{% elif risk.degraded %}Оценка по извещению{% else %}Автоматическая оценка по документам закупки{% endif %}. Не заменяет проверку контракта юристом.</span>
-  <div>{% if request.user.is_superuser %}<a class="ts-doc-link" href="{% url 'tender_selection:evaluation_settings' %}#risks">Настройки аналитики</a> · {% endif %}{% if not risk.preliminary %}<button type="button" class="ts-doc-link" data-risk-refresh>Обновить оценку</button>{% endif %}</div>
+  <div>{% if request.user.is_superuser %}<a class="ts-doc-link" href="{% url 'tender_selection:evaluation_settings' %}#risks">Настройки аналитики</a>{% if not risk.preliminary %} · {% endif %}{% endif %}{% if not risk.preliminary %}<button type="button" class="ts-doc-link" data-risk-refresh>Обновить оценку</button>{% endif %}</div>
 </div>
 </div>
 {% elif risk_error %}

@@ -81,7 +81,7 @@ def classify_risk(facts: dict | None, *, warning_days: int = 14, critical_days: 
         return level
 
     def choice(value, mapping, code):
-        if not sufficient or value not in mapping:
+        if not sufficient or not isinstance(value, str) or value not in mapping:
             return "unknown"
         key, text = mapping[value]
         level = level_of[key]
@@ -96,7 +96,7 @@ def classify_risk(facts: dict | None, *, warning_days: int = 14, critical_days: 
     sublevels["batch"] = days(facts.get("batch_days"), thresholds["batch_critical_days"],
                               thresholds["batch_warning_days"], "short_batch", "Срок поставки по одной заявке")
     deadline_levels = [sublevels["execution"]]
-    if facts.get("delivery_mode") in {"requests_with_end", "requests_open_ended"} or facts.get("batch_days") is not None:
+    if facts.get("delivery_mode") in ("requests_with_end", "requests_open_ended") or facts.get("batch_days") is not None:
         deadline_levels.append(sublevels["batch"])
     categories["deadlines"] = maximum_risk(deadline_levels)
     categories["national"] = choice(facts.get("national_regime"), {

@@ -100,7 +100,14 @@ def risk_panel(risk):
     date = deadline.get("date")
     deadline_value = f"До {date}" if date else None
     batch_value = f"{batch} кал. дн. на заявку" if batch is not None else None
-    schedule = " · ".join(v for v in (deadline_value, batch_value) if v)
+    execution = facts.get("execution_days")
+    execution_value = f"{execution} кал. дн." if type(execution) is int and execution >= 0 else None
+    schedule = " · ".join(v for v in (deadline_value, execution_value, batch_value) if v)
+    def security_value(kind):
+        percent = facts.get(kind + "_security_percent")
+        return f"{percent}%" if percent is not None else None
+    application_percent = security_value("application")
+    contract_percent = security_value("contract")
     delivery_labels = {"one_time": "Разовая поставка", "requests_with_end": "По заявкам",
                        "requests_open_ended": "По заявкам без ясного срока или объёма"}
     national_labels = {"blocked": "Запрет", "confirmation_required": "Подтверждение происхождения"}
@@ -125,18 +132,20 @@ def risk_panel(risk):
             [("Требования", risk.get("national_regime"))],
             ("national_regime",), "item_1875_"),
         row("deadlines", "Сроки исполнения", schedule,
-            [("Срок контракта", deadline_value), ("Оценка срока", deadline.get("assessment"))]
+            [("Срок контракта", deadline_value), ("Срок исполнения, календарных дней", execution_value), ("Оценка срока", deadline.get("assessment"))]
             + ([("Срок одной заявки", batch_value)] if batch is not None else []),
             ("short_deadline", "short_batch")),
         row("delivery", "Условия поставки",
             delivery_labels.get(facts.get("delivery_mode")) or risk.get("delivery_mode"),
             [("Порядок поставки", risk.get("delivery_mode"))], ("delivery_by_requests",)),
         row("security", "Обеспечение",
-            " · ".join(label + " " + str(facts[key]) + "%" for key, label in (
-                ("application_security_percent", "Заявка"), ("contract_security_percent", "Контракт"))
-                if facts.get(key) is not None) or "Условия в раскрытии",
-            [("Обеспечение заявки", risk.get("application_security")),
-             ("Обеспечение контракта", risk.get("contract_security")),
+            " · ".join(label + " " + value for label, value in (
+                ("Заявка", application_percent), ("Контракт", contract_percent)) if value)
+            or ("Условия в раскрытии" if risk.get("application_security") or risk.get("contract_security") else None),
+            [("Обеспечение заявки, %", application_percent),
+             ("Условия обеспечения заявки", risk.get("application_security")),
+             ("Обеспечение контракта, %", contract_percent),
+             ("Условия обеспечения контракта", risk.get("contract_security")),
              ("Освобождение по ст. 96 44-ФЗ", risk.get("security_exemption"))]),
         row("samples", "Образцы", samples_labels.get(facts.get("samples")) or risk.get("sample_requirements"),
             [("Требования к образцам", risk.get("sample_requirements"))], ("samples",)),
