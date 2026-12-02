@@ -69,7 +69,7 @@ def compact_financial_preview(user, tender, estimate, lines, calculated, summary
     """Build the small finance response used by card previews and manual route prices."""
     rows = []
     seen_keys = set()
-    full_refresh_required = not lines
+    full_refresh_required = not lines or freshness in ('stale', 'unknown')
     known_prices = bool(lines)
     complete = bool(lines)
     known_cost = False
