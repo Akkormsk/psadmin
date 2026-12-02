@@ -339,7 +339,7 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn(amount, html)
 
 
-class MarketChartsSmokeTests(__import__('django.test', fromlist=['SimpleTestCase']).SimpleTestCase):
+class MarketChartsSmokeTests(SimpleTestCase):
     def test_three_charts_keep_the_same_sample_and_mark_missing(self):
         from types import SimpleNamespace as Row
         from .market_presentation import market_charts

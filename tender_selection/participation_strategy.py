@@ -25,7 +25,7 @@ def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False):
     economy = economy or {}
     charts = (stats or {}).get("charts") or {}
     risk_level = (risk or {}).get("risk_level", "unknown")
-    if risk_pending or (risk or {}).get("stale"):
+    if (risk_pending and risk_level not in {"medium", "high"}) or (risk or {}).get("stale"):
         risk_level = "unknown"
     result = {"complete": False, "risk_level": risk_level, "market": stats,
               "risk_pending": risk_pending,
@@ -119,11 +119,11 @@ def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False):
         if right >= lower and left <= HUNDRED:
             band = {"x": x(left), "width": max(1, round(x(right)-x(left), 2))}
     coverage = None
-    if nmck is not None and not limit.get("unavailable"):
+    if nmck is not None:
         raw_discounts = [_decimal(v) for v in charts.get("discounts", [])]
         known = [d for d in raw_discounts if d is not None and 0 <= d <= 100]
         if known:
-            coverage = {"count":sum(nmck*(1-d/HUNDRED) >= limit["price"] for d in known),
+            coverage = {"count":0 if limit.get("unavailable") else sum(nmck*(1-d/HUNDRED) >= limit["price"] for d in known),
                         "total":len(known)}
     if market and market["roi"] is not None:
         message = ("При рыночной медиане достигается целевой ROI." if market["roi"] >= good else

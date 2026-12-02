@@ -878,8 +878,9 @@ def tender_detail(request, pk):
     # ещё не решили, что тендер вообще стоит смотреть; появляются вместе,
     # начиная с «Проверки» (review != unreviewed).
     stats_diag = {}
+    show_strategy = not analysis_snapshot or request.GET.get("full_card") == "1" or request.GET.get("strategy_only") == "1"
     stats = price_stats_for(
-        tender, card, diag=stats_diag, include_charts=True,
+        tender, card, diag=stats_diag, include_charts=show_strategy,
         exclude_purchase_number=tender.purchase_number if tender.outcome_status not in (Tender.OUTCOME_DRAFT, Tender.OUTCOME_PENDING) else None,
     ) if (is_archived or tender.review != Tender.UNREVIEWED) else None
     if stats:
@@ -919,7 +920,7 @@ def tender_detail(request, pk):
     from .national_regime import risk_projection
     risk = risk_projection(tender, risk, card)
     strategy = None
-    if is_archived or tender.review != Tender.UNREVIEWED or estimate is not None:
+    if show_strategy and (is_archived or tender.review != Tender.UNREVIEWED or estimate is not None):
         from .participation_strategy import strategy_for
         strategy = strategy_for(economy, stats, settings, risk=risk, risk_pending=risk_needs_fetch)
     if analysis_snapshot and request.GET.get("strategy_only") == "1":

@@ -6,7 +6,7 @@
   const preview=()=>current()?.querySelector('[data-strategy-preview]');
   const formatMoney=v=>v===null||v===undefined?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v))+' ₽';
   const formatPct=v=>v===null||v===undefined?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(v))+'%';
-  let dirty=false,refreshing=false,saving=false,valid=true,timer,controller,refreshController;
+  let dirty=false,refreshing=false,saving=false,valid=true,timer,controller,refreshController,version=0;
   const status=(form,text)=>{const el=form?.querySelector('[data-strategy-status]');if(el)el.textContent=text};
   const number=form=>form.querySelector('[data-strategy-number]');
   const applyButton=form=>form?.querySelector('[data-strategy-apply]');
@@ -27,25 +27,28 @@
     el.textContent=({low:'Низкий',medium:'Средний',high:'Высокий'})[risk]||'Нет полной оценки';
   }
   function markDirty(){
-    dirty=true;valid=false;clearPreview();
+    dirty=true;valid=false;version++;clearPreview();
+    if(refreshing)refreshController?.abort();
     const form=preview();toggleApply(form,false);
     if(form){for(const el of form.querySelectorAll('input[type=range],input[type=number],button'))el.disabled=true;}
     const note=current()?.querySelector('[data-strategy-stale]');if(note)note.hidden=false;
     if(!panel.hidden&&!saving)refresh();
   }
   async function refresh(){
-    if(!dirty||refreshing||panel.hidden||!current())return;
-    refreshing=true;refreshController=new AbortController();const request=refreshController;
+    if(!dirty||refreshing||panel.hidden)return;
+    refreshing=true;refreshController=new AbortController();const request=refreshController,revision=version;
     try{
       const url=new URL(location.href);url.searchParams.set('analysis_snapshot','1');url.searchParams.set('strategy_only','1');url.searchParams.delete('full_card');url.searchParams.delete('economy_preview');
       const response=await fetch(url,{cache:'no-store',signal:request.signal});
       if(!response.ok||response.redirected)throw Error('Не удалось обновить стратегию.');
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       const fresh=doc.querySelector('[data-participation-strategy]');
-      if(!fresh)throw Error('Стратегия недоступна.');
-      current().replaceWith(fresh);dirty=false;valid=true;riskStatus();
+      if(revision!==version)return;
+      if(!fresh){dirty=false;return;}
+      if(current())current().replaceWith(fresh);else panel.prepend(fresh);
+      dirty=false;valid=true;riskStatus();
     }catch(error){if(error.name!=='AbortError'){const note=current()?.querySelector('[data-strategy-stale]');if(note){note.hidden=false;note.firstChild.textContent='Стратегия устарела. ';}}}
-    finally{refreshing=false;}
+    finally{refreshing=false;if(revision!==version&&!saving&&!panel.hidden)refresh();}
   }
   async function run(form){
     controller?.abort();const request=new AbortController();controller=request;
@@ -74,7 +77,7 @@
     const input=number(form),slider=form.querySelector('[data-strategy-slider]');
     input.value=value;
     clearPreview();valid=false;toggleApply(form,false);
-    if(!input.validity.valid||input.value===''){status(form,'Проверьте значение снижения.');return;}
+    if(!input.validity.valid||input.value===''){for(const el of form.querySelectorAll('[data-strategy-value]'))el.textContent='—';status(form,'Проверьте значение снижения.');return;}
     if(slider)slider.value=input.value;
     setMarker(form);status(form,'Пересчёт…');
     for(const el of form.querySelectorAll('[data-strategy-value]'))el.textContent='—';
@@ -88,7 +91,7 @@
   panel.addEventListener('click',async event=>{
     const button=event.target.closest('button');if(!button)return;
     if(button.matches('[data-strategy-reload]')){refresh();return;}
-    const form=preview();if(!form||dirty||saving)return;
+    const form=preview();if(!form||dirty||saving||!current()?.contains(button))return;
     if(button.matches('[data-strategy-pick]')){schedule(form,button.dataset.strategyPick);return;}
     if(button.matches('[data-strategy-reset]')){schedule(form,form.dataset.plan);return;}
     if(!button.matches('[data-strategy-apply]')||!valid)return;
