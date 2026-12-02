@@ -266,3 +266,26 @@ register_tool(AssistantTool(
     False, True, True, lambda user, payload: _tender_action(save_tender_economy, user, payload, "tender_id", "reduction_percent", "russia_delivery"),
     source="tenders.estimate_actions.save_tender_economy",
 ))
+
+from .results import save_result_comment, complete_tender_result
+
+register_resource(AssistantResource(
+    "tender_selection.tender_history", "История и результаты тендеров",
+    "Сохранённые исходы, комментарии, экономика перед торгами и при завершении. Неизвестные снимки не восстановлены задним числом.",
+    "tender_selection.TenderHistory", ("tender_selection",),
+))
+register_tool(AssistantTool(
+    "tender.result_comment_save", "Сохранить комментарий к результату",
+    "Записывает наблюдение в единую историю тендера без изменения статистики.",
+    {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}},
+     "comment": {"type": "string", "required": True, "label": "Комментарий"}},
+    False, True, True, lambda user, payload: _tender_action(save_result_comment, user, payload, "tender_id", "comment"),
+    source="tender_selection.results.save_result_comment",
+))
+register_tool(AssistantTool(
+    "tender.result_complete", "Завершить выигранный контракт",
+    "Только после явного подтверждения окончательных расходов и завершения контракта фиксирует фактическую экономику и архивирует карточку. Не подтверждает юридические факты во внешних системах.",
+    {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}},
+    False, True, True, lambda user, payload: _tender_action(complete_tender_result, user, payload, "tender_id"),
+    source="tender_selection.results.complete_tender_result",
+))

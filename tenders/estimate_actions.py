@@ -71,7 +71,11 @@ def set_tender_estimate_status(user, estimate_id, status):
         raise EstimateActionError("Неверный статус или тендер недоступен")
     if status == Tender.OUTCOME_PENDING and (estimate.summary_snapshot or {}).get("is_incomplete", True):
         raise EstimateActionError("Завершите расчёт перед переходом в торги")
-    tender = estimate.tender
+    tender = Tender.objects.select_for_update().get(pk=estimate.tender_id)
+    if status == Tender.OUTCOME_PENDING and tender.outcome_status == Tender.OUTCOME_DRAFT:
+        from tender_selection.results import capture_participation
+        estimate = TenderEstimate.objects.select_for_update().get(pk=estimate.pk)
+        capture_participation(estimate, tender)
     tender.outcome_status = status
     tender.save(update_fields=["outcome_status"])
     if status == Tender.OUTCOME_NOT_PARTICIPATED:

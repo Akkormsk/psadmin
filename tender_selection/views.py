@@ -1521,6 +1521,36 @@ def enter_outcome(request, pk):
 
 @superuser_required
 @require_POST
+def save_result_comment(request, pk):
+    from .results import save_result_comment as execute
+    try:
+        execute(request.user, pk, request.POST.get("comment", ""))
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, "Комментарий сохранён")
+    return redirect(reverse("tender_selection:detail", args=[pk]) + ("?workspace=1" if request.GET.get("workspace") else "") + "#ts-panel-results")
+
+
+@superuser_required
+@require_POST
+def complete_tender_result(request, pk):
+    from .results import complete_tender_result as execute
+    try:
+        execute(request.user, pk)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JsonResponse({"error": str(exc)}, status=400)
+    else:
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JsonResponse({"lifecycle_changed": True, "tender_id": pk})
+        messages.success(request, "Контракт завершён, фактическая экономика сохранена")
+    return redirect(reverse("tender_selection:detail", args=[pk]) + ("?workspace=1" if request.GET.get("workspace") else "") + "#ts-panel-results")
+
+
+@superuser_required
+@require_POST
 def save_bid(request, pk):
     """Номер и/или сумма нашей заявки — по ним находим себя в протоколе."""
     from tenders.models import TenderEstimate

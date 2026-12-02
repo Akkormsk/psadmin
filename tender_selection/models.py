@@ -548,6 +548,9 @@ class TenderHistory(models.Model):
     category = models.CharField("Категория статистики", max_length=12, blank=True)
     shared_purchase = models.BooleanField("Совместная закупка", default=False)
     own_funnel = models.BooleanField("Получен нашей воронкой", default=True)
+    participation_snapshot = models.JSONField("Экономика перед торгами", default=dict, blank=True)
+    completion_snapshot = models.JSONField("Экономика при завершении", default=dict, blank=True)
+    result_comment = models.TextField("Комментарий к результату", blank=True)
     legacy_data = models.JSONField("Сведения перенесённых старых записей", default=dict, blank=True,
                                   help_text="Исходные текстовые факты для проверки переноса, включая дубли старых следов и контрактов.")
     purged_at = models.DateTimeField("Запись истории создана", auto_now_add=True)
