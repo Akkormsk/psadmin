@@ -246,12 +246,8 @@
     {% if not card %}
     <p class="ts-warn">Нет данных извещения — оценить риски пока нечем.</p>
     {% else %}
-    <div data-card-refresh="risk" id="ts-risk-block" data-risk-url="{% url 'tender_selection:risk_status' tender.pk %}">
-      {% if risk_needs_fetch %}
-      <p class="ts-doc-loading" data-risk-autostart>Читаю документы закупки и оцениваю риски…</p>
-      {% else %}
+    <div data-card-refresh="risk" id="ts-risk-block">
       {% include "tender_selection/_risk_block.html" %}
-      {% endif %}
     </div>
     {% endif %}
   </details>
@@ -873,30 +869,5 @@
 
   })();
 
-  (function () {
-    var block = document.getElementById("ts-risk-block");
-    if (!block) return;
-    var baseUrl = block.dataset.riskUrl;
-
-    function render(url) {
-      block.innerHTML = '<p class="ts-doc-loading">Читаю документы закупки и оцениваю риски…</p>';
-      fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-          block.innerHTML = data.html;
-          document.querySelectorAll('[data-risk-tab-badge], [data-card-refresh="risk-summary"]').forEach(function (badge) {
-            if (data.tab_badge) badge.innerHTML = data.tab_badge;
-          });
-        })
-        .catch(function () {
-          block.innerHTML = '<p class="ts-sub">Не удалось загрузить оценку рисков. <button type="button" class="ts-doc-link" data-risk-refresh>Попробовать ещё раз</button></p>';
-        });
-    }
-
-    block.addEventListener("click", function (e) {
-      if (e.target.closest("[data-risk-refresh]")) render(baseUrl + "?refresh=1");
-    });
-    if (block.querySelector("[data-risk-autostart]")) render(baseUrl);
-  })();
 </script>
 {% endblock %}

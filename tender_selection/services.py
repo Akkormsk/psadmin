@@ -656,7 +656,7 @@ DOCUMENT_PREFETCH_PAUSE_SECONDS = 10
 
 
 def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_PAUSE_SECONDS) -> tuple[int, int]:
-    """Фоновая докачка документов, нужных оценке рисков (проект контракта, ТЗ/описание),
+    """Фоновая докачка документов для общего кэша,
     у тендеров с ещё открытым приёмом заявок — ближайший срок подачи первым. К моменту
     перевода в «Оценку» документы уже в кэше, и оценка не зависит от того, отвечает ли
     ЕИС прямо сейчас. Пауза между документами — ЕИС сбрасывает соединения при частых
@@ -664,7 +664,6 @@ def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_
 
     Возвращает (сколько документов пробовали, сколько удалось)."""
     from .notification import parse_notification
-    from .risk_assessment import select_documents
 
     tenders = (
         Tender.objects.filter(law="fz44", source=Tender.EIS, collecting_finished_at__gte=timezone.now())
@@ -674,7 +673,7 @@ def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_
     attempted = succeeded = 0
     for tender in tenders.iterator():
         docs = [
-            doc for doc in select_documents(parse_notification(tender.notification_raw).get("documents", []))
+            doc for doc in parse_notification(tender.notification_raw).get("documents", [])
             if doc.get("url") and not DocumentPreview.objects.filter(url=doc["url"]).exists()
         ]
         for doc in docs:
@@ -722,37 +721,6 @@ def retry_pending_notifications(*, limit: int = 10, recent: int = 300) -> tuple[
         attempted += 1
         if notification_for(tender):
             succeeded += 1
-    return attempted, succeeded
-
-
-def retry_pending_risks(*, limit: int = 3) -> tuple[int, int]:
-    """Досчитать риск для тендеров, уже отправленных «На оценку рисков»
-    (review != unreviewed), но ещё не оценённых — как раз это и есть
-    автозапуск на стадии «Проверка». Раньше здесь же было ограничение
-    «тендер найден не позже 2 дней назад» (для другой задачи — досчитать
-    после сбоя загрузки извещения) — оно тихо исключало любой тендер,
-    который кто-то review'нул позже второго дня, а по-настоящему бывает
-    почти всегда. Само по себе review != unreviewed уже достаточно редкий
-    и осознанный фильтр — возрастное ограничение было лишним."""
-    now = timezone.now()
-    attempted = succeeded = 0
-    tenders = Tender.objects.filter(
-        law="fz44", source=Tender.EIS, risk_checked_at__isnull=True,
-    ).exclude(review=Tender.UNREVIEWED).order_by("first_seen_at")[:300]
-    for tender in tenders:
-        if attempted >= limit:
-            break
-        if tender.risk_assessment or not _risk_eligible(tender):
-            continue
-        if (not tender.notification_raw and tender.notification_checked_at and
-                tender.notification_checked_at > now - timedelta(minutes=30)):
-            continue
-        attempted += 1
-        try:
-            if notification_for(tender, force=bool(tender.notification_checked_at and not tender.notification_raw)):
-                succeeded += bool(risk_assessment_for(tender))
-        except Exception:
-            logger.exception("Risk assessment retry failed for tender %s", tender.purchase_number)
     return attempted, succeeded
 
 
@@ -927,105 +895,17 @@ def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
         basis=[{'document_name': name} for name in document_names], expected_inputs=expected_inputs)
 
 
-def risk_assessment_for(tender, *, force: bool = False) -> dict | None:
-    """Оценка рисков тендера по вложенным документам (см. risk_assessment.py):
-    срок исполнения, обеспечение, ст.96 44-ФЗ, штрафы, нацрежим, образцы + свободный текст.
-
-    Из кэша, иначе один запрос к ИИ-шлюзу (с одним внутренним повтором при неполном
-    ответе — см. risk_assessment.assess). Только 44-ФЗ и только если извещение уже
-    загружено (нужен список документов) — иначе сначала notification_for(tender).
-    Сбой не роняет карточку: отмечаем попытку и сохраняем причину в risk_error.
-    """
+def risk_assessment_for(tender, *, force=False):
+    """Compatibility read: only common intake can populate risk facts."""
     from .national_regime import risk_projection
     from .risk_assessment import preliminary_summary
     from .notification import parse_notification
-
-    card = parse_notification(tender.notification_raw or {})
-
-    def available_facts():
-        return risk_projection(tender, tender.risk_assessment or preliminary_summary(card), card)
-
-    if tender.status == Tender.DISMISSED:
-        return available_facts() if tender.risk_assessment or tender.notification_raw else None
     if tender.law != "fz44":
         return None
-    if tender.risk_assessment and ("risk_factors" in tender.risk_assessment or tender.risk_assessment.get('stale')) and not force:
-        return risk_projection(tender, tender.risk_assessment)
-    if not tender.notification_raw:
-        return available_facts() if tender.v2_source_items.exists() else None
-
-    from .risk_assessment import RiskAssessmentError, assess, build_context, select_documents
-
-    documents = select_documents(card.get("documents") or [])
-    if not documents:
-        tender.risk_checked_at = timezone.now()
-        tender.risk_error = "В извещении нет подходящих документов (проект контракта/ТЗ/описание)."
-        tender.save(update_fields=["risk_checked_at", "risk_error"])
-        return available_facts()
-
-    # Короткий таймаут (5с на попытку — ЕИС либо отвечает сразу, либо не отвечает вовсе):
-    # автооценке важнее быстро понять, что документы недоступны, и уйти в аварийный
-    # режим, чем ждать десятки секунд по умолчанию (как в интерактивном просмотре).
-    htmls = documents_html(tender, documents, timeout=5, archive_timeout=5, direct_timeout=5)
-    context, used_names = build_context(card, documents, htmls)
-    if not used_names:
-        tender.risk_checked_at = timezone.now()
-        tender.risk_error = "Документы недоступны; показаны сохранённые сведения."
-        tender.save(update_fields=["risk_checked_at", "risk_error"])
-        return available_facts()
-
-    expected_inputs = _risk_input_fingerprint(tender)
-    try:
-        result = assess(context)
-    except RiskAssessmentError as exc:
-        tender.risk_checked_at = timezone.now()
-        tender.risk_error = str(exc)
-        tender.save(update_fields=["risk_checked_at", "risk_error"])
-        return available_facts()
-
-    data = dict(result["data"])
-    policy = _classify(data.get("risk_facts"))
-    data.update(policy)
-    if _keeps_previous_assessment(tender, data):
-        tender.refresh_from_db(fields=['risk_assessment', 'risk_checked_at', 'risk_error'])
-        return risk_projection(tender, tender.risk_assessment)
-    data = risk_projection(tender, data)
-    if not _save_risk_result(tender, data, used_names, expected_inputs=expected_inputs):
-        tender.refresh_from_db(fields=['risk_assessment', 'risk_checked_at', 'risk_error'])
-    return risk_projection(tender, tender.risk_assessment)
-
-
-def start_risk_assessment_in_background(tender_id: int) -> None:
-    """«Включить автооценку риска при переносе тендера в статус оценки» в буквальном
-    смысле: срабатывает СРАЗУ в момент перехода (вызывается из set_review), не через
-    фоновый тик по расписанию. Сам вызов может идти десятки секунд (сеть до ЕИС) —
-    поэтому в отдельном потоке, чтобы не задерживать ответ на клик «На оценку рисков».
-
-    Разовый поток, не персистентный пул: постоянный ThreadPoolExecutor (см. такой же
-    у ассистента маршрутов, tenders/views.py) переиспользует соединение с БД между
-    запусками — под Postgres это однажды привело к «the connection is closed» между
-    тестами. Здесь поток живёт ровно один вызов и закрывается вместе с соединением.
-
-    retry_pending_risks() в фоновом демоне остаётся как подстраховка (см. scheduler.py)
-    на случай, если этот разовый запуск не удался или процесс перезапустился до того,
-    как он успел закончить — не основной путь, а сеть безопасности."""
-    import threading
-
-    from django.db import close_old_connections
-
-    def _job():
-        close_old_connections()
-        try:
-            tender = Tender.objects.get(pk=tender_id)
-            if tender.source == Tender.EAT:
-                return  # EAT has a different notification/document contract.
-            risk_assessment_for(tender)
-        except Exception:
-            logger.exception("Фоновая оценка риска не удалась для тендера %s", tender_id)
-        finally:
-            close_old_connections()
-
-    threading.Thread(target=_job, daemon=True).start()
+    card = parse_notification(tender.notification_raw or {})
+    if not tender.notification_raw and not tender.risk_assessment and not tender.v2_source_items.exists():
+        return None
+    return risk_projection(tender, tender.risk_assessment or preliminary_summary(card), card)
 
 
 @transaction.atomic
@@ -1483,11 +1363,8 @@ def restore_tender(tender) -> None:
 def set_tender_review(tender, review) -> None:
     if review not in dict(Tender.REVIEW_CHOICES):
         raise ValueError("Недопустимый статус проверки")
-    was_unreviewed = tender.review == Tender.UNREVIEWED
     tender.review = review
     tender.save(update_fields=["review"])
-    if was_unreviewed and review != Tender.UNREVIEWED and not tender.risk_checked_at:
-        start_risk_assessment_in_background(tender.pk)
 
 
 def update_filter_words(*, include_words, exclude_words):
@@ -2705,6 +2582,22 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
             from .profile_triage import profile_is_current
             if not profile_is_current(job.tender):
                 job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'profile', 'reason': 'Проверка соответствия профилю не получена.'})
+        if (not routes_only and isinstance(enricher, GatewayDocumentEnricher)
+                and job.tender.law == "fz44" and job.tender.source == Tender.EIS
+                and (job.trigger == "manual_document_refresh" or _risk_eligible(job.tender))
+                and not job.diagnostics.get("awaiting_budget") and not job.diagnostics.get("billing_uncertain")):
+            _refresh_phase(job, "risk", "Оцениваем условия закупки…")
+            from .risk_assessment import refresh_risk_from_conditions
+            # Only the remaining common budget is available; routing has already run.
+            enricher.max_cost_rub = max(Decimal("0"), total_cap - profile_cost - Decimal(str(getattr(router, "cost_rub", 0) or 0)))
+            try:
+                refresh_risk_from_conditions(job, enricher)
+            except (ValueError, TenderAIError) as exc:
+                job.diagnostics.setdefault("stages", {}).setdefault("risk", {}).update(state="partial", warning=str(exc))
+                job.tender.risk_error = str(exc)[:300]
+                job.tender.save(update_fields=["risk_error"])
+                job.diagnostics.setdefault("analysis_gaps", []).append({"stage": "risk", "reason": str(exc)})
+            _publish_intake(job)
         job.diagnostics.update(source_item_count=len(sources), derived_item_count=len(result["created"]), enrichment_used=bool(result["created"]), routing_item_count=len(decisions), routing=getattr(router, "diagnostics", {}), routes_only=routes_only)
         from django.conf import settings
         if settings.CALCULATION_V2_PREPARATION_ENABLED:

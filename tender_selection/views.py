@@ -887,32 +887,11 @@ def tender_detail(request, pk):
         for row in stats["examples"]:
             row["region_label"] = region_name(row["region"]) if row["region"] else ""
 
-    if is_manual:
-        risk_needs_fetch = False
-        risk = None
-        risk_error = ""
-    elif tender.review == Tender.UNREVIEWED and estimate is None:
-        # «Входящие» — ещё рано на настоящую (платную) оценку, но бесплатную
-        # предварительную сводку по уже разобранному извещению показываем
-        # всегда: та же форма таблицы, без документов и без ИИ (см.
-        # risk_assessment.preliminary_summary). Кнопки «Оценить риски» тут
-        # нет — оценка стартует автоматически по «В работу».
-        from .risk_assessment import preliminary_summary
-
-        risk_needs_fetch = False
-        risk = preliminary_summary(card) if card else None
-        risk_error = ""
-    else:
-        # Оценка рисков читает документы закупки — может занимать до ~30-40с
-        # (сеть до ЕИС). Чтобы это не блокировало открытие карточки, первый
-        # расчёт уходит в фон (см. risk_status ниже, дергается JS-ом со
-        # спиннером). Уже посчитанное (успех или ошибка — risk_checked_at не
-        # пуст) отдаём сразу, без лишнего похода в шлюз.
-        risk_needs_fetch = card is not None and not (tender.risk_assessment or {}).get('stale') and (
-            tender.risk_checked_at is None or "risk_factors" not in (tender.risk_assessment or {})
-        )
-        risk = None if risk_needs_fetch else (tender.risk_assessment or None)
-        risk_error = "" if risk_needs_fetch else tender.risk_error
+    # Card rendering is read-only. The common refresh owns risk extraction.
+    risk_needs_fetch = False
+    from .risk_assessment import preliminary_summary
+    risk = None if is_manual else (tender.risk_assessment or (preliminary_summary(card) if card else None))
+    risk_error = "" if is_manual else tender.risk_error
 
     protocol = _protocol_view(tender)
     if analysis_snapshot and resolve_tender_analysis_status(tender).revision != analysis_status.revision:
@@ -1141,11 +1120,9 @@ def document_proposal_action(request, pk, parent_pk):
 
 @tender_viewer_required
 def risk_status(request, pk):
-    """AJAX-эндпоинт для блока «Оценка рисков» на карточке — считает (или берёт из
-    кэша) и отдаёт готовый HTML-фрагмент. Чтение документов и запрос к ИИ-шлюзу могут
-    занять десятки секунд, поэтому вызывается из JS отдельно от рендера страницы."""
+    """Read-only compatibility endpoint for saved risk projection."""
     tender = get_object_or_404(Tender, pk=pk)
-    risk = risk_assessment_for(tender, force=request.GET.get("refresh") == "1")
+    risk = risk_assessment_for(tender)
     html = render_to_string("tender_selection/_risk_block.html", {
         "risk": risk, "risk_error": tender.risk_error, "risk_docs": tender.risk_assessment_docs,
     }, request=request)

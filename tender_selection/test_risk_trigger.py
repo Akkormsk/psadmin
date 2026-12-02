@@ -26,23 +26,25 @@ class RiskTriggerTests(TestCase):
             notification_raw={"source": {}},
         )
 
-    def test_background_retry_assesses_reviewed_tender_even_without_plus_words(self):
-        tender = self._reviewed_tender()
-        with patch.object(services, "notification_for", return_value={"source": {}}), \
-                patch.object(services, "risk_assessment_for", return_value={"risk_factors": []}) as assess:
-            attempted, _ = services.retry_pending_risks()
-
-        self.assertEqual(attempted, 1)
-        self.assertEqual(assess.call_args.args[0].pk, tender.pk)
-
-    def test_evaluation_card_starts_assessment_without_a_button(self):
+    def test_card_read_does_not_start_independent_risk_analysis(self):
         tender = self._reviewed_tender()
         with patch("tender_selection.views.notification_for", return_value={"source": {}}), \
-                patch("tender_selection.views.extras_for", return_value=([], [])):
+                patch("tender_selection.views.extras_for", return_value=([], [])), \
+                patch("tender_selection.services.documents_html") as fetch:
             response = self.client.get(f"/tender-selection/{tender.pk}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "data-risk-autostart")
+        self.assertNotContains(response, "data-risk-refresh")
+        fetch.assert_not_called()
 
-        self.assertContains(response, "<p class=\"ts-doc-loading\" data-risk-autostart>")
-        self.assertNotContains(response, "data-risk-start>")
+    def test_legacy_endpoint_only_reads(self):
+        tender = self._reviewed_tender()
+        with patch("tender_selection.services.documents_html") as fetch:
+            response = self.client.get(f"/tender-selection/{tender.pk}/risk/?refresh=1")
+        self.assertEqual(response.status_code, 200)
+        fetch.assert_not_called()
+        tender.refresh_from_db()
+        self.assertIsNone(tender.risk_checked_at)
 
 
 class NotParticipatedArchiveTests(TestCase):

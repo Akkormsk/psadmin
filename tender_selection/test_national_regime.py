@@ -156,7 +156,7 @@ class ItemRiskTests(TestCase):
 
     def test_known_risk_without_documents_does_not_call_ai(self):
         from .services import risk_assessment_for
-        with patch('tender_selection.risk_assessment.assess') as ai:
+        with patch('tender_selection.services.documents_html') as ai:
             result = risk_assessment_for(self.tender)
         ai.assert_not_called()
         self.assertEqual(result['risk_level'], 'high')
@@ -166,8 +166,7 @@ class ItemRiskTests(TestCase):
         from django.template.loader import render_to_string
         html = render_to_string('tender_selection/_risk_block.html', {'risk': result, 'risk_error': self.tender.risk_error})
         self.assertIn('Ручка', html)
-        self.assertIn('Повторить проверку', html)
-        self.assertIn('aria-label="Основание оценки"', html)
+        self.assertNotIn('data-risk-refresh', html)
         self.assertNotIn('Для полной оценки нужны доступные документы', html)
 
     def test_existing_position_gains_saved_evidence_without_replacing_accepted_changes(self):
@@ -190,24 +189,19 @@ class ItemRiskTests(TestCase):
         self.assertTrue(accepted.is_active)
         self.assertEqual(source_item_status(accepted)['status'], 'ban')
 
-    def test_known_risk_survives_document_and_ai_failure(self):
+    def test_read_preserves_known_risk_without_asking_for_documents(self):
         from .services import risk_assessment_for
-        from .risk_assessment import RiskAssessmentError
-        with patch('tender_selection.risk_assessment.select_documents', return_value=[{'name': 'Проект контракта', 'url': 'https://zakupki.gov.ru/contract'}]), patch('tender_selection.services.documents_html', return_value={}), patch('tender_selection.risk_assessment.assess', side_effect=RiskAssessmentError('Недоступно')) as ai:
-            result = risk_assessment_for(self.tender)
-        ai.assert_not_called()
-        self.assertEqual(result['risk_level'], 'high')
-        self.assertTrue(result['preliminary'])
+        with patch("tender_selection.services.documents_html") as fetch:
+            result = risk_assessment_for(self.tender, force=True)
+        fetch.assert_not_called()
+        self.assertEqual(result["risk_level"], "high")
 
-    def test_ai_error_does_not_hide_saved_facts_or_replace_previous_assessment(self):
+    def test_read_preserves_previous_assessment(self):
         from .services import risk_assessment_for
-        from .risk_assessment import RiskAssessmentError
         previous = {'risk_factors': [{'code': 'short_deadline', 'level': 'high', 'text': 'Короткий срок'}], 'risk_facts': {'documents_sufficient': True}}
         self.tender.risk_assessment = previous
         self.tender.save(update_fields=['risk_assessment'])
-        with patch('tender_selection.risk_assessment.select_documents', return_value=[{'name': 'Проект контракта', 'url': 'https://zakupki.gov.ru/contract'}]), patch('tender_selection.services.documents_html', return_value={'https://zakupki.gov.ru/contract': '<p>Срок исполнения десять дней</p>'}), patch('tender_selection.risk_assessment.assess', side_effect=RiskAssessmentError('Недоступно')) as ai:
-            result = risk_assessment_for(self.tender, force=True)
-        ai.assert_called_once()
+        result = risk_assessment_for(self.tender, force=True)
         self.assertIn('item_1875_ban', {factor['code'] for factor in result['risk_factors']})
         self.assertIn('short_deadline', {factor['code'] for factor in result['risk_factors']})
         self.tender.refresh_from_db()
