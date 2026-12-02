@@ -187,6 +187,31 @@ class ProductEditingTests(TestCase):
         route["known"] = False
         self.assertFalse(_route_price_matches_batch(route, Decimal("100"), "шт"))
 
+    def test_route_price_survives_rename_in_one_working_calculation(self):
+        state = product_editor(self.tender)
+        state['items'][0].update(mode='route', nmck='100')
+        save_products(self.user, self.tender.pk, state, route_updates={
+            f'good-{self.good.pk}': {'values': {'material': '30', 'application': '0', 'logistics': '0'},
+                                     'known': True, 'requirements': {'production': {
+                                         'stage': 'training_dialogue', 'route': {'processes': [{'id': 'goods'}]},
+                                         'costs': [{'step_id': 'goods', 'amount_total': '3000'}]}}},
+        })
+        estimate = self.tender.estimates.get()
+        self.assertTrue(estimate.lines.get().requirements['card_edit']['known'])
+        state = product_editor(self.tender)
+        state['items'][0]['name'] = 'Сумка уточнённая'
+        self.save(state)
+        estimate.refresh_from_db()
+        line = estimate.lines.get()
+        self.assertEqual(line.material_unit, Decimal('30'))
+        self.assertTrue(line.requirements['card_edit']['known'])
+        self.assertFalse(estimate.summary_snapshot['is_incomplete'])
+        self.assertEqual(self.tender.estimates.count(), 1)
+        state = product_editor(self.tender)
+        state['items'][0]['quantity'] = '101'
+        self.save(state)
+        self.assertFalse(estimate.lines.get().requirements['card_edit']['known'])
+
     def test_saved_route_price_survives_manual_switch(self):
         from .models import TenderEstimate, TenderLine
         original = TenderEstimate.objects.create(tender=self.tender, owner=self.user, tender_number='x', name='Original')
