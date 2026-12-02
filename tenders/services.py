@@ -3487,7 +3487,7 @@ def verdict_for(estimate, source_tender) -> dict | None:
         net_profit = actual["net_profit"]
         roi = actual["roi"] if actual["roi"] is not None else Decimal("0.00")
         roi_label, roi_state = ("хороший", "positive") if roi >= good else ("маржа тонкая", "warning") if roi >= thin else ("не держится", "negative")
-        if input_status['state'] == 'stale':
+        if input_status['financial_state'] == 'stale':
             roi_label, roi_state = 'проверьте расчёт по новым требованиям', 'warning'
     return {
         "price": source_tender.contract_price if has_actual_price else price,

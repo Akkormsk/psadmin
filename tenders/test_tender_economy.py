@@ -103,6 +103,8 @@ class TenderEconomyTests(TestCase):
         self.assertContains(result, "Изменились условия закупки после сохранения расчёта.")
         self.assertContains(result, "data-strategy-slider")
         self.assertTrue(result.context["strategy"]["complete"])
+        self.assertEqual(self.estimate.display_status(), "Готово")
+        self.assertIsNotNone(result.context["navigation_result"].get("roi"))
         self.assertEqual(result.context["product_finance_totals"]["profit"], Decimal("2500"))
         self.assertEqual(result.context["tender_economy"]["profit"], Decimal("2150"))
         preview = self.client.get(reverse("tender_selection:preview_tender_economy", args=[self.tender.pk]),

@@ -1,4 +1,4 @@
-"""Tender card edits use accepted goods; estimates retain immutable input snapshots."""
+"""Edit one working calculation; keep original source evidence read-only."""
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -47,8 +47,8 @@ def _row(obj, kind, saved_line=None):
     route = saved.get('route_price')
     row['route_label'] = 'Цена маршрута неизвестна.'
     if route and route.get('known'):
-        basis = input_basis(obj) if kind == 'good' else component_basis(obj)
-        row['route_label'] = 'Сохранённая цена маршрута.' if route.get('basis') == basis else 'Сохранённая цена требует пересчёта.'
+        quantity = obj.quantity if kind == 'good' else obj.effective_quantity
+        row['route_label'] = 'Сохранённая цена маршрута.' if _route_price_matches_batch(route, quantity, obj.unit, saved_line) else 'Проверьте объём сохранённой цены.'
     if saved_line and not saved:
         row['nmck'] = str(saved_line.nmck_unit)
         if not saved_line.requirements.get('production') and any(getattr(saved_line, field + '_unit') > 0 for field in COST_FIELDS):
@@ -252,6 +252,19 @@ def _remember_price_batch(route, quantity, unit):
     return route
 
 
+def _seed_price_batch(route, previous):
+    # A legacy price without its batch can inherit only an existing, priced
+    # route-mode line; a changed/unknown quantity must not become certified.
+    if previous is not None and route.get('price_quantity') is None:
+        edit = (previous.requirements or {}).get('card_edit') or {}
+        if _route_price_matches_batch(route, previous.quantity, previous.requirements.get('source_unit', ''), previous) and edit.get('mode') != 'manual':
+            production = (route.get('requirements') or {}).get('production') or {}
+            route['price_quantity'] = str(production.get('quantity') or previous.quantity)
+            if previous.requirements.get('source_unit'):
+                route['price_unit'] = previous.requirements['source_unit']
+    return route
+
+
 def _route_price(good, previous, unchanged):
     stored = (good.provenance or {}).get('card_edit', {}).get('route_price')
     if stored:
@@ -390,7 +403,7 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
                                 'requirements': deepcopy(old.requirements) if old else {}}
             if route_updates and f'component-{component.pk}' in route_updates:
                 stored_route = _remember_price_batch({**route_updates[f'component-{component.pk}'], 'basis': basis}, component.effective_quantity, component.unit)
-            component.provenance['card_edit']['route_price'] = stored_route
+            component.provenance['card_edit']['route_price'] = _seed_price_batch(stored_route, component_line)
             component.save(update_fields=['provenance'])
             component_ids.append(component.pk)
         if any(c.parent_id and c.pk in component_ids and c.parent_id not in component_ids for c in good.components.all()):
@@ -413,7 +426,7 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             route = route_updates[f'good-{good.pk}']
             route['basis'] = input_basis(good)
             _remember_price_batch(route, good.quantity, good.unit)
-        good.provenance['card_edit']['route_price'] = route
+        good.provenance['card_edit']['route_price'] = _seed_price_batch(route, old_line)
         good.save(update_fields=['provenance'])
         if not unchanged:
             changed.append(good.pk)

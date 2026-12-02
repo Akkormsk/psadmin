@@ -19,8 +19,9 @@ def result_badge(estimate, verdict):
     if (estimate.summary_snapshot or {}).get('is_incomplete', True):
         return {'label': 'Частичный', 'kind': 'warning'}
     status = (verdict or {}).get('input_status') or {}
-    if status.get('state') == 'stale':
+    financial_state = status.get('financial_state', status.get('state'))
+    if financial_state == 'stale':
         return {'label': 'Проверить расчёт', 'kind': 'warning'}
-    if status.get('state') != 'current' or verdict.get('roi') is None:
+    if financial_state != 'current' or (verdict or {}).get('roi') is None:
         return {'label': 'Проверить расчёт', 'kind': 'neutral'}
     return {'roi': verdict['roi'], 'kind': verdict['roi_state']}

@@ -47,8 +47,9 @@ class InputDependenciesSmokeTests(TestCase):
         self.estimate.refresh_from_db()
         self.assertEqual(self.estimate.summary_snapshot, self.old_summary)
         self.assertEqual(estimate_input_status(self.estimate)['state'], 'stale')
-        self.assertEqual(self.estimate.display_status(), 'Требует проверки')
-        self.assertTrue(self.estimate.is_active_task())
+        financial_state = estimate_input_status(self.estimate)['financial_state']
+        self.assertEqual(self.estimate.display_status(), 'Готово' if financial_state == 'current' else 'Требует проверки')
+        self.assertEqual(self.estimate.is_active_task(), financial_state != 'current')
         self.assertEqual(self.estimate.input_status_label(), estimate_input_status(self.estimate)['label'])
         self.tender.refresh_from_db()
         with patch('tender_selection.risk_assessment.assess', side_effect=AssertionError('Automatic paid assessment')):

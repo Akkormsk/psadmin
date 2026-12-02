@@ -24,6 +24,10 @@ class CardNavigationTests(SimpleTestCase):
         self.assertNotIn('roi', result_badge(estimate, verdict))
         verdict['input_status']['state'] = 'unknown'
         self.assertNotIn('roi', result_badge(estimate, verdict))
+        verdict['input_status']['financial_state'] = 'current'
+        self.assertEqual(result_badge(estimate, verdict)['roi'], 29)
+        verdict['input_status']['financial_state'] = 'stale'
+        self.assertNotIn('roi', result_badge(estimate, verdict))
         self.assertEqual(result_badge(None, None)['label'], 'Нет расчёта')
         estimate.summary_snapshot['is_incomplete'] = True
         self.assertEqual(result_badge(estimate, None)['label'], 'Частичный')

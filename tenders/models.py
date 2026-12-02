@@ -556,7 +556,7 @@ class TenderEstimate(models.Model):
         if self.summary_snapshot.get("is_incomplete", True):
             return "Черновик"
         from .input_freshness import estimate_input_status
-        return "Требует проверки" if estimate_input_status(self)['state'] == 'stale' else "Готово"
+        return "Требует проверки" if estimate_input_status(self)['financial_state'] != 'current' else "Готово"
 
     def input_status_label(self):
         from .input_freshness import estimate_input_status
