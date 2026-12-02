@@ -1,0 +1,54 @@
+{% load tender_selection_extras %}
+{% if strategy %}
+<section class="panel panel--separated ts-strategy" id="participation-strategy" data-participation-strategy>
+  <div class="panel-header"><h2 class="panel-title">Стратегия участия</h2><a class="ts-quiet" href="#tender-economy">К экономике ↗</a></div>
+  <div class="ts-strategy-workspace">
+    {% if is_archived or active_stage == "result" %}<p class="ts-sub">Ретроспективный сценарий. Фактическая цена и результат торгов не изменяются.</p>{% endif %}
+    <div class="ts-strategy-headline">
+      <div><span class="ts-sub">Рыночное снижение</span><strong>{% if price_stats %}{{ price_stats.median }}%{% else %}—{% endif %}</strong></div>
+      <div><span class="ts-sub">Предел снижения · минимальный ROI</span><strong>{% if strategy.complete and not strategy.floor.unavailable %}{{ strategy.floor.discount|floatformat:"-2" }}%{% elif strategy.complete %}Недостижим{% else %}—{% endif %}</strong></div>
+      <div><span class="ts-sub">Юридический риск</span><strong data-strategy-risk class="ts-risk-ink--{{ strategy.risk_level }}">{% if strategy.risk_level == "high" %}Высокий{% elif strategy.risk_level == "medium" %}Средний{% elif strategy.risk_level == "low" %}Низкий{% else %}Нет полной оценки{% endif %}</strong></div>
+    </div>
+    <p data-strategy-stale class="ts-warn" hidden>Экономика изменилась. Обновляем стратегию… <button type="button" class="ts-doc-link" data-strategy-reload>Обновить</button></p>
+    {% if strategy.complete %}
+      <p class="ts-strategy-message">{{ strategy.message }}</p>
+      {% if strategy.corrected %}<p class="ts-warn">Официальная НМЦК {{ strategy.nmck|rub_precise }}, рабочая {{ strategy.base|rub_precise }}. Шкала и сценарии — снижение от рабочей цены; рынок переведён через цену предложения.</p>{% elif strategy.nmck is None %}<p class="ts-sub">Официальная НМЦК неизвестна; рыночный диапазон не сопоставляется с рабочей ценой.</p>{% endif %}
+      <svg class="ts-strategy-svg" viewBox="0 0 600 142" role="img" aria-label="Рыночный диапазон и финансовые зоны снижения" data-strategy-graph>
+        <text x="30" y="14">Рынок · центральные 50%</text>
+        {% if strategy.band %}<rect class="ts-strategy-market" x="{{ strategy.band.x|floatformat:'2u' }}" y="24" width="{{ strategy.band.width|floatformat:'2u' }}" height="20" rx="3"/>
+        {% if strategy.median_x is not None %}<line class="ts-forecast-median" x1="{{ strategy.median_x|floatformat:'2u' }}" x2="{{ strategy.median_x|floatformat:'2u' }}" y1="20" y2="49"/>{% endif %}
+        {% else %}<text x="30" y="38" class="ts-strategy-muted">Нет сопоставимого диапазона</text>{% endif %}
+        <text x="30" y="66">Наша экономика</text>
+        {% for seg in strategy.segments %}<rect class="ts-strategy-zone--{{ seg.state }}" x="{{ seg.x|floatformat:'2u' }}" y="76" width="{{ seg.width|floatformat:'2u' }}" height="23" rx="2"/>{% endfor %}
+        {% if strategy.plan_x is not None %}<line class="ts-strategy-plan" x1="{{ strategy.plan_x|floatformat:'2u' }}" x2="{{ strategy.plan_x|floatformat:'2u' }}" y1="70" y2="104"><title>Сохранённый план {{ strategy.plan.discount }}%</title></line>{% endif %}
+        <line class="ts-strategy-marker" data-strategy-marker x1="{{ strategy.scenario_x|floatformat:'2u' }}" x2="{{ strategy.scenario_x|floatformat:'2u' }}" y1="69" y2="106"><title>Проверяемый сценарий</title></line>
+        {% for tick in strategy.ticks %}<text x="{{ tick.position|floatformat:'2u' }}" y="121" text-anchor="middle">{{ tick.label|floatformat:"-2" }}%</text>{% endfor %}
+        <text x="570" y="138" text-anchor="end">Снижение от рабочей НМЦК</text>
+      </svg>
+      <div class="ts-strategy-legend ts-sub"><span><i class="ts-strategy-zone--good"></i>ROI ≥ {{ strategy.good|floatformat:"-2" }}%</span><span><i class="ts-strategy-zone--thin"></i>ROI {{ strategy.thin|floatformat:"-2" }}–{{ strategy.good|floatformat:"-2" }}%</span><span><i class="ts-strategy-zone--below"></i>Ниже нормы</span><span><i class="ts-strategy-zone--loss"></i>Убыток</span><span>Пунктир — план / медиана, сплошная линия — сценарий</span></div>
+      {% if strategy.coverage %}<p class="ts-sub">В пределах минимального ROI: <strong>{{ strategy.coverage.count }} из {{ strategy.coverage.total }}</strong> исторических закупок. Это частота исторических исходов, не вероятность победы.</p>{% endif %}
+      <p class="ts-sub">Юридические требования проверяются отдельно: прибыль не отменяет обязательных условий закупки.</p>
+      <div class="ts-strategy-scenario" data-strategy-preview data-preview-url="{% url 'tender_selection:preview_tender_economy' tender.pk %}" data-save-url="{% url 'tender_selection:save_tender_economy' tender.pk %}" data-revision="{{ strategy.revision }}" data-delivery="{{ strategy.delivery|floatformat:'2u' }}" data-lower="{{ strategy.lower|floatformat:'2u' }}" data-plan="{{ strategy.plan.discount|floatformat:'2u' }}" data-max-offer="{{ strategy.max_offer|floatformat:'2u' }}">
+        {% csrf_token %}
+        <div class="ts-strategy-scenario-head"><strong>Проверить сценарий</strong>
+        <label>Снижение <input data-strategy-number type="number" min="{{ strategy.lower|floatformat:'2u' }}" max="100" step=".01" value="{{ strategy.initial.discount|floatformat:'2u' }}"{% if not strategy.editable %} readonly{% endif %}> %</label></div>
+        {% if strategy.editable %}<input class="ts-economy__slider" type="range" data-strategy-slider aria-label="Снижение сценария" min="{{ strategy.lower|floatformat:'2u' }}" max="100" step=".01" value="{{ strategy.initial.discount|floatformat:'2u' }}">{% endif %}
+        <div class="ts-strategy-metrics" aria-live="polite"><div><span class="ts-sub">Цена предложения</span><strong data-strategy-value="offer">{{ strategy.initial.price|rub_precise }}</strong></div><div><span class="ts-sub">Чистая прибыль</span><strong data-strategy-value="profit">{{ strategy.initial.profit|rub_precise }}</strong></div><div><span class="ts-sub">ROI</span><strong data-strategy-value="roi">{{ strategy.initial.roi|floatformat:"-2" }}%</strong></div></div>
+        {% if strategy.editable %}<div class="ts-strategy-actions"><button type="button" class="button-secondary" data-strategy-reset>К сохранённому плану</button><button type="button" class="button-success" data-strategy-apply{% if not strategy.initial.allowed or strategy.initial.discount == strategy.plan.discount %} disabled{% endif %}>Применить сценарий</button></div>{% endif %}
+        <p class="ts-sub" data-strategy-status role="status">Сценарий не изменяет расчёт до применения.</p>
+      </div>
+      <details class="ts-stats-details" open><summary>Ориентиры для торгов</summary>
+        <div class="table-wrapper"><table class="table ts-stats-table">
+          <thead><tr><th>Ориентир</th><th>Снижение</th><th>Цена</th><th>Прибыль</th><th>ROI</th></tr></thead>
+          <tbody>{% for row in strategy.rows %}{% if row %}<tr>
+            <td>{% if strategy.editable and row.allowed %}<button type="button" class="ts-doc-link" data-strategy-pick="{{ row.discount|floatformat:'2u' }}">{{ row.label }}</button>{% else %}{{ row.label }}{% endif %}{% if strategy.corrected and row.official_discount is not None %}<div class="ts-sub">От НМЦК: {{ row.official_discount|floatformat:"-2" }}%</div>{% endif %}</td>
+            {% if row.unavailable %}<td colspan="4" class="ts-sub">Недостижим при допустимой цене{% if row.required_price %} · нужна цена {{ row.required_price|rub_precise }}{% endif %}</td>{% else %}<td>{{ row.discount|floatformat:"-2" }}%</td><td class="ts-nowrap">{{ row.price|rub_precise }}</td><td class="ts-nowrap">{{ row.profit|rub_precise }}</td><td class="ts-strategy-roi--{{ row.state }}">{{ row.roi|floatformat:"-2" }}%</td>{% endif %}
+          </tr>{% endif %}{% endfor %}</tbody>
+        </table></div>
+      </details>
+    {% else %}
+      <p class="ts-warn">{{ strategy.reason }}{% if price_stats %} Рыночная статистика доступна ниже, финансовые рекомендации пока не рассчитываются.{% endif %}</p>
+    {% endif %}
+  </div>
+</section>
+{% endif %}

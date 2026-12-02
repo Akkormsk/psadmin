@@ -337,3 +337,19 @@ class ProductWorkspaceTests(SimpleTestCase):
         self.assertIn(amount, html)
         html = render_to_string('tender_selection/_product_financials.html', {'finance_view': 'footer', 'finance': {'purchase_total': '12000.01', 'purchase_unit': '120'}})
         self.assertIn(amount, html)
+
+
+class MarketChartsSmokeTests(__import__('django.test', fromlist=['SimpleTestCase']).SimpleTestCase):
+    def test_three_charts_keep_the_same_sample_and_mark_missing(self):
+        from types import SimpleNamespace as Row
+        from .market_presentation import market_charts
+        tender = Row(customer_inn='1', max_price=200000)
+        rows = [Row(discount_pct=d, nmck=p, participants_count=n, customer_inn=c)
+                for d,p,n,c in [(10,100000,2,'1'),(20,200000,None,'2'),(30,None,4,'1'),(40,300000,5,'3')]]
+        result = market_charts(rows, tender)
+        self.assertEqual(sum(row['count'] for row in result['bars']), 4)
+        self.assertEqual(result['q1_value'], 17.5)
+        self.assertEqual(result['q3_value'], 32.5)
+        self.assertEqual(result['price']['count'], 3)
+        self.assertEqual(result['participants']['missing'], 1)
+        self.assertEqual(result['same_customer_count'], 2)

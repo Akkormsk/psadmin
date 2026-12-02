@@ -93,7 +93,7 @@ def market_charts(matches, tender):
                 "has_current": current is not None and current>0}
 
     q1, q3 = _quantile(values,.25), _quantile(values,.75)
-    return {"count": len(values), "bars": bars, "median_x":x_discount(median(values)),
+    return {"count": len(values), "discounts": values, "q1_value": q1, "q3_value": q3, "bars": bars, "median_x":x_discount(median(values)),
             "median_y":y_discount(median(values)), "median_exact":_fmt(median(values)),
             "count_max":bar_max,"count_mid":ceil(bar_max/2),
             "count_mid_y": round(bottom-ceil(bar_max/2)/bar_max*(bottom-top-12)),

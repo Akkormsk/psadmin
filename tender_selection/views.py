@@ -835,6 +835,11 @@ def tender_detail(request, pk):
     economy = tender_economy(request.user, tender, display_estimate, product_finance_totals,
                              notification_total, planned_reduction, delivery, vat_rate)
     if preview:
+        if request.GET.get("strategy_preview") == "1":
+            response = JsonResponse({"economy": {key: economy.get(key) for key in
+                ("complete", "revision", "offer", "profit", "roi")}})
+            response["Cache-Control"] = "no-store"
+            return response
         response = render(request, "tender_selection/_economy_preview.html", {
             "tender": tender, "tender_economy": economy, "display_items": display_items,
             "display_item_groups": display_item_groups, "planned_reduction": planned_reduction,
@@ -859,6 +864,8 @@ def tender_detail(request, pk):
 
     if is_manual:
         clar_raw, comp_raw = [], []
+    elif analysis_snapshot:
+        clar_raw, comp_raw = tender.clarifications_raw or [], tender.complaints_raw or []
     elif request.GET.get("workspace"):
         clar_raw, comp_raw = tender.clarifications_raw or [], tender.complaints_raw or []
         force_extras = request.GET.get("refresh") == "1"
@@ -911,6 +918,17 @@ def tender_detail(request, pk):
         return HttpResponse(status=409)
     from .national_regime import risk_projection
     risk = risk_projection(tender, risk, card)
+    strategy = None
+    if is_archived or tender.review != Tender.UNREVIEWED or estimate is not None:
+        from .participation_strategy import strategy_for
+        strategy = strategy_for(economy, stats, settings, risk=risk, risk_pending=risk_needs_fetch)
+    if analysis_snapshot and request.GET.get("strategy_only") == "1":
+        response = render(request, "tender_selection/_participation_strategy.html", {
+            "strategy": strategy, "price_stats": stats, "tender": tender,
+            "active_stage": active_stage, "is_archived": is_archived,
+        })
+        response["Cache-Control"] = "no-store"
+        return response
     from tenders.document_evidence import condition_context
     from .card_navigation import document_readiness, result_badge
     route_blocked_reason = ""
@@ -1018,6 +1036,7 @@ def tender_detail(request, pk):
         "clarifications": parse_clarifications(clar_raw),
         "complaints": parse_complaints(comp_raw),
         "price_stats": stats,
+        "strategy": strategy,
         "price_stats_diag": stats_diag or None,
         "risk_needs_fetch": risk_needs_fetch,
         "risk": risk,

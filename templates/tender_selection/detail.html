@@ -226,6 +226,7 @@
   </section>
   {% endif %}    </div>
     <div class="ts-tab-panel" id="ts-panel-analysis" role="tabpanel" aria-labelledby="ts-tab-analysis" tabindex="0" hidden>
+      {% include "tender_selection/_participation_strategy.html" %}
   {% if not is_fz223 %}
   <details class="panel panel--separated ts-risk-panel" open>
     <summary class="panel-header"><h2 class="panel-title">Оценка рисков</h2><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
@@ -261,17 +262,8 @@
   <details class="panel panel--separated" {% if active_stage == "calculation" %}open{% endif %}>
     <summary class="panel-header"><h2 class="panel-title">Расчёт</h2><span class="ts-stage-summary">{% if calc_verdict %}{% if calc_verdict.requires_review %}<span class="ts-summary-pill ts-summary-pill--warning">Требует проверки</span>{% else %}<span class="ts-summary-pill ts-summary-pill--positive">Готов</span>{% endif %}<span class="ts-summary-value">Прибыль {{ calc_verdict.net_profit|floatformat:0|group_number }} ₽</span><span class="ts-summary-pill ts-summary-pill--roi">ROI {{ calc_verdict.roi|group_number }}%</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">Расчёт не завершён</span>{% endif %}</span></summary>
     <a href="#tender-economy" class="button-secondary">К экономике тендера</a>
-    {% if calc_verdict.price_thresholds %}
-    <table class="tender-auction-guide">
-      <caption>Ориентиры для торгов</caption>
-      <thead><tr><th>Ориентир</th><th>Цена</th><th>Прибыль</th><th>ROI</th></tr></thead>
-      <tbody>
-        <tr><th>Прогноз</th><td>{{ calc_verdict.price|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.net_profit|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.roi|group_number }}%</td></tr>
-        <tr><th>Прибыль при целевом ROI</th><td>{{ calc_verdict.price_thresholds.target_price|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.target_profit|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.target_roi|group_number }}%</td></tr>
-        <tr><th>Прибыль при минимальном ROI</th><td>{{ calc_verdict.price_thresholds.floor_price|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.floor_profit|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.floor_roi|group_number }}%</td></tr>
-      </tbody>
-    </table>
-    {% endif %}
+    <a href="#participation-strategy" class="ts-quiet">Ориентиры для торгов ↗</a>
+
 
   </details>
   {% endif %}
@@ -559,6 +551,29 @@
   .ts-extra-a { color: var(--ink); }
   .ts-extra-links { margin-top: 6px; }
 
+
+  .ts-strategy-workspace { max-width:64rem; margin-inline:auto; }
+  .ts-strategy-headline,.ts-strategy-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:8px 0; }
+  .ts-strategy-headline strong,.ts-strategy-metrics strong { display:block; font-size:clamp(15px,2.5vw,22px); margin-top:3px; overflow-wrap:anywhere; }
+  .ts-strategy-message { font-size:14px; margin:12px 0 6px; }
+  .ts-strategy-svg { display:block; width:100%; max-width:46rem; margin:8px auto; color:var(--ink-2); }
+  .ts-strategy-svg text { fill:currentColor; font-size:12px; }
+  .ts-strategy-market { fill:#729ac0; opacity:.42; }
+  .ts-strategy-zone--good { fill:#489772; background:#489772; }
+  .ts-strategy-zone--thin { fill:#d6a343; background:#d6a343; }
+  .ts-strategy-zone--below { fill:#d48a80; background:#d48a80; }
+  .ts-strategy-zone--loss { fill:#a94444; background:#a94444; }
+  .ts-strategy-plan { stroke:currentColor; stroke-dasharray:4 3; stroke-width:1.5; }
+  .ts-strategy-marker { stroke:var(--ink); stroke-width:2.2; }
+  .ts-strategy-legend { display:flex; gap:5px 12px; flex-wrap:wrap; }
+  .ts-strategy-legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
+  .ts-strategy-scenario { border-top:1px solid var(--separator); padding:12px 0; margin-top:12px; }
+  .ts-strategy-scenario-head,.ts-strategy-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .ts-strategy-scenario-head input { width:5rem; }
+  .ts-strategy-scenario input[type=range] { width:100%; margin:12px 0; }
+  .ts-strategy-actions { justify-content:flex-end; }
+  .ts-strategy-roi--good { color:var(--positive-ink); }.ts-strategy-roi--thin { color:var(--warning-ink); }.ts-strategy-roi--below,.ts-strategy-roi--loss { color:var(--negative-ink); }
+  @media(max-width:640px) { .ts-strategy-headline,.ts-strategy-metrics { gap:7px; } .ts-strategy-headline .ts-sub,.ts-strategy-metrics .ts-sub { font-size:11px; } }
   .ts-forecast-workspace { max-width:64rem; margin-inline:auto; }
   .ts-forecast-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:8px 0; }
   .ts-forecast-metrics strong { display:block; font-size:clamp(18px,3vw,26px); margin-top:3px; }
@@ -634,6 +649,7 @@
 <script src="{% static 'tender_selection/tabs.js' %}?v=20261119-route-blocks" defer></script>
 <script src="{% static 'tender_selection/product-editing.js' %}?v=20261201-economy-1" defer></script>
 <script src="{% static 'tender_selection/economy.js' %}?v=20261201-1" defer></script>
+<script src="{% static 'tender_selection/participation-strategy.js' %}?v=20261202-1" defer></script>
 <script src="{% static 'tender_selection/products.js' %}?v=20261119-route-blocks" defer></script>
 {# Working routes are rendered by the server; do not mount the legacy estimate editor. #}
 <script>

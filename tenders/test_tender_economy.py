@@ -64,6 +64,45 @@ class TenderEconomyTests(TestCase):
             "revision":revision}, content_type="application/json", secure=True)
         self.assertEqual(conflict.status_code, 400)
 
+    def test_strategy_preview_and_price_limits_use_current_economy(self):
+        response = self.snapshot(full_card="1")
+        strategy = response.context["strategy"]
+        self.assertTrue(strategy["complete"])
+        self.assertContains(response, "Стратегия участия")
+        self.assertContains(response, "data-strategy-slider")
+        self.assertEqual(strategy["plan"]["profit"], response.context["tender_economy"]["profit"])
+        self.assertGreaterEqual(strategy["target"]["roi"], strategy["good"])
+        self.assertGreaterEqual(strategy["floor"]["roi"], strategy["thin"])
+        original = deepcopy(self.estimate.summary_snapshot)
+        preview = self.snapshot(economy_preview="1", strategy_preview="1", reduction="20", delivery="500")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(Decimal(preview.json()["economy"]["profit"]), Decimal("2600"))
+        self.estimate.refresh_from_db()
+        self.assertEqual(self.estimate.summary_snapshot, original)
+        self.assertEqual(self.estimate.reduction_percent, Decimal("30"))
+        line = self.estimate.lines.get()
+        requirements = deepcopy(line.requirements)
+        requirements["card_edit"]["known"] = False
+        line.requirements = requirements
+        line.save(update_fields=["requirements"])
+        result = self.snapshot(full_card="1")
+        self.assertFalse(result.context["strategy"]["complete"])
+        self.assertNotContains(result, "data-strategy-slider")
+
+    def test_market_strategy_maps_official_price_to_working_base(self):
+        from tender_selection.participation_strategy import strategy_for
+        settings = TenderSettings.objects.first()
+        economy = {"complete": True, "nmck": Decimal("10000"), "base": Decimal("12000"),
+                   "purchase": Decimal("4500"), "delivery": Decimal("500"),
+                   "vat_rate": Decimal("5"), "reduction": Decimal("30"), "editable": True}
+        stats = {"median": 30, "charts": {"q1_value": 20, "q3_value": 40, "discounts": [20, 30, 40]}}
+        strategy = strategy_for(economy, stats, settings)
+        self.assertTrue(strategy["corrected"])
+        self.assertEqual(strategy["market_row"]["price"], Decimal("7000"))
+        self.assertEqual(strategy["market_row"]["discount"], Decimal("41.67"))
+        self.assertEqual(strategy["lower"], Decimal("16.67"))
+        self.assertEqual(strategy["coverage"]["total"], 3)
+
     def test_compact_preview_does_not_show_profit_for_incomplete_cost(self):
         line = self.estimate.lines.get()
         requirements = deepcopy(line.requirements)
