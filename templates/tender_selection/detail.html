@@ -244,40 +244,10 @@
   {% endif %}
 
   {% if price_stats %}
-  <details class="panel panel--separated" {% if active_stage == "review" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Снижение цены на похожих закупках</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--forecast">Прогноз {{ price_stats.median }}%</span></span></summary>
-    <p class="ts-stats-lead">
-      Медианное снижение <strong>{{ price_stats.median }}%</strong>, разброс {{ price_stats.range_lo }}–{{ price_stats.range_hi }}%.
-      Выборка: {{ price_stats.count }}{% if price_stats.won_count %}, из них наших выигранных — {{ price_stats.won_count }}{% endif %}{% if price_stats.same_region %}, в этом регионе — {{ price_stats.same_region }}{% endif %}.
-    </p>
-    <p class="ts-stats-suggest">При переносе в расчёт подставим снижение <strong>{{ price_stats.suggested_reduction }}%</strong>.</p>
-
-    <details class="ts-stats-details">
-      <summary>Самые похожие закупки ({{ price_stats.displayed_count }} из {{ price_stats.count }})</summary>
-      <div class="table-wrapper"><table class="table ts-stats-table">
-        <thead><tr><th>Предмет</th><th>Регион</th><th>Начальная</th><th>Итог</th><th>Снижение</th><th>Дата</th></tr></thead>
-        <tbody>
-          {% for row in price_stats.examples %}
-          <tr>
-            <td>{{ row.subject|default:"—"|truncatechars:70 }}{% if row.is_ours %} <span class="ts-sub">(наш выигрыш)</span>{% endif %}</td>
-            <td class="ts-sub">{{ row.region_label|default:"—" }}</td>
-            <td class="ts-nowrap">{{ row.nmck|rub }}</td>
-            <td class="ts-nowrap">{{ row.final_price|rub }}</td>
-            <td class="ts-nowrap"><strong>{{ row.discount_pct }}%</strong></td>
-            <td class="ts-nowrap ts-sub">{{ row.contract_date|date:"m.Y" }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table></div>
-    </details>
-    <p class="ts-sub">
-      Отбор: по совпадению слов в названии и товарных позициях, среди закупок нашей воронки (всё, что прошло через «Входящие» и было доведено до протокола/контракта){% if price_stats.categories %} (категория {{ price_stats.categories|join:", " }}){% endif %}.
-      Медиана и разброс — по всей выборке, в таблице показаны самые похожие. Совместные и многолотовые закупки исключены.
-    </p>
-  </details>
+    {% include "tender_selection/_market_forecast.html" %}
   {% elif price_stats_diag %}
   <details class="panel panel--separated">
-    <summary class="panel-header"><h2 class="panel-title">Снижение цены на похожих закупках</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--neutral">Данных пока мало</span></span></summary>
+    <summary class="panel-header"><h2 class="panel-title">Рыночный прогноз</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--neutral">Данных пока мало</span></span></summary>
     <p class="ts-stats-lead">
       Своя история содержит {{ price_stats_diag.count }} похож{{ price_stats_diag.count|pluralize:"ую,их" }} закупк{{ price_stats_diag.count|pluralize:"у,и" }} по этой тематике, а для прогноза нужно минимум {{ price_stats_diag.min_samples }}.
       Появится, когда в архиве наберётся больше тендеров с известным контрактом — это не сбой, просто пока не набралось данных.
@@ -588,6 +558,34 @@
   .ts-extra-q, .ts-extra-a { margin: 6px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ts-extra-a { color: var(--ink); }
   .ts-extra-links { margin-top: 6px; }
+
+  .ts-forecast-workspace { max-width:64rem; margin-inline:auto; }
+  .ts-forecast-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:8px 0; }
+  .ts-forecast-metrics strong { display:block; font-size:clamp(18px,3vw,26px); margin-top:3px; }
+  .ts-forecast-context { margin:2px 0 12px; }
+  .ts-forecast-picker { border:0; padding:0; margin:0 0 10px; min-width:0; display:flex; flex-wrap:wrap; gap:4px; }
+  .ts-forecast-sr,.ts-forecast-choice { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .ts-forecast-choice + label { cursor:pointer; padding:7px 10px; font-size:13px; border-radius:6px; color:var(--ink-2); }
+  .ts-forecast-choice:checked + label { background:var(--tint-cool); color:var(--accent-strong); font-weight:600; }
+  .ts-forecast-choice:focus-visible + label { outline:2px solid var(--accent-strong); outline-offset:2px; }
+  .ts-forecast-charts { flex-basis:100%; min-width:0; padding-top:6px; }
+  .ts-forecast-charts > div { display:none; }
+  #ts-forecast-dist:checked ~ .ts-forecast-charts [data-market-chart="distribution"],#ts-forecast-price:checked ~ .ts-forecast-charts [data-market-chart="price"],#ts-forecast-participants:checked ~ .ts-forecast-charts [data-market-chart="participants"] { display:block; }
+  .ts-forecast-svg { width:100%; max-width:46rem; display:block; overflow:visible; margin:0 auto; color:var(--ink-2); }
+  .ts-forecast-svg text { fill:currentColor; font-size:12px; }
+  .ts-forecast-svg .ts-forecast-small { font-size:10px; }
+  .ts-forecast-gridline { stroke:currentColor; opacity:.15; }
+  .ts-forecast-axis { stroke:currentColor; opacity:.5; }
+  .ts-forecast-bar,.ts-forecast-point { fill:#7b9fc0; }
+  .ts-forecast-point--customer { fill:#356da0; stroke:var(--ink); stroke-width:1; }
+  .ts-forecast-median { stroke:#5487b6; stroke-width:1.8; stroke-dasharray:4 3; }
+  .ts-forecast-current { stroke:var(--warning-ink); stroke-width:1.8; stroke-dasharray:4 3; }
+  .ts-forecast-legend { display:flex; flex-wrap:wrap; gap:5px 14px; }
+  .ts-forecast-dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#7b9fc0; margin-right:5px; }
+  .ts-forecast-dot--customer { background:#356da0; border:1px solid var(--ink); }
+  .ts-forecast-current-label { color:var(--warning-ink); }
+  .ts-forecast-panel[open] > .panel-header .ts-stage-summary { display:none; }
+  @media(max-width:640px) { .ts-forecast-metrics { gap:7px; } .ts-forecast-choice + label { padding:6px; font-size:12px; } }
   .ts-stats-lead { margin: 0 0 8px; font-size: 14px; line-height: 1.55; }
   .ts-stats-suggest { margin: 0 0 12px; font-size: 13px; color: var(--ink-2); }
   .ts-stats-details { margin: 8px 0; }

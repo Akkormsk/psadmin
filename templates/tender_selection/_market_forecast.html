@@ -1,0 +1,62 @@
+{% load tender_selection_extras %}
+<details class="panel panel--separated ts-forecast-panel" {% if active_stage == "review" %}open{% endif %}>
+  <summary class="panel-header"><h2 class="panel-title">Рыночный прогноз</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--forecast">Прогноз {{ price_stats.median }}%</span></span></summary>
+  <div class="ts-forecast-workspace">
+    <div class="ts-forecast-metrics">
+      <div><span class="ts-sub">Медианное снижение</span><strong>{{ price_stats.median }}%</strong></div>
+      <div><span class="ts-sub">Фактический разброс</span><strong>{{ price_stats.range_lo }}–{{ price_stats.range_hi }}%</strong></div>
+      <div><span class="ts-sub">Похожие закупки</span><strong>{{ price_stats.count }}</strong></div>
+    </div>
+    {% with charts=price_stats.charts %}
+    {% if charts %}
+    <p class="ts-sub ts-forecast-context">Центральные 50%: {{ charts.q1 }}–{{ charts.q3 }}% · Тот же заказчик: {{ charts.same_customer_count }}{% if price_stats.won_count %} · Наших побед: {{ price_stats.won_count }}{% endif %}{% if price_stats.same_region %} · В регионе: {{ price_stats.same_region }}{% endif %}</p>
+    <fieldset class="ts-forecast-picker"><legend class="ts-forecast-sr">График рынка</legend>
+      <input class="ts-forecast-choice" type="radio" name="ts-forecast-chart" id="ts-forecast-dist" checked><label for="ts-forecast-dist">Распределение</label>
+      <input class="ts-forecast-choice" type="radio" name="ts-forecast-chart" id="ts-forecast-price"><label for="ts-forecast-price">По НМЦК</label>
+      <input class="ts-forecast-choice" type="radio" name="ts-forecast-chart" id="ts-forecast-participants"><label for="ts-forecast-participants">По участникам</label>
+      <div class="ts-forecast-charts">
+        <div data-market-chart="distribution">
+          <svg class="ts-forecast-svg" viewBox="0 0 600 225" role="img" aria-label="Распределение снижения среди {{ charts.count }} аналогов">
+            <text x="56" y="15">Количество закупок</text>
+            <line class="ts-forecast-gridline" x1="56" x2="580" y1="40" y2="40"/><text x="48" y="44" text-anchor="end">{{ charts.count_max }}</text>
+            {% if charts.count_mid < charts.count_max %}<line class="ts-forecast-gridline" x1="56" x2="580" y1="{{ charts.count_mid_y }}" y2="{{ charts.count_mid_y }}"/><text x="48" y="{{ charts.count_mid_y }}" dy="4" text-anchor="end">{{ charts.count_mid }}</text>{% endif %}
+            <line class="ts-forecast-axis" x1="56" x2="580" y1="184" y2="184"/><text x="48" y="188" text-anchor="end">0</text>
+            {% for bar in charts.bars %}
+            <rect class="ts-forecast-bar" x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" rx="2"><title>{{ bar.label }}%: {{ bar.count }} закупок</title></rect>
+            {% if bar.count %}<text x="{{ bar.center }}" y="{{ bar.y }}" dy="-5" text-anchor="middle">{{ bar.count }}</text>{% endif %}
+            <text x="{{ bar.center }}" y="201" text-anchor="middle" class="ts-forecast-small">{{ bar.label }}%</text>
+            {% endfor %}
+            <line class="ts-forecast-median" x1="{{ charts.median_x }}" x2="{{ charts.median_x }}" y1="25" y2="184"><title>Медиана {{ charts.median_exact }}%</title></line>
+            <text x="580" y="220" text-anchor="end">Снижение, %</text>
+          </svg>
+          <p class="ts-sub">Высота столбца — число закупок с таким снижением. Пунктир — медиана. Разброс показывает неопределённость рынка.</p>
+        </div>
+        <div data-market-chart="price">
+          {% include "tender_selection/_market_scatter.html" with scatter=charts.price x_label="НМЦК, млн ₽" chart_kind="price" %}
+          <p class="ts-sub">Сравните снижение у закупок сопоставимой стоимости. Закономерность ещё не проверена — прогноз автоматически не корректируется.</p>
+        </div>
+        <div data-market-chart="participants">
+          {% include "tender_selection/_market_scatter.html" with scatter=charts.participants x_label="Количество участников" chart_kind="participants" %}
+          <p class="ts-sub">Историческая конкуренция помогает подготовиться к сценариям торгов. Число участников текущего тендера заранее неизвестно.</p>
+        </div>
+      </div>
+    </fieldset>
+    {% endif %}
+    {% endwith %}
+    <p class="ts-stats-suggest">Ориентир для нового расчёта: <strong>{{ price_stats.suggested_reduction }}%</strong>{% if price_stats.suggested_reduction != price_stats.median %} <span class="ts-sub">(с учётом настроенных границ)</span>{% endif %}.</p>
+    <details class="ts-stats-details">
+      <summary>Похожие закупки ({{ price_stats.displayed_count }} из {{ price_stats.count }})</summary>
+      <div class="table-wrapper"><table class="table ts-stats-table">
+        <thead><tr><th>Закупка</th><th>Регион</th><th>НМЦК</th><th>Итог</th><th>Снижение</th><th>Участники</th><th>Дата</th></tr></thead>
+        <tbody>{% for row in price_stats.examples %}<tr>
+          <td>{% if row.history_tender_id %}<a href="{% url 'tender_selection:detail' row.history_tender_id %}">{{ row.purchase_number }}</a>{% elif row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer">{{ row.purchase_number }}</a>{% else %}{{ row.purchase_number }}{% endif %}<div>{{ row.subject|default:"—" }}</div>{% if row.same_customer %}<span class="ts-sub">Тот же заказчик</span>{% endif %}{% if row.is_ours %} <span class="ts-sub">Наш выигрыш</span>{% endif %}</td>
+          <td class="ts-sub">{{ row.region_label|default:"—" }}</td><td class="ts-nowrap">{{ row.nmck|rub }}</td><td class="ts-nowrap">{{ row.final_price|rub }}</td>
+          <td class="ts-nowrap"><strong>{{ row.discount_pct }}%</strong></td><td>{{ row.participants_count|default_if_none:"—" }}</td><td class="ts-nowrap ts-sub">{{ row.contract_date|date:"m.Y"|default:"—" }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+    <details class="ts-stats-details"><summary>Методика отбора</summary>
+      <p class="ts-sub">Собственная воронка, совпадение значимых слов и групп ОКПД2. Рассматривается до 2000 последних подходящих записей до проверки слов. Совместные и многолотовые закупки исключены. Медиана, распределение и центральные 50% рассчитаны по всем совпавшим закупкам; таблица ограничена настроенным числом наиболее похожих. Графики НМЦК и участников используют только записи с известным соответствующим показателем. Отсутствие значения не означает ноль. Алгоритм отбора и прогноза пока не изменён.</p>
+    </details>
+  </div>
+</details>

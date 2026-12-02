@@ -872,7 +872,7 @@ def tender_detail(request, pk):
     # начиная с «Проверки» (review != unreviewed).
     stats_diag = {}
     stats = price_stats_for(
-        tender, card, diag=stats_diag,
+        tender, card, diag=stats_diag, include_charts=True,
         exclude_purchase_number=tender.purchase_number if tender.outcome_status not in (Tender.OUTCOME_DRAFT, Tender.OUTCOME_PENDING) else None,
     ) if (is_archived or tender.review != Tender.UNREVIEWED) else None
     if stats:

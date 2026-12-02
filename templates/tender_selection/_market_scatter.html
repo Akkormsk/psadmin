@@ -1,0 +1,16 @@
+{% if scatter.count %}
+<svg class="ts-forecast-svg" viewBox="0 0 600 225" role="img" aria-label="Снижение в зависимости от {{ x_label }}, {{ scatter.count }} закупок">
+  <text x="56" y="15">Снижение, %</text>
+  {% for tick in charts.discount_ticks %}<line class="ts-forecast-gridline" x1="56" x2="580" y1="{{ tick.position }}" y2="{{ tick.position }}"/><text x="48" y="{{ tick.position }}" dy="4" text-anchor="end">{{ tick.label }}%</text>{% endfor %}
+  <line class="ts-forecast-axis" x1="56" x2="580" y1="184" y2="184"/>
+  <line class="ts-forecast-median" x1="56" x2="580" y1="{{ charts.median_y }}" y2="{{ charts.median_y }}"><title>Медиана всей выборки {{ charts.median_exact }}%</title></line>
+  {% if scatter.has_current %}<line class="ts-forecast-current" x1="{{ scatter.current_x }}" x2="{{ scatter.current_x }}" y1="25" y2="184"><title>НМЦК текущей закупки</title></line>{% endif %}
+  {% for point in scatter.points %}<circle class="ts-forecast-point{% if point.same_customer %} ts-forecast-point--customer{% endif %}" cx="{{ point.x }}" cy="{{ point.y }}" r="{{ point.radius }}"><title>{{ point.label }}, снижение {{ point.discount }}%{% if point.same_customer %}, тот же заказчик{% endif %}; закупок: {{ point.count }}</title></circle>{% endfor %}
+  {% for tick in scatter.ticks %}<text x="{{ tick.position }}" y="201" text-anchor="middle">{{ tick.label }}</text>{% endfor %}
+  <text x="580" y="220" text-anchor="end">{{ x_label }}</text>
+</svg>
+<div class="ts-forecast-legend ts-sub"><span><i class="ts-forecast-dot"></i>Аналоги</span><span><i class="ts-forecast-dot ts-forecast-dot--customer"></i>Тот же заказчик</span><span>— — Медиана всей выборки</span>{% if scatter.has_current %}<span class="ts-forecast-current-label">— — Наш тендер</span>{% endif %}</div>
+<p class="ts-sub">На графике {{ scatter.count }} из {{ charts.count }} закупок{% if scatter.missing %} · Нет данных: {{ scatter.missing }}{% endif %}. Совпадающие точки объединены.</p>
+{% else %}
+<p class="ts-warn">В выборке нет закупок с известным показателем «{{ x_label }}».</p>
+{% endif %}

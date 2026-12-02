@@ -178,6 +178,37 @@ class ConfiguredBehaviourTests(TestCase):
         self.assertEqual(stats["count"], 1)
         self.assertEqual(stats["suggested_reduction"], 50)
 
+    def test_market_charts_use_full_sample_and_do_not_change_forecast(self):
+        from .models import ContractStat, Tender
+        from .stats import price_stats_for
+
+        for idx, (discount, amount, participants, customer) in enumerate([
+            (10, 100000, 2, "123"), (20, 200000, None, "456"),
+            (30, None, 4, "123"), (40, 300000, 5, "789"),
+        ]):
+            ContractStat.objects.create(law="fz44", purchase_number=str(idx),
+                contract_reg_num=str(idx), subject="Футболки хлопковые",
+                discount_pct=Decimal(discount), nmck=amount, participants_count=participants,
+                customer_inn=customer, own_funnel=True)
+        settings = FilterSettings.load()
+        settings.stats_target_count = 2
+        settings.save()
+        tender = Tender(purchase_number="new", title="Поставка футболки хлопковые",
+                        customer_inn="123", max_price=200000)
+        baseline = price_stats_for(tender)
+        stats = price_stats_for(tender, include_charts=True)
+        self.assertEqual(stats["median"], baseline["median"])
+        self.assertEqual(stats["suggested_reduction"], baseline["suggested_reduction"])
+        charts = stats["charts"]
+        self.assertEqual(sum(bar["count"] for bar in charts["bars"]), 4)
+        self.assertEqual((charts["q1"], charts["q3"]), ("17,5", "32,5"))
+        self.assertEqual(charts["price"]["count"], 3)
+        self.assertEqual(charts["participants"]["count"], 3)
+        self.assertEqual(charts["same_customer_count"], 2)
+        self.assertEqual(len(stats["examples"]), 2)
+        self.assertTrue(charts["price"]["has_current"])
+        self.assertFalse(charts["participants"]["has_current"])
+
     def test_market_scan_rows_do_not_count_toward_the_forecast(self):
         """ContractStat также наполняется отдельным сканом рынка по категориям
         (collect_price_stats, own_funnel=False) — в прогноз идёт только своя
