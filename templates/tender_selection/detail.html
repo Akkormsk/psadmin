@@ -552,28 +552,50 @@
   .ts-extra-links { margin-top: 6px; }
 
 
-  .ts-strategy-workspace { max-width:64rem; margin-inline:auto; }
-  .ts-strategy-headline,.ts-strategy-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:8px 0; }
-  .ts-strategy-headline strong,.ts-strategy-metrics strong { display:block; font-size:clamp(15px,2.5vw,22px); margin-top:3px; overflow-wrap:anywhere; }
-  .ts-strategy-message { font-size:14px; margin:12px 0 6px; }
-  .ts-strategy-svg { display:block; width:100%; max-width:46rem; margin:8px auto; color:var(--ink-2); }
-  .ts-strategy-svg text { fill:currentColor; font-size:12px; }
+  .ts-strategy-workspace { width:100%; min-width:0; }
+  .ts-strategy-headline,.ts-strategy-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:6px 0 10px; }
+  .ts-strategy-headline strong,.ts-strategy-metrics strong { display:block; font-size:clamp(15px,2vw,22px); line-height:1.25; margin-top:3px; overflow-wrap:anywhere; }
+  .ts-strategy-headline .ts-strategy-empty { color:var(--ink-3); font-size:14px; font-weight:500; }
+  .ts-strategy-message { font-size:13px; margin:4px 0 8px; }
   .ts-strategy-market { fill:#729ac0; opacity:.42; }
   .ts-strategy-zone--good { fill:#489772; background:#489772; }
   .ts-strategy-zone--thin { fill:#d6a343; background:#d6a343; }
   .ts-strategy-zone--below { fill:#d48a80; background:#d48a80; }
   .ts-strategy-zone--loss { fill:#a94444; background:#a94444; }
-  .ts-strategy-plan { stroke:currentColor; stroke-dasharray:4 3; stroke-width:1.5; }
-  .ts-strategy-marker { stroke:var(--ink); stroke-width:2.2; }
-  .ts-strategy-legend { display:flex; gap:5px 12px; flex-wrap:wrap; }
+  .ts-strategy-plan { stroke:var(--ink); stroke-dasharray:3 2; stroke-width:1.5; }
+  .ts-strategy-marker { stroke:var(--ink); stroke-width:2; }
+  .ts-strategy-scale { min-width:0; margin:6px 0; padding-inline:8px; }
+  .ts-strategy-scale-label { display:flex; justify-content:space-between; gap:8px; color:var(--ink-2); font-size:12px; }
+  .ts-strategy-market-track { display:block; width:100%; height:16px; margin:2px 0 5px; }
+  .ts-strategy-track { position:relative; height:28px; margin:4px 0 0; }
+  .ts-strategy-financial-track { display:block; width:100%; height:28px; border-radius:4px; overflow:hidden; }
+  .ts-strategy-track input[data-strategy-slider] { position:absolute; z-index:1; left:-8px; top:-4px; box-sizing:border-box; width:calc(100% + 16px); max-width:none; height:36px; min-height:0; margin:0; padding:0; border:0; background:transparent; box-shadow:none; appearance:none; -webkit-appearance:none; cursor:ew-resize; }
+  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-runnable-track { height:28px; background:transparent; border:0; }
+  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:16px; height:28px; border:2px solid var(--ink); border-radius:5px; background:var(--surface); box-shadow:0 1px 3px #0002; margin:0; }
+  .ts-strategy-track input[data-strategy-slider]::-moz-range-track { height:28px; background:transparent; border:0; }
+  .ts-strategy-track input[data-strategy-slider]::-moz-range-thumb { box-sizing:border-box; width:16px; height:28px; border:2px solid var(--ink); border-radius:5px; background:var(--surface); }
+  .ts-strategy-track input[data-strategy-slider]:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:5px; }
+  .ts-strategy-track input[data-strategy-slider]:disabled { cursor:not-allowed; opacity:.5; }
+  .ts-strategy-ticks { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); font-size:11px; color:var(--ink-3); font-variant-numeric:tabular-nums; margin-top:2px; }
+  .ts-strategy-ticks span { position:relative; width:max-content; transform:translateX(-50%); left:calc(var(--i,0)*20%); }
+  .ts-strategy-ticks span:nth-child(1) { left:0; transform:none; }
+  .ts-strategy-ticks span:nth-child(2) { left:20%; }
+  .ts-strategy-ticks span:nth-child(3) { left:40%; }
+  .ts-strategy-ticks span:nth-child(4) { left:60%; }
+  .ts-strategy-ticks span:nth-child(5) { left:80%; }
+  .ts-strategy-ticks span:nth-child(6) { justify-self:end; left:0; transform:none; }
+  .ts-strategy-legend { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:center; margin:7px 0; }
+  .ts-strategy-legend b { color:var(--ink-2); font-weight:600; }
   .ts-strategy-legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
-  .ts-strategy-scenario { border-top:1px solid var(--separator); padding:12px 0; margin-top:12px; }
+  .ts-strategy-coverage { margin:4px 0; }
+  .ts-strategy-scenario { border-top:1px solid var(--separator); padding:8px 0 4px; margin-top:6px; }
   .ts-strategy-scenario-head,.ts-strategy-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-  .ts-strategy-scenario-head input { width:5rem; }
-  .ts-strategy-scenario input[type=range] { width:100%; margin:12px 0; }
+  .ts-strategy-input-label { display:flex; align-items:center; gap:6px; }
+  .ts-strategy-input-label .ts-economy__field input { width:6ch; font-variant-numeric:tabular-nums; }
   .ts-strategy-actions { justify-content:flex-end; }
+  .ts-strategy-scenario [data-strategy-status] { margin:4px 0 0; }
   .ts-strategy-roi--good { color:var(--positive-ink); }.ts-strategy-roi--thin { color:var(--warning-ink); }.ts-strategy-roi--below,.ts-strategy-roi--loss { color:var(--negative-ink); }
-  @media(max-width:640px) { .ts-strategy-headline,.ts-strategy-metrics { gap:7px; } .ts-strategy-headline .ts-sub,.ts-strategy-metrics .ts-sub { font-size:11px; } }
+  @media(max-width:640px) { .ts-strategy-headline,.ts-strategy-metrics { gap:7px; } .ts-strategy-headline .ts-sub,.ts-strategy-metrics .ts-sub { font-size:11px; } .ts-strategy-legend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 8px; } }
   .ts-forecast-workspace { max-width:64rem; margin-inline:auto; }
   .ts-forecast-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:8px 0; }
   .ts-forecast-metrics strong { display:block; font-size:clamp(18px,3vw,26px); margin-top:3px; }
@@ -649,7 +671,7 @@
 <script src="{% static 'tender_selection/tabs.js' %}?v=20261119-route-blocks" defer></script>
 <script src="{% static 'tender_selection/product-editing.js' %}?v=20261201-economy-1" defer></script>
 <script src="{% static 'tender_selection/economy.js' %}?v=20261201-1" defer></script>
-<script src="{% static 'tender_selection/participation-strategy.js' %}?v=20261202-2" defer></script>
+<script src="{% static 'tender_selection/participation-strategy.js' %}?v=20261202-3" defer></script>
 <script src="{% static 'tender_selection/products.js' %}?v=20261119-route-blocks" defer></script>
 {# Working routes are rendered by the server; do not mount the legacy estimate editor. #}
 <script>

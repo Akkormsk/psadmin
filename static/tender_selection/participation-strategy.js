@@ -69,7 +69,7 @@
       for(const key of ['offer','profit','roi'])form.querySelector('[data-strategy-value="'+key+'"]').textContent=key==='roi'?formatPct(e[key]):formatMoney(e[key]);
       const permitted=Number(e.offer)>0&&Number(e.offer)<=Number(form.dataset.maxOffer);
       valid=permitted;toggleApply(form,permitted);
-      status(form,permitted?'Сценарий не изменяет расчёт до применения.':'Цена вне допустимых границ.');
+      status(form,permitted?'Предпросмотр · расчёт не изменён.':'Цена вне допустимых границ.');
     }catch(error){if(error.name!=='AbortError'&&controller===request){valid=false;toggleApply(form,false);status(form,error.message);}}
   }
   function schedule(form,value){
