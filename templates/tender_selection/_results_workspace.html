@@ -3,7 +3,7 @@
 <section class="ts-results-main">
   <header class="ts-results-head"><h2>Итог торгов</h2><span class="ts-summary-pill ts-summary-pill--{% if tender.outcome_status == 'won' %}positive{% elif tender.outcome_status == 'lost' %}warning{% elif tender.outcome_status == 'pending' %}{{ procurement_status.summary_state }}{% else %}neutral{% endif %}">{% if results.final %}Контракт завершён{% elif protocol.ours.rejected %}Заявка отклонена{% elif tender.outcome_status == 'pending' %}{{ procurement_status.label|default:"На торгах" }}{% elif is_archived and tender.outcome_status == 'draft' %}В архиве{% else %}{{ tender.get_outcome_status_display }}{% endif %}</span></header>
   {% if tender.outcome_status == "pending" and not protocol and not is_archived %}
-    {% if auction_event %}<div class="ts-results-head"><strong>{{ auction_event.detail }}</strong>{% if auction_event.url %}<a class="ts-quiet" href="{{ auction_event.url }}" target="_blank" rel="noopener">На площадку ↗</a>{% endif %}</div>{% endif %}
+    {% if auction_event %}<div class="ts-results-head"><div><span class="ts-sub">Следующее событие</span><strong style="display:block">{{ auction_event.detail }}</strong></div>{% if auction_event.url %}<a class="ts-quiet" href="{{ auction_event.url }}" target="_blank" rel="noopener">Перейти на {{ auction_event.etp_name|default:"площадку" }} ↗</a>{% endif %}</div>{% endif %}
     <p class="ts-sub">{{ procurement_status.detail }}</p>
   {% else %}
     <div class="ts-results-metrics">
@@ -11,7 +11,7 @@
       <div><span class="ts-sub">Фактическое снижение</span><strong>{% if tender.contract_reduction_percent is not None %}{{ tender.contract_reduction_percent|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
       <div><span class="ts-sub">{% if results.our_rank %}Наше место{% else %}Заявок{% endif %}</span><strong>{% if results.our_rank %}{{ results.our_rank }}{% if results.participants %} из {{ results.participants }}{% endif %}{% else %}{{ results.participants|default_if_none:"—" }}{% endif %}</strong></div>
     </div>
-    {% if protocol.ours.rejected %}<div class="ts-warn"><strong>Причина отклонения</strong><p>{{ protocol.ours.reject_reason|default:"Причина в протоколе не расшифрована." }}</p>{% if rejection_explanation %}<p>{{ rejection_explanation }}</p>{% endif %}</div>{% endif %}
+    {% if protocol.ours.rejected %}<div class="ts-warn"><strong>Наша заявка отклонена</strong><span class="ts-sub"> · Причина из протокола</span><p>{{ protocol.ours.reject_reason|default:"Причина в протоколе не расшифрована." }}</p>{% if rejection_explanation %}<p>{{ rejection_explanation }}</p>{% endif %}</div>{% endif %}
     {% if protocol.failed_reason %}<p class="ts-warn">Торги не состоялись: {{ protocol.failed_reason }}</p>{% endif %}
   {% endif %}
   {% if tender.protocol_checked_at %}<p class="ts-sub">ЕИС · проверено {{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }} МСК</p>{% endif %}
@@ -36,18 +36,18 @@
 {% if tender.outcome_status == "won" %}
 <section class="ts-results-section">
   <header class="ts-results-head"><h3>Экономика контракта</h3><a class="ts-quiet" href="#tender-economy">К товарам ↗</a></header>
-  <div class="table-wrapper"><table class="table ts-result-economy">
+  <div class="table-wrapper"><table class="table ts-result-economy"{% if not results.final %} data-results-live data-plan-profit="{{ results.plan.profit|default_if_none:'' }}"{% endif %}>
     <thead><tr><th>Показатель</th><th>До торгов</th><th>{% if results.final %}Факт{% else %}Сейчас{% endif %}</th></tr></thead>
-    <tbody>{% for row in results.rows %}<tr><td>{{ row.label }}</td><td>{% if row.key == "roi" %}{% if row.plan is not None %}{{ row.plan|floatformat:"-2" }}%{% else %}—{% endif %}{% else %}{{ row.plan|rub_precise }}{% endif %}</td><td><strong>{% if row.key == "roi" %}{% if row.current is not None %}{{ row.current|floatformat:"-2" }}%{% else %}—{% endif %}{% else %}{{ row.current|rub_precise }}{% endif %}</strong></td></tr>{% endfor %}</tbody>
+    <tbody>{% for row in results.rows %}<tr><td>{{ row.label }}</td><td>{% if row.key == "roi" %}{% if row.plan is not None %}{{ row.plan|floatformat:"-2" }}%{% else %}—{% endif %}{% else %}{{ row.plan|rub_precise }}{% endif %}</td><td><strong data-result-current="{{ row.key }}">{% if row.key == "roi" %}{% if row.current is not None %}{{ row.current|floatformat:"-2" }}%{% else %}—{% endif %}{% else %}{{ row.current|rub_precise }}{% endif %}</strong></td></tr>{% endfor %}</tbody>
   </table></div>
   {% if not results.plan %}<p class="ts-sub">Первоначальный план не был зафиксирован.</p>{% endif %}
-  {% if results.delta is not None %}<div class="ts-results-head"><span>Изменение прибыли</span><strong class="{% if results.delta < 0 %}ts-risk-ink--high{% elif results.delta > 0 %}ts-risk-ink--low{% endif %}">{{ results.delta|rub_precise }}</strong></div>{% endif %}
+  <div class="ts-results-head" data-result-delta-row{% if results.delta is None %} hidden{% endif %}><span>Изменение прибыли</span><strong data-result-delta class="{% if results.delta < 0 %}ts-risk-ink--high{% elif results.delta > 0 %}ts-risk-ink--low{% endif %}">{{ results.delta|rub_precise }}</strong></div>
   {% if not results.final and not is_archived %}<p class="ts-sub">Уточняйте расходы в Товарах. Текущая прибыль — ожидаемая.</p>{% endif %}
 </section>
 {% elif results.scenario %}
 <section class="ts-results-section"><header class="ts-results-head"><h3>Экономика при цене победителя</h3><span class="ts-sub">Целевой ROI {{ results.scenario.target_roi|floatformat:"-2" }}%</span></header>
   <div class="ts-results-metrics">
-    <div><span class="ts-sub">Наш ROI при этой цене</span><strong>{% if results.scenario.our_roi is not None %}{{ results.scenario.our_roi|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
+    <div><span class="ts-sub">Наш ROI при этой цене</span><strong>{% if results.scenario.our_roi is not None %}{{ results.scenario.our_roi|floatformat:"-2" }}%{% else %}—{% endif %}</strong><span class="ts-sub">Прибыль: {{ results.scenario.our_profit|rub_precise }}</span></div>
     <div><span class="ts-sub">Допустимые расходы без НДС</span><strong>{{ results.scenario.cost|rub_precise }}</strong></div>
     <div><span class="ts-sub">Прибыль при целевом ROI</span><strong>{{ results.scenario.profit|rub_precise }}</strong></div>
   </div><p class="ts-sub">При наших налоговых условиях. Расходы победителя неизвестны.</p>
@@ -96,15 +96,15 @@
 </details>
 {% endif %}
 {% if tender.market_forecast_percent is not None or results.plan or tender.contract_reduction_percent is not None %}
-<details class="disclosure ts-results-section"><summary><span>Прогноз и факт</span>{% if forecast_comparison %}<span class="ts-sub">{% if forecast_comparison.direction == "exact" %}Совпали{% else %}Факт {{ forecast_comparison.direction }} на {{ forecast_comparison.delta|floatformat:"-2" }} п.п.{% endif %}</span>{% endif %}</summary>
+<details class="disclosure ts-results-section"><summary><span>Прогноз и факт</span>{% if forecast_comparison %}<span class="ts-sub">{% if forecast_comparison.direction == "exact" %}Совпали{% else %}Факт {{ forecast_comparison.direction }} прогноза на {{ forecast_comparison.delta|floatformat:"2u" }} п.п.{% endif %}</span>{% endif %}</summary>
 <div class="ts-results-metrics">
-  <div><span class="ts-sub">Рыночный прогноз</span><strong>{% if tender.market_forecast_percent is not None %}{{ tender.market_forecast_percent|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
-  <div><span class="ts-sub">Плановое снижение</span><strong>{% if results.plan.reduction is not None %}{{ results.plan.reduction|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
+  <div><span class="ts-sub">Прогноз рынка</span><strong>{% if tender.market_forecast_percent is not None %}{{ tender.market_forecast_percent|floatformat:"2u" }}%{% else %}—{% endif %}</strong></div>
+  <div><span class="ts-sub">Плановое снижение</span><strong>{% if results.plan and results.plan.reduction is not None %}{{ results.plan.reduction|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
   <div><span class="ts-sub">Факт торгов</span><strong>{% if tender.contract_reduction_percent is not None %}{{ tender.contract_reduction_percent|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
 </div>{% if tender.market_forecast_sample_count %}<p class="ts-sub">Прогноз по {{ tender.market_forecast_sample_count }} аналогам.</p>{% endif %}
 </details>
 {% endif %}
-{% if tender.outcome_status == "won" or tender.contract_reg_num %}
+{% if tender.outcome_status == "won" or tender.contract_reg_num or tender.contract_winner_inn %}
 <section class="ts-results-section"><header class="ts-results-head"><h3>Контракт и исполнение</h3>{% if results.final %}<span class="ts-sub">Завершён</span>{% elif tender.outcome_status == "won" and not is_archived %}<span class="ts-sub">В работе</span>{% endif %}</header>
 <dl class="ts-dl">
 {% if tender.contract_reg_num %}<div><dt>Контракт</dt><dd>{{ tender.contract_reg_num }}</dd></div>{% endif %}
@@ -115,9 +115,9 @@
 <div class="ts-results-head"><a href="#tender-economy" class="ts-quiet">Проверить расходы ↗</a>
 {% include "tenders/_execution_action.html" with execution_action_id="result-execution-board" %}
 </div>
-{% if results.can_complete %}<details class="disclosure"><summary>Завершить контракт</summary>
-<form method="post" action="{% url 'tender_selection:complete_tender_result' tender.pk %}{% if request.GET.workspace %}?workspace=1{% endif %}" data-tender-transition class="ts-results-close">{% csrf_token %}<label><input type="checkbox" required> Подтверждаю завершение контракта и окончательные расходы.</label><button type="submit" class="button-success">Зафиксировать факт и архивировать</button></form></details>
-{% else %}<p class="ts-sub">Для закрытия нужны итоговая цена и полный актуальный расчёт расходов.</p>{% endif %}
+<details class="disclosure" data-result-complete{% if not results.can_complete %} hidden{% endif %}><summary>Завершить контракт</summary>
+<form method="post" action="{% url 'tender_selection:complete_tender_result' tender.pk %}{% if request.GET.workspace %}?workspace=1{% endif %}" data-tender-transition class="ts-results-close">{% csrf_token %}<label><input type="checkbox" name="confirmed" value="1" required> Подтверждаю завершение контракта и окончательные расходы.</label><button type="submit" class="button-success">Зафиксировать факт и архивировать</button></form></details>
+<p class="ts-sub" data-result-incomplete{% if results.can_complete %} hidden{% endif %}>Для закрытия нужны итоговая цена и полный актуальный расчёт расходов.</p>
 {% endif %}
 </section>
 {% endif %}

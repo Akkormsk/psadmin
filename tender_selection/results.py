@@ -63,7 +63,7 @@ def estimate_snapshot(estimate, tender, *, actual=False):
             "target_roi": serialize(settings.roi_good_percent), "min_roi": serialize(settings.roi_thin_percent),
             "forecast": serialize(tender.market_forecast_percent),
             "forecast_sample_count": tender.market_forecast_sample_count,
-            "risk": (tender.risk_assessment or {}).get("overall_risk")}
+            "risk": (tender.risk_assessment or {}).get("risk_level")}
 
 
 def capture_participation(estimate, tender):
@@ -109,6 +109,9 @@ def complete_tender_result(user, tender_id):
         raise ValueError("Подтвердите цену контракта и заполните актуальные расходы в Товарах")
     history.completion_snapshot = snapshot
     history.save(update_fields=["completion_snapshot"])
+    from tenders.models import TenderEstimate
+    estimate.status = TenderEstimate.Status.FINALIZED
+    estimate.save(update_fields=["status", "updated_at"])
     archive_tender(tender)
     return {"tender_id": tender.pk, "completed": True}
 
@@ -152,6 +155,7 @@ def result_context(tender, estimate, economy, settings, forecast_stat, protocol)
                                estimate.vat_rate_snapshot if estimate else None, settings.roi_good_percent) if tender.outcome_status == Tender.OUTCOME_LOST and not ours.get("rejected") else None
     return {"plan": plan, "final": final, "rows": rows, "delta": new-old if old is not None and new is not None else None,
             "comment": history.result_comment if history else "", "market": market, "scenario": scenario,
+            "finance_update": {**current, "complete": economy.get("complete"), "actual_price": tender.contract_price if tender.outcome_status == Tender.OUTCOME_WON else None},
             "can_complete": bool(tender.outcome_status == Tender.OUTCOME_WON and tender.status != Tender.DISMISSED
                                  and not final and tender.contract_price is not None and economy.get("complete")),
             "our_rank": ours.get("rank") if not ours.get("rejected") else None,

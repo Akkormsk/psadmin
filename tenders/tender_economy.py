@@ -18,7 +18,10 @@ def tender_economy(user, tender, estimate, totals, notification_total, reduction
         if not amounts["all_expenses"]:
             amounts["roi"] = None
     from .services import actual_sale_price
-    result = {"actual_price": actual_sale_price(tender), "actual_reduction": getattr(tender, "contract_reduction_percent", None),
+    actual_price = actual_sale_price(tender)
+    result = {"actual": actual_price is not None and offer == actual_price, "actual_price": actual_price,
+              "price_locked": getattr(tender, "outcome_status", None) == "won",
+              "actual_reduction": getattr(tender, "contract_reduction_percent", None),
               "nmck": nmck, "base": base if base != nmck else None, "offer": offer,
               "offer_above_nmck": nmck is not None and offer is not None and offer > nmck,
               "purchase": purchase, "delivery": delivery, "vat_rate": vat_rate, "reduction": reduction,

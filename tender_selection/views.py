@@ -905,6 +905,8 @@ def tender_detail(request, pk):
         from .participation_strategy import strategy_for
         strategy = strategy_for(economy, stats, settings, risk=risk, risk_pending=risk_needs_fetch,
                                 input_status=(product_calculation or {}).get("input_status"))
+        if tender.outcome_status == Tender.OUTCOME_WON:
+            strategy["editable"] = False
     if analysis_snapshot and request.GET.get("strategy_only") == "1":
         response = render(request, "tender_selection/_participation_strategy.html", {
             "strategy": strategy, "price_stats": stats, "tender": tender,
@@ -1543,6 +1545,8 @@ def save_result_comment(request, pk):
 def complete_tender_result(request, pk):
     from .results import complete_tender_result as execute
     try:
+        if request.POST.get("confirmed") != "1":
+            raise ValueError("Подтвердите окончательные расходы и завершение контракта")
         execute(request.user, pk)
     except ValueError as exc:
         messages.error(request, str(exc))

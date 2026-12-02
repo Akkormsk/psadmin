@@ -277,6 +277,10 @@ def economy_editable(user, tender, estimate):
     from tender_selection.models import Tender
     # Working economics are hypothetical, not the recorded auction outcome.
     # Do not create an estimate implicitly for an archived or unsupported tender.
+    if tender.outcome_status == Tender.OUTCOME_WON and estimate is not None and estimate.status == TenderEstimate.Status.FINALIZED:
+        from tender_selection.models import TenderHistory
+        if TenderHistory.objects.filter(tender_id=tender.pk).exclude(completion_snapshot={}).exists():
+            return False
     return user.is_superuser and (estimate is not None or (
         tender.status != Tender.DISMISSED and tender.source != Tender.EAT))
 
@@ -312,7 +316,7 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, 
         from .input_freshness import estimate_input_status
         freshness = estimate_input_status(estimate, financial_only=scenario_only)["financial_state"]
     from .services import actual_sale_price
-    if not scenario_only and actual_sale_price(tender) is not None:
+    if not scenario_only and estimate is not None and actual_sale_price(tender) is not None:
         reduction = estimate.reduction_percent
     calculated, summary = calculate_tender(lines, reduction, delivery, vat_rate,
                                           offer_total=None if scenario_only else actual_sale_price(tender))
@@ -366,7 +370,7 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     lines = list(estimate.lines.values("id", "commercial_item_id", "component_id", "name", "quantity", "nmck_unit", "material_unit", "application_unit",
                                       "logistics_unit", "group_key", "requirements"))
     from .services import actual_sale_price
-    if actual_sale_price(tender) is not None:
+    if tender.outcome_status == Tender.OUTCOME_WON and estimate is not None:
         reduction = estimate.reduction_percent
     calculated, summary = calculate_tender(lines, reduction, delivery, estimate.vat_rate_snapshot)
     old = estimate.summary_snapshot or {}
