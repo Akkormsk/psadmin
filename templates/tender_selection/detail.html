@@ -241,8 +241,8 @@
 
       </div>
   {% if not is_fz223 %}
-  <details class="panel panel--separated ts-risk-panel">
-    <summary class="panel-header"><h2 class="panel-title">Оценка рисков</h2><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
+  <details class="disclosure ts-risk-panel">
+    <summary class="panel-header"><span>Оценка рисков</span><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
     {% if not card %}
     <p class="ts-warn">Нет данных извещения — оценить риски пока нечем.</p>
     {% else %}
@@ -549,6 +549,14 @@
   .ts-extra-links { margin-top: 6px; }
 
 
+  #ts-panel-analysis { width:100%; max-width:74rem; margin-inline:auto; box-sizing:border-box; padding-inline:clamp(0px,2vw,24px); }
+  #ts-panel-analysis .ts-strategy { background:transparent; border:0; box-shadow:none; border-radius:0; padding:0; }
+  #ts-panel-analysis .ts-strategy > .panel-header { padding:0; margin:0 0 16px; border:0; }
+  #ts-panel-analysis :is(.ts-forecast-panel,.ts-market-empty,.ts-risk-panel) { border:0; border-top:1px solid var(--separator); border-radius:0; background:transparent; box-shadow:none; padding:0; margin:0; }
+  #ts-panel-analysis :is(.ts-forecast-panel,.ts-market-empty,.ts-risk-panel) > summary { padding:16px 0; font-size:15px; font-weight:600; display:flex; align-items:center; gap:10px; justify-content:space-between; }
+  #ts-panel-analysis :is(.ts-forecast-panel,.ts-market-empty,.ts-risk-panel) > summary > :last-child:not(:first-child) { margin-left:auto; }
+  #ts-panel-analysis .ts-risk-panel > [data-card-refresh="risk"] { padding:0 0 20px; }
+  #ts-panel-analysis .ts-forecast-workspace { padding-bottom:20px; }
   .ts-analysis-toolbar { display:flex; justify-content:flex-end; margin:0 0 6px; }
   .ts-analysis-strategy-group > .ts-strategy { border-bottom:0; margin-bottom:0; padding-bottom:6px; }
   .ts-analysis-strategy-group > .ts-forecast-panel,.ts-analysis-strategy-group > .ts-market-empty { margin:0 0 12px; padding:10px 0; border-top:1px solid var(--separator); }
@@ -574,13 +582,13 @@
   .ts-strategy-scale { min-width:0; margin:6px 0; padding-inline:8px; }
   .ts-strategy-scale-label { display:flex; justify-content:space-between; gap:8px; color:var(--ink-2); font-size:12px; }
   .ts-strategy-market-track { display:block; width:100%; height:16px; margin:2px 0 5px; }
-  .ts-strategy-track { position:relative; height:28px; margin:4px 0 0; }
-  .ts-strategy-financial-track { display:block; width:100%; height:28px; border-radius:4px; overflow:hidden; }
-  .ts-strategy-track input[data-strategy-slider] { position:absolute; z-index:1; left:-8px; top:-4px; box-sizing:border-box; width:calc(100% + 16px); max-width:none; height:36px; min-height:0; margin:0; padding:0; border:0; background:transparent; box-shadow:none; appearance:none; -webkit-appearance:none; cursor:ew-resize; }
-  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-runnable-track { height:28px; background:transparent; border:0; }
-  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:16px; height:28px; border:2px solid var(--ink); border-radius:5px; background:var(--surface); box-shadow:0 1px 3px #0002; margin:0; }
-  .ts-strategy-track input[data-strategy-slider]::-moz-range-track { height:28px; background:transparent; border:0; }
-  .ts-strategy-track input[data-strategy-slider]::-moz-range-thumb { box-sizing:border-box; width:16px; height:28px; border:2px solid var(--ink); border-radius:5px; background:var(--surface); }
+  .ts-strategy-track { position:relative; height:18px; margin:4px 0 0; }
+  .ts-strategy-financial-track { display:block; width:100%; height:18px; border-radius:5px; overflow:hidden; }
+  .ts-strategy-track input[data-strategy-slider] { position:absolute; z-index:1; left:-8px; top:-9px; box-sizing:border-box; width:calc(100% + 16px); max-width:none; height:36px; min-height:0; margin:0; padding:0; border:0; background:transparent; box-shadow:none; appearance:none; -webkit-appearance:none; cursor:ew-resize; }
+  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-runnable-track { height:18px; background:transparent; border:0; }
+  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:18px; height:18px; border:2px solid var(--ink); border-radius:50%; background:var(--surface); box-shadow:0 1px 3px #0002; margin:0; }
+  .ts-strategy-track input[data-strategy-slider]::-moz-range-track { height:18px; background:transparent; border:0; }
+  .ts-strategy-track input[data-strategy-slider]::-moz-range-thumb { box-sizing:border-box; width:18px; height:18px; border:2px solid var(--ink); border-radius:50%; background:var(--surface); }
   .ts-strategy-track input[data-strategy-slider]:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:5px; }
   .ts-strategy-track input[data-strategy-slider]:disabled { cursor:not-allowed; opacity:.5; }
   .ts-strategy-ticks { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); font-size:11px; color:var(--ink-3); font-variant-numeric:tabular-nums; margin-top:2px; }
@@ -591,11 +599,11 @@
   .ts-strategy-ticks span:nth-child(4) { left:60%; }
   .ts-strategy-ticks span:nth-child(5) { left:80%; }
   .ts-strategy-ticks span:nth-child(6) { justify-self:end; left:0; transform:none; }
-  .ts-strategy-legend { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:center; margin:7px 0; }
+  .ts-strategy-legend { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:center; margin:12px 0; }
   .ts-strategy-legend b { color:var(--ink-2); font-weight:600; }
   .ts-strategy-legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
   .ts-strategy-coverage { margin:4px 0; }
-  .ts-strategy-scenario { border-top:1px solid var(--separator); padding:8px 0 4px; margin-top:6px; }
+  .ts-strategy-scenario { border-top:1px solid var(--separator); padding:12px 0; margin-top:12px; border-bottom:1px solid var(--separator); }
   .ts-strategy-scenario-head,.ts-strategy-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
   .ts-strategy-input-label { display:flex; align-items:center; gap:6px; }
   .ts-strategy-input-label .ts-economy__field input { width:6ch; font-variant-numeric:tabular-nums; }
@@ -615,6 +623,12 @@
   .ts-forecast-charts { flex-basis:100%; min-width:0; padding-top:6px; }
   .ts-forecast-charts > div { display:none; }
   #ts-forecast-dist:checked ~ .ts-forecast-charts [data-market-chart="distribution"],#ts-forecast-price:checked ~ .ts-forecast-charts [data-market-chart="price"],#ts-forecast-participants:checked ~ .ts-forecast-charts [data-market-chart="participants"] { display:block; }
+  .ts-forecast-chart-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,15rem); gap:clamp(12px,3vw,28px); align-items:center; }
+  .ts-forecast-chart-layout > div { min-width:0; }
+  .ts-forecast-hint { border-inline-start:2px solid var(--separator); padding:4px 0 4px 16px; color:var(--ink-2); font-size:13px; line-height:1.6; }
+  .ts-forecast-hint strong { display:block; color:var(--ink); margin-bottom:6px; }
+  .ts-forecast-hint p { margin:0 0 6px; }
+  @media(max-width:800px) { .ts-forecast-chart-layout { grid-template-columns:minmax(0,1fr); gap:12px; } }
   .ts-forecast-svg { width:100%; max-width:46rem; display:block; overflow:visible; margin:0 auto; color:var(--ink-2); }
   .ts-forecast-svg text { fill:currentColor; font-size:12px; }
   .ts-forecast-svg .ts-forecast-small { font-size:10px; }
@@ -635,8 +649,8 @@
   .ts-stats-details { margin: 8px 0; }
   .ts-stats-table { font-size: 12px; margin-top: 10px; }
   .ts-stats-table td { vertical-align: top; }
-  .ts-risk-workspace { max-width:64rem; margin-inline:auto; }
-  .ts-risk-overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:16px; padding:10px 12px; margin:4px 0 8px; background:var(--tint-neutral); border-radius:10px; }
+  .ts-risk-workspace { width:100%; min-width:0; margin:0; }
+  .ts-risk-overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:24px; padding:0 0 16px; margin:4px 0 8px; border-bottom:1px solid var(--separator); }
   .ts-risk-verdict { display:block; font-size:20px; line-height:1.35; margin-top:3px; }
   .ts-risk-ink--high { color:var(--negative-ink); }
   .ts-risk-ink--medium { color:var(--warning-ink); }

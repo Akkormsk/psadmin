@@ -15,7 +15,7 @@
       <input class="ts-forecast-choice" type="radio" name="ts-forecast-chart" id="ts-forecast-price"><label for="ts-forecast-price">По НМЦК</label>
       <input class="ts-forecast-choice" type="radio" name="ts-forecast-chart" id="ts-forecast-participants"><label for="ts-forecast-participants">По участникам</label>
       <div class="ts-forecast-charts">
-        <div data-market-chart="distribution">
+        <div data-market-chart="distribution"><div class="ts-forecast-chart-layout"><div>
           <svg class="ts-forecast-svg" viewBox="0 0 600 225" role="img" aria-label="Распределение снижения среди {{ charts.count }} аналогов">
             <text x="56" y="15">Количество закупок</text>
             <line class="ts-forecast-gridline" x1="56" x2="580" y1="40" y2="40"/><text x="48" y="44" text-anchor="end">{{ charts.count_max }}</text>
@@ -29,15 +29,15 @@
             <line class="ts-forecast-median" x1="{{ charts.median_x }}" x2="{{ charts.median_x }}" y1="25" y2="184"><title>Медиана {{ charts.median_exact }}%</title></line>
             <text x="580" y="220" text-anchor="end">Снижение, %</text>
           </svg>
-          <p class="ts-sub">Высота столбца — число закупок с таким снижением. Пунктир — медиана. Разброс показывает неопределённость рынка.</p>
+          </div><aside class="ts-forecast-hint"><strong>Как читать график</strong><p>Высота столбца показывает, сколько закупок завершилось со снижением в этом диапазоне.</p><p>Пунктир — медиана всей выборки. Разброс показывает неопределённость рынка.</p></aside></div>
         </div>
-        <div data-market-chart="price">
+        <div data-market-chart="price"><div class="ts-forecast-chart-layout"><div>
           {% include "tender_selection/_market_scatter.html" with scatter=charts.price x_label="НМЦК, млн ₽" chart_kind="price" %}
-          <p class="ts-sub">Сравните снижение у закупок сопоставимой стоимости. Закономерность ещё не проверена — прогноз автоматически не корректируется.</p>
+          </div><aside class="ts-forecast-hint"><strong>Как читать график</strong><p>Сравните точки рядом с вертикальной линией нашего тендера, если она есть: это закупки сопоставимой стоимости.</p><p>Горизонтальная линия — медиана всей выборки, а не прогноз для конкретной цены.</p></aside></div>
         </div>
-        <div data-market-chart="participants">
+        <div data-market-chart="participants"><div class="ts-forecast-chart-layout"><div>
           {% include "tender_selection/_market_scatter.html" with scatter=charts.participants x_label="Количество участников" chart_kind="participants" %}
-          <p class="ts-sub">Историческая конкуренция помогает подготовиться к сценариям торгов. Число участников текущего тендера заранее неизвестно.</p>
+          </div><aside class="ts-forecast-hint"><strong>Как читать график</strong><p>Сравните снижение при разном количестве участников.</p><p>Количество участников будущих торгов заранее неизвестно.</p></aside></div>
         </div>
       </div>
     </fieldset>
@@ -55,8 +55,8 @@
         </tr>{% endfor %}</tbody>
       </table></div>
     </details>
-    <details class="ts-stats-details"><summary>Методика отбора</summary>
-      <p class="ts-sub">Собственная воронка, совпадение значимых слов и групп ОКПД2. Рассматривается до 2000 последних подходящих записей до проверки слов. Совместные и многолотовые закупки исключены. Медиана, распределение и центральные 50% рассчитаны по всем совпавшим закупкам; таблица ограничена настроенным числом наиболее похожих. Графики НМЦК и участников используют только записи с известным соответствующим показателем. Отсутствие значения не означает ноль. Алгоритм отбора и прогноза пока не изменён.</p>
+    <details class="disclosure ts-stats-details"><summary>Методика отбора</summary>
+      <p class="ts-sub">Собственная воронка, совпадение значимых слов и групп ОКПД2. Рассматривается до 2000 последних подходящих записей до проверки слов. Совместные и многолотовые закупки исключены. Медиана, распределение и центральные 50% рассчитаны по всем совпавшим закупкам; таблица ограничена настроенным числом наиболее похожих. Графики НМЦК и участников используют только записи с известным соответствующим показателем. Отсутствие значения не означает ноль. Алгоритм отбора и прогноза пока не изменён. Наблюдаемая зависимость не корректирует прогноз автоматически.</p>
     </details>
   </div>
 </details>
