@@ -226,7 +226,20 @@
   </section>
   {% endif %}    </div>
     <div class="ts-tab-panel" id="ts-panel-analysis" role="tabpanel" aria-labelledby="ts-tab-analysis" tabindex="0" hidden>
-      {% include "tender_selection/_participation_strategy.html" %}
+      {% if request.user.is_superuser %}<div class="ts-analysis-toolbar"><a class="ts-quiet" href="{% url 'tender_selection:evaluation_settings' %}" target="_blank" rel="noopener">⚙ Настройки аналитики ↗</a></div>{% endif %}
+      <div class="ts-analysis-strategy-group">
+        {% include "tender_selection/_participation_strategy.html" %}
+  {% if price_stats %}
+    {% include "tender_selection/_market_forecast.html" %}
+  {% elif price_stats_diag %}
+  <details class="disclosure ts-market-empty">
+    <summary><span>Рыночный прогноз</span><span class="ts-sub">{{ price_stats_diag.count }} / {{ price_stats_diag.min_samples }} аналогов</span></summary>
+    <p class="ts-sub">Недостаточно похожих закупок для прогноза.</p>
+  </details>
+  {% endif %}
+
+
+      </div>
   {% if not is_fz223 %}
   <details class="panel panel--separated ts-risk-panel" open>
     <summary class="panel-header"><h2 class="panel-title">Оценка рисков</h2><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
@@ -241,18 +254,6 @@
       {% endif %}
     </div>
     {% endif %}
-  </details>
-  {% endif %}
-
-  {% if price_stats %}
-    {% include "tender_selection/_market_forecast.html" %}
-  {% elif price_stats_diag %}
-  <details class="panel panel--separated">
-    <summary class="panel-header"><h2 class="panel-title">Рыночный прогноз</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--neutral">Данных пока мало</span></span></summary>
-    <p class="ts-stats-lead">
-      Своя история содержит {{ price_stats_diag.count }} похож{{ price_stats_diag.count|pluralize:"ую,их" }} закупк{{ price_stats_diag.count|pluralize:"у,и" }} по этой тематике, а для прогноза нужно минимум {{ price_stats_diag.min_samples }}.
-      Появится, когда в архиве наберётся больше тендеров с известным контрактом — это не сбой, просто пока не набралось данных.
-    </p>
   </details>
   {% endif %}
 
@@ -552,6 +553,11 @@
   .ts-extra-links { margin-top: 6px; }
 
 
+  .ts-analysis-toolbar { display:flex; justify-content:flex-end; margin:0 0 6px; }
+  .ts-analysis-strategy-group > .ts-strategy { border-bottom:0; margin-bottom:0; padding-bottom:6px; }
+  .ts-analysis-strategy-group > .ts-forecast-panel,.ts-analysis-strategy-group > .ts-market-empty { margin:0 0 12px; padding:10px 0; border-top:1px solid var(--separator); }
+  .ts-analysis-strategy-group .ts-forecast-workspace { max-width:none; margin:0; }
+  .ts-analysis-strategy-group > details > summary { display:flex; align-items:center; gap:8px; justify-content:space-between; }
   .ts-strategy-workspace { width:100%; min-width:0; }
   .ts-strategy-unavailable { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px; background:var(--tint-neutral); border-radius:var(--radius-sm); }
   .ts-strategy-unavailable > div { flex:1; min-width:0; }

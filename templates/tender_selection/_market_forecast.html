@@ -1,6 +1,6 @@
 {% load tender_selection_extras %}
-<details class="panel panel--separated ts-forecast-panel" {% if active_stage == "review" %}open{% endif %}>
-  <summary class="panel-header"><h2 class="panel-title">Рыночный прогноз</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--forecast">Прогноз {{ price_stats.median }}%</span></span></summary>
+<details class="disclosure ts-forecast-panel" {% if active_stage == "review" %}open{% endif %}>
+  <summary><span>Рыночный прогноз</span><span class="ts-sub">{{ price_stats.median }}% · {{ price_stats.count }} аналогов</span></summary>
   <div class="ts-forecast-workspace">
     <div class="ts-forecast-metrics">
       <div><span class="ts-sub">Медианное снижение</span><strong>{{ price_stats.median }}%</strong></div>

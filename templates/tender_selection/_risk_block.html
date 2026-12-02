@@ -47,7 +47,7 @@
 </details>
 {% endif %}
 <div class="ts-risk-footer">
-  <div>{% if request.user.is_superuser %}<a class="ts-doc-link" href="{% url 'tender_selection:evaluation_settings' %}#risks">Настройки аналитики</a>{% if not risk.preliminary or risk_error or risk.stale %} · {% endif %}{% endif %}{% if not risk.preliminary or risk_error or risk.stale %}<button type="button" class="ts-doc-link" data-risk-refresh>{% if risk_error %}Повторить проверку{% else %}Обновить оценку{% endif %}</button>{% endif %}</div>
+  <div>{% if not risk.preliminary or risk_error or risk.stale %}<button type="button" class="ts-doc-link" data-risk-refresh>{% if risk_error %}Повторить проверку{% else %}Обновить оценку{% endif %}</button>{% endif %}</div>
 </div>
 </div>
 {% elif risk_error %}

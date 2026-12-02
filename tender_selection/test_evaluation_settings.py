@@ -33,6 +33,7 @@ class EvaluationSettingsTests(TestCase):
         response = self.client.get(URL)
         self.assertContains(response, 'name="roi_good_percent" value="30')
         self.assertContains(response, 'name="risk_critical_days" value="7"')
+        self.assertContains(response, "Настройки аналитики")
 
     def test_saving_updates_risk_roi_and_vat(self):
         self.client.post(URL, VALID)
