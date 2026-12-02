@@ -869,18 +869,6 @@ def _classify(facts) -> dict:
     )
 
 
-def _documents_sufficient(assessment) -> bool:
-    return str(((assessment or {}).get("risk_facts") or {}).get("documents_sufficient")).lower() == "true"
-
-
-def _keeps_previous_assessment(tender, new_data) -> bool:
-    """Повторная оценка, у которой ЕИС не отдал документы, не должна затирать полную."""
-    if _documents_sufficient(tender.risk_assessment) and not _documents_sufficient(new_data):
-        logger.warning("risk: %s — новая оценка без документов, оставлена прежняя полная", tender.purchase_number)
-        return True
-    return False
-
-
 def _risk_input_fingerprint(tender):
     from tenders.input_freshness import conditions_fingerprint
     from tenders.source_memory import signature
@@ -2584,8 +2572,7 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
                 job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'profile', 'reason': 'Проверка соответствия профилю не получена.'})
         if (not routes_only and isinstance(enricher, GatewayDocumentEnricher)
                 and job.tender.law == "fz44" and job.tender.source == Tender.EIS
-                and (job.trigger == "manual_document_refresh" or _risk_eligible(job.tender))
-                and not job.diagnostics.get("awaiting_budget") and not job.diagnostics.get("billing_uncertain")):
+                and (job.trigger == "manual_document_refresh" or _risk_eligible(job.tender))):
             _refresh_phase(job, "risk", "Оцениваем условия закупки…")
             from .risk_assessment import refresh_risk_from_conditions
             # Only the remaining common budget is available; routing has already run.

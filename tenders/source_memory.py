@@ -42,6 +42,9 @@ def validate_assignment(row, block, source_ids):
         raise ValueError('Не определено назначение сведений позиции.')
     if scope == 'irrelevant' and purposes:
         raise ValueError('Исключённые сведения не должны иметь назначения.')
+    if 'risk_values' in row:
+        from tender_selection.risk_assessment import normalize_inline_risk
+        row = normalize_inline_risk(row, block)
     return row
 
 
@@ -182,6 +185,9 @@ def resolve_reading_rows(rows, aliases, blocks, source_ids):
         block = blocks.get(record.get('id'))
         if block is not None and not block.get('image_index'):
             record['facts'] = [] if record.get('scope') == 'irrelevant' else [{'quote': block['text']}]
+        if block is not None and 'risk_values' in record:
+            from tender_selection.risk_assessment import normalize_inline_risk
+            record = normalize_inline_risk(record, block)
         resolved.append(normalize_reading_scope(record, source_ids))
     return resolved
 

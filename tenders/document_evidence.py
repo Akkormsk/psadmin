@@ -222,7 +222,7 @@ class DocumentEvidence:
         return conditions
 
 
-def condition_context(tender, job=None, *, current=True):
+def condition_context(tender, job=None, *, current=True, include_risk=False):
     """Resolve references for the existing card; old archive snapshots stay readable."""
     conditions = tender.conditions if current and tender.conditions else (
         job.diagnostics.get('tender_conditions', tender.conditions) if job else tender.conditions)
@@ -234,7 +234,10 @@ def condition_context(tender, job=None, *, current=True):
     query = TenderDocument.objects.using(tender._state.db or DEFAULT_DB_ALIAS).filter(tender=tender, pk__in=ids)
     if current:
         query = query.filter(is_current=True)
-    links = {link.pk: link for link in query.select_related('preview').only('pk', 'source_key', 'preview_id', 'preview__structure', 'preview__extraction')}
+    fields = ['pk', 'source_key', 'preview_id', 'preview__structure', 'preview__extraction']
+    if include_risk:
+        fields.append('assignments')
+    links = {link.pk: link for link in query.select_related('preview').only(*fields)}
     from tender_selection.notification import parse_notification
     documents = {doc['url']: {'index': index, 'name': doc['name']} for index, doc in enumerate(
         parse_notification(tender.notification_raw or {}).get('documents', []))}
@@ -249,8 +252,14 @@ def condition_context(tender, job=None, *, current=True):
                 continue
             fragment = link.preview.structure.get('fragments', {}).get(ref.get('fragment_id'), {})
             facts = link.preview.extraction.get('facts', {})
-            result[purpose].append({'section': fragment.get('location', ''), 'document': documents.get(link.source_key),
+            entry = {'section': fragment.get('location', ''), 'document': documents.get(link.source_key),
                 'occurrences': fragment.get('occurrences', []),
                 'facts': [{field: value for field, value in facts[key].items() if field != 'fragment_id'}
-                          for key in fragment.get('fact_keys', []) if key in facts]})
+                          for key in fragment.get('fact_keys', []) if key in facts]}
+            if include_risk:
+                matching = [row for row in link.assignments if row.get('fragment_id') == ref.get('fragment_id')]
+                binding = max(matching, key=lambda row: row.get('last_job_id', 0), default={})
+                if binding.get('scope') == 'global' and isinstance(binding.get('risk_values'), dict):
+                    entry['risk_values'] = binding['risk_values']
+            result[purpose].append(entry)
     return result

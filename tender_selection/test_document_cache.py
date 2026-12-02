@@ -140,6 +140,25 @@ class RiskAssessmentDocumentsTests(TestCase):
         self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 5)
         self.assertEqual(tender.risk_assessment_docs, ["Приложение №3.zip"])
 
+    def test_structured_first_pass_needs_no_second_model_call(self):
+        from types import SimpleNamespace
+        from tenders.models import TenderComputeJob
+        from .risk_assessment import refresh_risk_from_conditions, normalize_inline_risk
+        tender = Tender.objects.create(purchase_number="risk-inline", notification_raw=_notification())
+        job = TenderComputeJob.objects.create(tender=tender, version="v2-intake", status="running",
+            diagnostics={"source_reading": {"complete": True}})
+        excerpt = {"id": "1", "document": "Любое вложение.pdf", "section": "п. 5", "quote": "Срок исполнения 5 календарных дней."}
+        inline = normalize_inline_risk({"scope": "global", "purposes": ["conditions"],
+            "risk_values": {"execution_days": {"value": 5, "quote": "5 календарных дней"}}}, {"text": excerpt["quote"]})
+        excerpt["risk_values"] = inline["risk_values"]
+        with patch("tender_selection.risk_assessment.condition_excerpts", return_value=[excerpt]), \
+                patch.object(services, "documents_html") as fetch:
+            refresh_risk_from_conditions(job, SimpleNamespace())
+        fetch.assert_not_called()
+        tender.refresh_from_db()
+        self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 5)
+        self.assertTrue(job.diagnostics["stages"]["risk"]["first_pass"])
+
     def test_unreadable_conditions_keep_saved_assessment(self):
         from types import SimpleNamespace
         from tenders.models import TenderComputeJob
