@@ -34,6 +34,12 @@ RISK_FACTOR_LABELS = (
     ("national_blocked", "Нацрежим: подтверждение недоступно"),
     ("delivery_requests", "Поставка по заявкам заказчика"),
     ("delivery_open_ended", "Поставка по заявкам без ясного срока или объёма"),
+    ("samples_none", "Образцы не требуются"),
+    ("national_none", "Нацрежим: специальных требований нет"),
+    ("national_advantage", "Нацрежим: преимущество"),
+    ("delivery_one_time", "Разовая поставка"),
+    ("penalties_standard", "Стандартная ответственность"),
+    ("penalties_enhanced", "Дополнительная / повышенная ответственность"),
 )
 RISK_LEVEL_CHOICES = (("low", "низкий"), ("medium", "средний"), ("high", "высокий"))
 EVALUATION_NUMBERS = (
@@ -1703,9 +1709,27 @@ def evaluation_settings_form(payload):
         if not low <= value <= high:
             errors.append(f"{label}: допустимо от {low} до {high}.")
         values[name] = value
-    levels = {}
+    from .risk_policy import DEFAULT_FACTOR_LEVELS, RISK_THRESHOLD_FIELDS, THRESHOLD_PAIRS, risk_thresholds
+    current = FilterSettings.objects.filter(pk=1).values_list("risk_factor_levels", flat=True).first() or {}
+    levels = dict(current)
+    thresholds = risk_thresholds(current)
+    for key, label, default, lo, hi in RISK_THRESHOLD_FIELDS:
+        raw = str(payload.get("risk_" + key, thresholds[key])).strip()
+        try:
+            value = int(raw)
+        except (ValueError, TypeError):
+            errors.append(f"{label}: нужно целое число.")
+            continue
+        if not lo <= value <= hi:
+            errors.append(f"{label}: допустимо от {lo} до {hi}.")
+        else:
+            thresholds[key] = value
+    for lo, hi in THRESHOLD_PAIRS:
+        if thresholds[lo] >= thresholds[hi]:
+            errors.append("Нижний порог должен быть меньше верхнего.")
+    levels["_thresholds"] = thresholds
     for key, label in RISK_FACTOR_LABELS:
-        level = payload.get(f"level_{key}", "")
+        level = payload.get(f"level_{key}", current.get(key, DEFAULT_FACTOR_LEVELS[key]))
         if level not in dict(RISK_LEVEL_CHOICES):
             errors.append(f"{label}: выберите уровень риска.")
         levels[key] = level

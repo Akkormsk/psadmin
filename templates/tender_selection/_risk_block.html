@@ -1,10 +1,11 @@
 {% load tender_selection_extras %}
 {% if risk %}
 {% risk_panel risk as panel %}
+<div class="ts-risk-workspace">
 <div class="ts-risk-overview" data-risk-level="{{ panel.level }}">
   <div>
     <span class="ts-sub">Итоговая оценка{% if risk.stale %} · устарела{% elif risk.preliminary or risk.degraded %} · предварительная{% endif %}</span>
-    <strong class="ts-risk-verdict ts-risk-ink--{{ panel.level }}">{% if panel.level == 'unknown' %}Недостаточно данных{% else %}{{ panel.label }} риск{% endif %}</strong>
+    <strong class="ts-risk-verdict ts-risk-ink--{{ panel.level }}">{% if panel.level == 'unknown' %}Недостаточно данных{% else %}{{ panel.label }} риск{% endif %}</strong><span class="ts-sub">Требуют внимания: {{ panel.attention_count }} · Нет данных: {{ panel.unknown_count }}</span>
   </div>
   <div class="ts-risk-scale" aria-label="Итоговый уровень: {{ panel.label }}">
     <span{% if panel.level == 'low' %} class="ts-risk-scale--low" aria-current="true"{% endif %}>Низкий</span>
@@ -51,7 +52,8 @@
 {% endif %}
 <div class="ts-risk-footer">
   <span class="ts-sub">{% if risk.preliminary %}Предварительная оценка{% elif risk.degraded %}Оценка по извещению{% else %}Автоматическая оценка по документам закупки{% endif %}. Не заменяет проверку контракта юристом.</span>
-  {% if not risk.preliminary %}<button type="button" class="ts-doc-link" data-risk-refresh>Обновить оценку</button>{% endif %}
+  <div>{% if request.user.is_superuser %}<a class="ts-doc-link" href="{% url 'tender_selection:evaluation_settings' %}#risks">Настройки аналитики</a> · {% endif %}{% if not risk.preliminary %}<button type="button" class="ts-doc-link" data-risk-refresh>Обновить оценку</button>{% endif %}</div>
+</div>
 </div>
 {% elif risk_error %}
 <p class="ts-warn">Не удалось оценить риски: {{ risk_error }} <button type="button" class="ts-doc-link" data-risk-refresh>Попробовать ещё раз</button></p>

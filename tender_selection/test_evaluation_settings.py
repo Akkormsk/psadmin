@@ -60,6 +60,19 @@ class EvaluationSettingsTests(TestCase):
         self.assertEqual(FilterSettings.load().risk_warning_days, 10)
         self.assertEqual(TenderSettings.objects.get(pk=1).roi_good_percent, Decimal("35"))
 
+    def test_extended_thresholds_persist_and_legacy_save_keeps_them(self):
+        from .services import save_evaluation_settings
+        save_evaluation_settings({**VALID, "risk_batch_critical_days": "2",
+                                  "risk_batch_warning_days": "6", "risk_contract_low_max": "15",
+                                  "level_penalties_enhanced": "high"})
+        save_evaluation_settings(VALID)
+        config = FilterSettings.load().risk_factor_levels
+        self.assertEqual(config["_thresholds"]["batch_critical_days"], 2)
+        self.assertEqual(config["_thresholds"]["contract_low_max"], 15)
+        self.assertEqual(config["penalties_enhanced"], "high")
+        with self.assertRaises(ValueError):
+            save_evaluation_settings({**VALID, "risk_contract_low_max": "30"})
+
     def test_inconsistent_thresholds_are_rejected(self):
         for broken in (
             {"risk_critical_days": "10"}, {"roi_thin_percent": "35"}, {"vat_rate": "abc"},

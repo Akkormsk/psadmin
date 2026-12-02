@@ -1365,7 +1365,7 @@ def evaluation_settings(request):
     снижение по умолчанию для расчёта, прогноз снижения, срок хранения «Входящих»."""
     from tenders.models import TenderSettings
 
-    from .risk_policy import DEFAULT_FACTOR_LEVELS
+    from .risk_policy import DEFAULT_FACTOR_LEVELS, risk_thresholds
 
     filters = FilterSettings.load()
     tender_settings = TenderSettings.objects.get_or_create(pk=1)[0]
@@ -1374,11 +1374,12 @@ def evaluation_settings(request):
         for name, *_ in EVALUATION_NUMBERS
     }
     levels = {**DEFAULT_FACTOR_LEVELS, **(filters.risk_factor_levels or {})}
+    form.update({"risk_" + key: value for key, value in risk_thresholds(levels).items()})
     if request.method == "POST":
         values, errors = evaluation_settings_form(request.POST)
         if not errors:
             save_evaluation_settings(request.POST)
-            messages.success(request, "Настройки оценки сохранены.")
+            messages.success(request, "Настройки аналитики сохранены.")
             return redirect("tender_selection:evaluation_settings")
         for error in errors:
             messages.error(request, error)

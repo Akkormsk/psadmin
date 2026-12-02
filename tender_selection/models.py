@@ -24,7 +24,8 @@ class FilterSettings(models.Model):
     window_days = models.PositiveSmallIntegerField("Окно по дате публикации, дней", default=7)
     risk_warning_days = models.PositiveSmallIntegerField("Риск: короткий срок, дней", default=14)
     risk_critical_days = models.PositiveSmallIntegerField("Риск: критический срок, дней", default=7)
-    # {фактор: low|medium|high}; чего нет — берётся risk_policy.DEFAULT_FACTOR_LEVELS.
+    # Уровни факторов low|medium|high и дополнительные числовые пороги в _thresholds.
+    # Единые значения по умолчанию — в risk_policy.
     risk_factor_levels = models.JSONField("Риск: уровни факторов", default=dict, blank=True)
     stats_target_count = models.PositiveSmallIntegerField("Прогноз снижения: похожих закупок", default=10)
     stats_min_samples = models.PositiveSmallIntegerField("Прогноз снижения: минимум для показа", default=3)

@@ -167,26 +167,73 @@ def risk_projection(tender, assessment=None, card=None):
     checked = _national_review_complete(tender)
     missing = [item for item in items if item['regime']['status'] == 'unknown' and not item['regime'].get('basis')]
     conflicts = [item for item in items if item['regime']['status'] == 'unknown' and item['regime'].get('basis')]
-    factors = [factor for factor in (data.get("risk_factors") or []) if factor.get("code") != "national_regime" and not str(factor.get("code", "")).startswith("item_1875_")]
     from .models import FilterSettings
-    levels = FilterSettings.objects.filter(pk=1).values_list("risk_factor_levels", flat=True).first() or {}
-    for status, code, level, caption in [("ban", "ban", levels.get("national_blocked", "high"), "Запрет заказчика"), ("restriction", "confirmation", levels.get("national_confirmation", "medium"), "Ограничение / подтверждение происхождения")]:
-        selected = [item for item in items if item["regime"]["status"] == status and (status == "unknown" or item["regime"].get("basis"))]
-        if selected:
-            factors.append({"code": "item_1875_" + code, "level": level, "text": caption + ": " + "; ".join(item["name"] for item in selected), "items": selected})
-    if conflicts:
-        factors.append({'code': 'item_1875_unknown', 'level': 'unknown',
-                        'text': 'Применимость требований 1875 требует уточнения: ' + '; '.join(item['name'] for item in conflicts),
-                        'items': conflicts})
-    rank = {"low": 0, "unknown": 0, "medium": 1, "high": 2}
-    severity = max((factor["level"] for factor in factors), key=lambda value: rank.get(value, 0), default="low")
-    if severity == "low" and (data.get('stale') or (conflicts or (missing and not checked)) or not items or str((data.get("risk_facts") or {}).get("documents_sufficient")).lower() != "true"):
-        severity = "unknown"
+    from .notification import parse_notification
+    from .risk_policy import classify_risk, maximum_risk, DEFAULT_FACTOR_LEVELS, percentage
+    settings = FilterSettings.objects.filter(pk=1).first() or FilterSettings()
+    levels = {**DEFAULT_FACTOR_LEVELS, **(settings.risk_factor_levels or {})}
     facts = deepcopy(data.get("risk_facts") or {})
+    source_card = card if card is not None else parse_notification(tender.notification_raw or {})
+    money = (source_card or {}).get("money") or {}
+    for key, source in (("application_security_percent", "app_guarantee_part"),
+                        ("contract_security_percent", "contract_guarantee_part")):
+        value = percentage(money.get(source))
+        if value is not None:
+            facts[key] = str(value)
+    # National regime is evaluated only from the item-level evidence, not an AI guess.
+    facts["national_regime"] = "unknown"
+    policy = classify_risk(facts, warning_days=settings.risk_warning_days,
+                           critical_days=settings.risk_critical_days, levels=levels)
+    factors = policy["risk_factors"]
+    categories = policy["risk_categories"]
+    # Older snapshots can contain a warning without the typed fact that produced it.
+    # Retain it as unverified evidence, never as a current threshold result.
+    known_codes = {"short_deadline": "execution_days", "short_batch": "batch_days",
+                   "samples": "samples", "delivery_by_requests": "delivery_mode",
+                   "application_security": "application_security_percent",
+                   "contract_security": "contract_security_percent", "penalties": "penalties_type"}
+    for factor in data.get("risk_factors") or []:
+        code = factor.get("code")
+        if code in known_codes and facts.get(known_codes[code]) in (None, "", "unknown") and not any(f.get("code") == code for f in factors):
+            factors.append({**factor, "level": "unknown"})
+    national_levels = []
+    for status, code, setting_key, caption in [
+        ("ban", "ban", "national_blocked", "Запрет заказчика"),
+        ("restriction", "confirmation", "national_confirmation", "Ограничение / подтверждение происхождения"),
+        ("advantage", "advantage", "national_advantage", "Преимущество"),
+        ("none", "none", "national_none", "Специальные требования не установлены"),
+    ]:
+        selected = [item for item in items if item["regime"]["status"] == status and item["regime"].get("basis")]
+        if selected:
+            level = levels[setting_key]
+            national_levels.append(level)
+            if level != "low" or status in {"ban", "restriction"}:
+                factors.append({"code": "item_1875_" + code, "level": level,
+                                "text": caption + ": " + "; ".join(item["name"] for item in selected), "items": selected})
+    if conflicts:
+        factors.append({"code": "item_1875_unknown", "level": "unknown",
+                        "text": "Применимость требований 1875 требует уточнения: " + "; ".join(item["name"] for item in conflicts),
+                        "items": conflicts})
+    if conflicts or (missing and not checked) or not items:
+        national_levels.append("unknown")
+    elif missing and checked:
+        national_levels.append(levels["national_none"])
+        if levels["national_none"] != "low":
+            factors.append({"code": "item_1875_none", "level": levels["national_none"],
+                            "text": "Специальные требования в проверенных материалах не указаны."})
+    categories["national"] = maximum_risk(national_levels)
+    if data.get("stale"):
+        categories = dict.fromkeys(categories, "unknown")
+        factors = [{**factor, "level": "unknown"} for factor in factors]
+    elif data.get("preliminary") or data.get("degraded") or str(facts.get("documents_sufficient")).lower() != "true":
+        categories = {key: ("unknown" if value == "low" else value) for key, value in categories.items()}
+    severity = maximum_risk(categories.values())
     statuses = {item["regime"]["status"] for item in items}
-    facts["national_regime"] = "blocked" if "ban" in statuses else "confirmation_required" if "restriction" in statuses else "unknown" if not statuses or "unknown" in statuses else "none"
+    facts["national_regime"] = "blocked" if "ban" in statuses else "confirmation_required" if "restriction" in statuses else "unknown" if not statuses or "unknown" in statuses else "advantage" if "advantage" in statuses else "none"
     facts["national_regime_items"] = items
     data["risk_facts"] = facts
+    data["risk_categories"] = categories
+    data["risk_sublevels"] = policy["risk_sublevels"]
     labels = dict.fromkeys(item['regime']['label'].removeprefix('1875: ') for item in items if item['regime']['status'] != 'unknown')
     summary = '; '.join(labels)
     if missing or not items:

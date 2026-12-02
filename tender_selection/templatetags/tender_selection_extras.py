@@ -110,11 +110,11 @@ def risk_panel(risk):
     def row(key, title, value, details, codes=(), prefix=None):
         matching = [f for f in factors if f.get("code") in codes or (
             prefix and str(f.get("code", "")).startswith(prefix))]
-        status = matching[0]["level"] if matching else "unknown"
-        if not matching:
-            label = "Нет оценки"
-        else:
-            label = labels[status]
+        category = (risk.get("risk_categories") or {}).get(key)
+        status = category if category in labels else matching[0]["level"] if matching else "unknown"
+        if risk.get("stale") or (qualified and status == "low"):
+            status = "unknown"
+        label = labels[status] if status != "unknown" else "Нет данных" if category is not None else "Нет оценки"
         return {"key": key, "title": title, "value": value or "Нет данных",
                 "details": [(name, text or "Нет данных") for name, text in details],
                 "level": status, "label": label}
@@ -132,13 +132,18 @@ def risk_panel(risk):
             delivery_labels.get(facts.get("delivery_mode")) or risk.get("delivery_mode"),
             [("Порядок поставки", risk.get("delivery_mode"))], ("delivery_by_requests",)),
         row("security", "Обеспечение",
-            " · ".join(v for v in (risk.get("application_security"), risk.get("contract_security")) if v),
+            " · ".join(label + " " + str(facts[key]) + "%" for key, label in (
+                ("application_security_percent", "Заявка"), ("contract_security_percent", "Контракт"))
+                if facts.get(key) is not None) or "Условия в раскрытии",
             [("Обеспечение заявки", risk.get("application_security")),
              ("Обеспечение контракта", risk.get("contract_security")),
              ("Освобождение по ст. 96 44-ФЗ", risk.get("security_exemption"))]),
         row("samples", "Образцы", samples_labels.get(facts.get("samples")) or risk.get("sample_requirements"),
             [("Требования к образцам", risk.get("sample_requirements"))], ("samples",)),
-        row("penalties", "Пени и штрафы", risk.get("penalties"),
+        row("penalties", "Пени и штрафы", {"standard": "Стандартные", "enhanced": "Повышенные / дополнительные"}.get(facts.get("penalties_type")) or ("Условия в раскрытии" if risk.get("penalties") else None),
             [("Ответственность по контракту", risk.get("penalties"))]),
     ]
-    return {"level": level, "label": labels[level], "factors": factors, "rows": rows}
+    attention = [factor for factor in factors if factor["level"] != "low"]
+    return {"level": level, "label": labels[level], "factors": attention, "rows": rows,
+            "attention_count": sum(row["level"] in {"medium", "high"} for row in rows),
+            "unknown_count": sum(row["level"] == "unknown" for row in rows)}
