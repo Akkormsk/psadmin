@@ -847,8 +847,14 @@ def _update_existing_route_cost(user, tender, good, subject, update):
     from .input_freshness import estimate_input_status
     def decimal_text(value):
         return None if value is None else str(value)
+    from .services import actual_sale_price
+    display_calculated, display_summary = calculated, summary
+    if actual_sale_price(tender) is not None:
+        display_calculated, display_summary = calculate_tender(
+            inputs, estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot,
+            offer_total=actual_sale_price(tender))
     compact = compact_financial_preview(
-        user, tender, estimate, inputs, calculated, summary,
+        user, tender, estimate, inputs, display_calculated, display_summary,
         estimate_input_status(estimate)['financial_state'], tender.max_price,
         estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot,
     )
@@ -876,7 +882,7 @@ def _update_existing_route_cost(user, tender, good, subject, update):
         'finance_key': finance_key, 'source_id': source_id,
         'finance': product_finance, 'route_steps': route_payload,
     }
-    summary_payload = {key: decimal_text(value) for key, value in summary.items() if key != 'groups'}
+    summary_payload = {key: decimal_text(value) for key, value in display_summary.items() if key != 'groups'}
     return {
         'summary': summary_payload,
         'product': product_payload,

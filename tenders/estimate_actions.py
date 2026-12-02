@@ -291,7 +291,7 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, 
     if not user.is_superuser:
         raise EstimateActionError("Недостаточно прав.")
     reduction, delivery = economy_inputs(reduction_percent, russia_delivery)
-    tender = Tender.objects.only("id", "status", "source", "max_price").filter(pk=tender_id).first()
+    tender = Tender.objects.filter(pk=tender_id).first()
     if tender is None:
         raise EstimateActionError("Тендер не найден.")
     estimate = tender.estimates.only("id", "tender_id", "updated_at", "vat_rate_snapshot").order_by("-updated_at", "-pk").first()
@@ -311,7 +311,11 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, 
         vat_rate = estimate.vat_rate_snapshot
         from .input_freshness import estimate_input_status
         freshness = estimate_input_status(estimate, financial_only=scenario_only)["financial_state"]
-    calculated, summary = calculate_tender(lines, reduction, delivery, vat_rate)
+    from .services import actual_sale_price
+    if not scenario_only and actual_sale_price(tender) is not None:
+        reduction = estimate.reduction_percent
+    calculated, summary = calculate_tender(lines, reduction, delivery, vat_rate,
+                                          offer_total=None if scenario_only else actual_sale_price(tender))
     if scenario_only:
         # No product presentation, rendered HTML, market/risk reads or lock.
         from .services import route_cost_complete
@@ -361,6 +365,9 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
         estimate.vat_rate_snapshot = (TenderSettings.objects.first() or TenderSettings()).vat_rate
     lines = list(estimate.lines.values("id", "commercial_item_id", "component_id", "name", "quantity", "nmck_unit", "material_unit", "application_unit",
                                       "logistics_unit", "group_key", "requirements"))
+    from .services import actual_sale_price
+    if actual_sale_price(tender) is not None:
+        reduction = estimate.reduction_percent
     calculated, summary = calculate_tender(lines, reduction, delivery, estimate.vat_rate_snapshot)
     old = estimate.summary_snapshot or {}
     estimate.summary_snapshot = {**old, **{key: value if key == "groups" else str(value) for key, value in summary.items()}}
@@ -376,6 +383,9 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     if include_display:
         from .services import actual_sale_price
         result["actual_result"] = actual_sale_price(tender) is not None
+        if result["actual_result"]:
+            calculated, summary = calculate_tender(lines, reduction, delivery, estimate.vat_rate_snapshot,
+                                                   offer_total=actual_sale_price(tender))
         from .product_financials import compact_financial_preview
         from .input_freshness import estimate_input_status
         freshness = estimate_input_status(estimate, financial_only=True)["financial_state"]

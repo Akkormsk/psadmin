@@ -17,7 +17,9 @@ def tender_economy(user, tender, estimate, totals, notification_total, reduction
         amounts = dict(totals["economy_amounts"])
         if not amounts["all_expenses"]:
             amounts["roi"] = None
-    result = {"nmck": nmck, "base": base if base != nmck else None, "offer": offer,
+    from .services import actual_sale_price
+    result = {"actual_price": actual_sale_price(tender), "actual_reduction": getattr(tender, "contract_reduction_percent", None),
+              "nmck": nmck, "base": base if base != nmck else None, "offer": offer,
               "offer_above_nmck": nmck is not None and offer is not None and offer > nmck,
               "purchase": purchase, "delivery": delivery, "vat_rate": vat_rate, "reduction": reduction,
               "editable": economy_editable(user, tender, estimate),

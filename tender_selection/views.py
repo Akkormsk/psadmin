@@ -830,8 +830,10 @@ def tender_detail(request, pk):
             calculation_estimate = copy(display_estimate)
             calculation_estimate.reduction_percent = planned_reduction
             calculation_estimate.russia_delivery = delivery
+    from tenders.services import actual_sale_price
+    actual_price = actual_sale_price(tender) if not (preview and request.GET.get("strategy_preview") == "1") else None
     product_finance_totals = present_product_financials(display_items, display_item_groups,
-        product_calculation, calculation_estimate, notification_total, default_reduction=planned_reduction)
+        product_calculation, calculation_estimate, notification_total, default_reduction=planned_reduction, actual_price=actual_price)
     economy = tender_economy(request.user, tender, display_estimate, product_finance_totals,
                              notification_total, planned_reduction, delivery, vat_rate)
     if preview:
@@ -946,6 +948,9 @@ def tender_detail(request, pk):
         execution_card = WorkBoardCard.objects.filter(tender=tender).select_related("board").first()
         if execution_card is None:
             execution_boards = list(WorkBoard.objects.order_by("name", "pk"))
+    from .results import result_context
+    forecast_stat = ContractStat.objects.filter(law=tender.law, purchase_number=tender.purchase_number, own_funnel=True).first()
+    results = result_context(tender, estimate, economy, settings, forecast_stat, protocol)
     response = render(request, "tender_selection/_analysis_result.html" if analysis_snapshot and request.GET.get("full_card") != "1" else "tender_selection/detail.html", {
         "tender": tender,
         "execution_card": execution_card,
@@ -977,7 +982,8 @@ def tender_detail(request, pk):
         "archive_stage_label": {key: label for key, label, _ in ARCHIVE_STAGES}.get(_archive_stage(tender, estimate), ""),
         "back_to_archive": is_archived or request.GET.get("from") == "archive",
         "return_url": return_url,
-        "forecast_stat": ContractStat.objects.filter(law=tender.law, purchase_number=tender.purchase_number, own_funnel=True).first(),
+        "forecast_stat": forecast_stat,
+        "results": results,
         "estimate": estimate,
         "v2_source_items": v2_source_items,
         "document_proposals": document_proposals,

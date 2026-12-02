@@ -1731,7 +1731,9 @@ def record_tender_outcome(user, estimate_id, *, status=None, actual_reduction_pe
     except (InvalidOperation, ValueError, TypeError):
         raise ValueError("Фактическое снижение должно быть числом от 0 до 100")
     if status in (Tender.OUTCOME_WON, Tender.OUTCOME_LOST, Tender.OUTCOME_NOT_PARTICIPATED):
-        apply_tender_outcome(estimate, status=status, reduction_percent=reduction_percent, source=Tender.OUTCOME_MANUAL)
+        price = ((tender.max_price * (1 - reduction_percent / 100)).quantize(Decimal("0.01"))
+                 if reduction_percent is not None and tender.max_price is not None else None)
+        apply_tender_outcome(tender, status=status, price=price, reduction_percent=reduction_percent, source=Tender.OUTCOME_MANUAL)
         return {"tender_id": tender.pk, "lifecycle_changed": True, "outcome_status": tender.outcome_status, "mode": "manual"}
     try:
         if check_protocol(tender):
@@ -1744,7 +1746,7 @@ def record_tender_outcome(user, estimate_id, *, status=None, actual_reduction_pe
         return {"tender_id": tender.pk, "lifecycle_changed": False, "warning": "Контракт по этому номеру закупки пока не найден"}
     if outcome.get("auto_status"):
         apply_tender_outcome(
-            estimate, status=outcome["auto_status"], price=outcome.get("price"),
+            tender, status=outcome["auto_status"], price=outcome.get("price"),
             reduction_percent=outcome.get("reduction_percent"), source=Tender.OUTCOME_AUTO,
             reg_num=outcome.get("reg_num"), exe_start=outcome.get("exe_start"), exe_end=outcome.get("exe_end"),
         )

@@ -255,120 +255,7 @@
 
     </div>
     <div class="ts-tab-panel" id="ts-panel-results" role="tabpanel" aria-labelledby="ts-tab-results" tabindex="0" hidden>
-  {% if pushed_estimate_id or is_archived %}
-  <details class="panel panel--separated" {% if active_stage == "calculation" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Расчёт</h2><span class="ts-stage-summary" data-plan-result-summary>{% if calc_verdict %}{% if calc_verdict.requires_review %}<span class="ts-summary-pill ts-summary-pill--warning">Требует проверки</span>{% else %}<span class="ts-summary-pill ts-summary-pill--positive">Готов</span>{% endif %}<span class="ts-summary-value">Прибыль {{ calc_verdict.net_profit|floatformat:0|group_number }} ₽</span><span class="ts-summary-pill ts-summary-pill--roi">ROI {{ calc_verdict.roi|group_number }}%</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">Расчёт не завершён</span>{% endif %}</span></summary>
-    <a href="#tender-economy" class="button-secondary">К экономике тендера</a>
-    <a href="#participation-strategy" class="ts-quiet">Ориентиры для торгов ↗</a>
-
-
-  </details>
-  {% endif %}
-
-  {% if show_outcome or is_archived %}
-  <details class="panel panel--separated" {% if active_stage == "bidding" or active_stage == "result" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">{% if not is_archived and tender.outcome_status == "pending" %}Торги{% else %}Результат{% endif %}</h2><span class="ts-stage-summary">{% if not is_archived and tender.outcome_status == "pending" %}<span class="ts-summary-pill ts-summary-pill--{{ procurement_status.summary_state }}">{{ procurement_status.label }}</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">{% if not is_archived %}{{ tender.get_outcome_status_display }}{% else %}Данные из ЕИС{% endif %}</span>{% if tender.contract_reduction_percent is not None %}<span class="ts-summary-pill ts-summary-pill--forecast">Снижение {{ tender.contract_reduction_percent }}%</span>{% endif %}{% endif %}</span></summary>
-
-    {% if protocol %}
-    {% if estimate %}
-    {% if protocol.ours.rejected %}
-    <div class="tender-rejection">
-      <div><small>Причина из протокола</small><strong>Наша заявка отклонена</strong><span>{{ protocol.ours.reject_reason|default:"Причина в протоколе не расшифрована." }}</span>{% if rejection_explanation %}<p>{{ rejection_explanation }}</p>{% endif %}</div>
-      <a href="{{ protocol.url }}" target="_blank" rel="noopener">Открыть протокол ↗</a>
-    </div>
-    {% endif %}
-    <p class="settings-description">
-      <a href="{{ protocol.url }}" target="_blank" rel="noopener">{{ protocol.name }}</a>{% if protocol.applications_total %} · подано заявок: {{ protocol.applications_total }}{% endif %}.
-      {% if protocol.ours %}Наша заявка — {% if protocol.ours.rejected %}отклонена{% else %}{{ protocol.ours.rank }}-е место{% endif %}.{% elif tender.bid_number or tender.bid_price %}Нашу заявку в протоколе не нашли — проверьте номер и сумму.{% elif tender.outcome_status == "published" %}Выиграли или нет — система узнает сама, когда в ЕИС появится контракт. Чтобы узнать сразу и увидеть наше место, внесите номер или сумму заявки ниже.{% else %}Чтобы отметить нашу заявку, внесите её номер или сумму ниже.{% endif %}
-    </p>
-    {% else %}
-    <p class="settings-description"><a href="{{ protocol.url }}" target="_blank" rel="noopener">{{ protocol.name }}</a>{% if protocol.applications_total %} · подано заявок: {{ protocol.applications_total }}{% endif %}.</p>
-    {% endif %}
-    {% if protocol.failed_reason %}<p class="settings-description">Торги признаны несостоявшимися: {{ protocol.failed_reason }}</p>{% endif %}
-    <div class="table-wrapper"><table class="table ts-protocol">
-      <thead><tr><th>Место</th><th>Заявка</th><th>Цена</th><th>Снижение</th><th>Решение комиссии</th></tr></thead>
-      <tbody>
-      {% for row in protocol.rows %}
-        {% if row.is_gap %}<tr><td colspan="5" class="ts-sub" aria-label="Пропущенные участники">…</td></tr>{% else %}
-        <tr{% if row.is_ours %} class="ts-protocol__ours"{% endif %}>
-          <td>{% if row.rank %}{{ row.rank }}{% else %}—{% endif %}</td>
-          <td>{{ row.id }}{% if row.is_ours %} · мы{% endif %}</td>
-          <td>{% if row.price is not None %}{{ row.price|floatformat:2 }} ₽{% else %}—{% endif %}</td>
-          <td>{% if row.reduction is not None %}{{ row.reduction }}%{% else %}—{% endif %}</td>
-          <td>{% if row.rejected %}Отклонена: {{ row.reject_reason }}{% else %}{{ row.result|default:"—" }}{% endif %}</td>
-        </tr>
-        {% endif %}
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% if tender.contract_reduction_percent is not None %}<p class="settings-description tender-outcome__reduction">Фактическое снижение {{ tender.contract_reduction_percent }}%.</p>{% endif %}
-    {% if forecast_comparison %}<p class="tender-forecast-comparison">Прогноз рынка: <strong>{{ forecast_comparison.forecast|floatformat:2 }}%</strong>{% if forecast_comparison.sample_count %} по {{ forecast_comparison.sample_count }} похожим закупкам{% endif %} · факт: <strong>{{ forecast_comparison.actual|floatformat:2 }}%</strong> · {% if forecast_comparison.direction == "exact" %}совпал{% else %}{{ forecast_comparison.direction }} прогноза на {{ forecast_comparison.delta|floatformat:2 }} п.п.{% endif %}</p>{% endif %}
-    {% elif tender.outcome_status == "pending" and not is_archived %}
-    {% if auction_event %}
-    <div class="tender-auction-event tender-auction-event--{{ auction_event.state }}">
-      <div><small>Следующее событие</small><strong>{{ auction_event.detail }}</strong></div>
-      {% if auction_event.url %}<a href="{{ auction_event.url }}" target="_blank" rel="noopener">Перейти на {{ auction_event.etp_name|default:"площадку" }} ↗</a>{% endif %}
-    </div>
-    {% endif %}
-    <div class="tender-pending-status">
-      <div class="tender-pending-status__mark" aria-hidden="true"></div>
-      <div><strong>{{ procurement_status.label }}</strong><span>{{ procurement_status.detail }}</span></div>
-    </div>
-    <p class="tender-pending-note">Протокол проверяется в ЕИС автоматически каждые 30 минут{% if tender.protocol_checked_at %}; последняя проверка — {{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }} МСК{% endif %}. После публикации карточка перейдёт в «Результат».</p>
-    {% elif tender.outcome_checked_at %}
-    <p class="settings-description">
-      Данные результата обновлены {% if tender.outcome_source == "auto" %}из ЕИС{% else %}вручную{% endif %}, {{ tender.outcome_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }}{% if not is_archived %}: статус «{{ tender.get_outcome_status_display }}»{% endif %}{% if tender.contract_price %}, цена контракта {{ tender.contract_price|floatformat:2 }} ₽{% endif %}{% if tender.contract_reduction_percent is not None %}, фактическое снижение {{ tender.contract_reduction_percent }}%{% endif %}.
-    </p>
-    {% elif is_archived %}
-    <p class="settings-description">Данные результата ещё не найдены. Последняя проверка протокола: {% if tender.protocol_checked_at %}{{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }}{% else %}ещё не выполнялась{% endif %}.</p>
-    {% else %}
-    <p class="settings-description">Итог зафиксирован ранее: статус «{{ tender.get_outcome_status_display }}». Протокол в ЕИС ещё не найден.</p>
-    {% endif %}
-    {% if tender.contract_reg_num %}<p class="settings-description">Контракт № {{ tender.contract_reg_num }}.</p>{% endif %}
-    {% if tender.contract_winner_inn %}<p class="settings-description">Победитель: ИНН {{ tender.contract_winner_inn }}{% if tender.outcome_status == "won" %} · мы{% endif %}.</p>{% endif %}
-    {% if tender.contract_exe_start and tender.contract_exe_end %}<p class="settings-description">Исполнение контракта: с {{ tender.contract_exe_start|date:"d.m.Y" }} по {{ tender.contract_exe_end|date:"d.m.Y" }}.</p>{% elif tender.contract_exe_end %}<p class="settings-description">Исполнение контракта: до {{ tender.contract_exe_end|date:"d.m.Y" }}.</p>{% endif %}
-    {% if is_archived and forecast_stat %}
-    <form method="post" action="{% url 'tender_selection:toggle_forecast' tender.pk %}">{% csrf_token %}<button type="submit" class="button-secondary">{% if forecast_stat.forecast_included %}Не учитывать в прогнозе{% else %}Вернуть в прогноз{% endif %}</button></form>
-    {% endif %}
-
-    {% if estimate and not is_archived %}
-    {% if tender.bid_number or tender.bid_price %}
-    <div class="tender-saved-bid">
-      <div><small>Наша заявка сохранена</small><strong>{% if tender.bid_number %}№ {{ tender.bid_number }}{% endif %}{% if tender.bid_number and tender.bid_price %} · {% endif %}{% if tender.bid_price %}{{ tender.bid_price|floatformat:2|group_number }} ₽{% endif %}</strong>{% if bid_reduction_percent is not None %}<span>на {{ bid_reduction_percent|group_number }}% ниже НМЦК</span>{% endif %}</div>
-      <details class="tender-saved-bid__edit"><summary>Изменить заявку</summary><form method="post" action="{% url 'tender_selection:save_bid' estimate.pk %}" class="ts-bid-form">{% csrf_token %}<label>Номер нашей заявки <input type="text" name="bid_number" maxlength="40" value="{{ tender.bid_number }}" placeholder="например, 127 или ZK-420728"></label><label>Сумма нашей заявки, ₽ <input type="text" name="bid_price" inputmode="decimal" value="{{ tender.bid_price|default_if_none:'' }}" placeholder="1 070 000,00"></label><button type="submit" class="button-secondary">Сохранить изменения</button></form></details>
-    </div>
-    {% else %}
-    <form method="post" action="{% url 'tender_selection:save_bid' estimate.pk %}" class="ts-bid-form">
-      {% csrf_token %}
-      <label>Номер нашей заявки <input type="text" name="bid_number" maxlength="40" value="{{ tender.bid_number }}" placeholder="например, 127 или ZK-420728"></label>
-      <label>Сумма нашей заявки, ₽ <input type="text" name="bid_price" inputmode="decimal" value="{{ tender.bid_price|default_if_none:'' }}" placeholder="1 070 000,00"></label>
-      <button type="submit" class="button-secondary">Сохранить</button>
-      <small>По номеру или сумме система найдёт нас в протоколе и сама поставит «Выигран» или «Проигран».</small>
-    </form>
-    {% endif %}
-
-    <div class="tender-outcome__actions">
-      <form method="post" action="{% url 'tender_selection:enter_outcome' estimate.pk %}" data-tender-transition>
-        {% csrf_token %}
-        <button type="submit" class="{% if tender.outcome_status == 'pending' %}button-success{% else %}button-secondary{% endif %}">{% if protocol %}Обновить из ЕИС{% else %}Проверить протокол в ЕИС{% endif %}</button>
-      </form>
-      {% if tender.outcome_status == "pending" or tender.outcome_status == "published" %}
-      <details class="tender-outcome__manual">
-        <summary class="button-secondary">Внести вручную</summary>
-        <form method="post" action="{% url 'tender_selection:enter_outcome' estimate.pk %}" class="tender-outcome__manual-options" data-tender-transition>
-          {% csrf_token %}
-          <label>Фактическое снижение, % <input type="number" name="actual_reduction_percent" min="0" max="100" step="0.01"></label>
-          <button type="submit" name="status" value="won" class="button-secondary">Выиграли</button>
-          <button type="submit" name="status" value="lost" class="button-secondary">Проиграли</button>
-        </form>
-      </details>
-      {% endif %}
-    </div>
-    {% endif %}
-  </details>
-  {% endif %}
-
-      {% if not pushed_estimate_id and not is_archived and not show_outcome %}<p class="ts-sub">Расчёт ещё не создан. Данные заявки и итогов появятся по мере работы с тендером.</p>{% endif %}
+      {% include "tender_selection/_results_workspace.html" %}
     </div>
   </section>
 
@@ -549,6 +436,22 @@
   .ts-extra-links { margin-top: 6px; }
 
 
+  #ts-panel-results { width:100%; max-width:74rem; margin-inline:auto; box-sizing:border-box; padding-inline:clamp(0px,2vw,24px); }
+  .ts-results-main,.ts-results-section { min-width:0; padding:14px 0; }
+  .ts-results-section { border-top:1px solid var(--separator); }
+  .ts-results-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; margin-bottom:10px; }
+  .ts-results-head h2,.ts-results-head h3,.ts-results-section h3 { margin:0; font-size:15px; font-weight:600; }
+  .ts-results-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:10px 0; }
+  .ts-results-metrics strong { display:block; margin-top:4px; font-size:clamp(15px,2vw,22px); overflow-wrap:anywhere; }
+  .ts-results-section > summary { display:flex; justify-content:space-between; gap:8px; align-items:center; font-weight:600; }
+  .ts-results-section > summary > :last-child { margin-left:auto; }
+  .ts-result-economy th:not(:first-child),.ts-result-economy td:not(:first-child) { text-align:right; }
+  .ts-result-economy td:nth-child(2) { color:var(--ink-2); }
+  #ts-panel-results .tender-saved-bid { border:0; border-radius:0; background:transparent; padding:0; margin:0; }
+  .ts-results-comment { display:flex; align-items:flex-end; gap:8px; margin-top:10px; }
+  .ts-results-comment textarea { flex:1; min-width:0; resize:vertical; }
+  .ts-results-close { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:10px; }
+  @media(max-width:640px) { .ts-results-metrics { gap:7px; } .ts-results-comment { flex-direction:column; align-items:stretch; } }
   #ts-panel-analysis { width:100%; max-width:74rem; margin-inline:auto; box-sizing:border-box; padding-inline:clamp(0px,2vw,24px); }
   #ts-panel-analysis .ts-strategy { background:transparent; border:0; box-shadow:none; border-radius:0; padding:0; }
   #ts-panel-analysis .ts-strategy > .panel-header { padding:0; margin:0 0 16px; border:0; }
