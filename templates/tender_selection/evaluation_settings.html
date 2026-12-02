@@ -6,31 +6,29 @@
 <div class="container">
   <a href="{% url 'tender_selection:list' %}?view=kanban" class="back-link">← к торгам</a>
   <h1>Настройки аналитики</h1>
-  <nav class="analytics-nav" aria-label="Разделы настроек"><a href="#risks">Риски</a><a href="#forecast">Прогноз цены</a><a href="#economy">Экономика</a><a href="#other">Прочее</a></nav>
+  
 
   <form method="post" class="content-stack">
     {% csrf_token %}
+    <div class="panel-header analytics-top"><nav class="analytics-nav" aria-label="Разделы настроек"><a class="ts-quiet" href="#risks">Риски</a><a class="ts-quiet" href="#forecast">Прогноз цены</a><a class="ts-quiet" href="#economy">Экономика</a><a class="ts-quiet" href="#other">Прочее</a></nav><button type="submit" class="button-success">Сохранить</button></div>
 
     <section class="panel" id="risks">
       <div class="panel-header">
         <h2 class="panel-title">Оценка рисков</h2>
-        <button type="submit" class="button-success">Сохранить</button>
       </div>
-      <p class="settings-description">Общий риск — самый высокий подтверждённый фактор. Если опасных факторов нет, но данных недостаточно, оценка серая. Настройки применяются при чтении сохранённых фактов без повторного вызова ИИ.</p>
       <h3 class="settings-subtitle">Сроки и обеспечение</h3>
       <div class="analytics-thresholds">
-      <div class="analytics-threshold-row"><strong>Срок всего контракта, кал. дн.</strong><label>Высокий — до включительно <input type="number" name="risk_critical_days" value="{{ form.risk_critical_days }}" min="1" max="365" required></label><label>Средний — до включительно <input type="number" name="risk_warning_days" value="{{ form.risk_warning_days }}" min="1" max="365" required></label><small>Свыше второго порога — низкий риск.</small></div>
-<div class="analytics-threshold-row"><strong>Срок одной заявки, кал. дн.</strong><label>Высокий — до включительно <input type="number" name="risk_batch_critical_days" value="{{ form.risk_batch_critical_days }}" min="1" max="365" required></label><label>Средний — до включительно <input type="number" name="risk_batch_warning_days" value="{{ form.risk_batch_warning_days }}" min="1" max="365" required></label><small>Свыше второго порога — низкий риск.</small></div>
-<div class="analytics-threshold-row"><strong>Обеспечение заявки, %</strong><label>Низкий — до включительно <input type="number" name="risk_application_low_max" value="{{ form.risk_application_low_max }}" min="0" max="100" required></label><label>Средний — до включительно <input type="number" name="risk_application_medium_max" value="{{ form.risk_application_medium_max }}" min="0" max="100" required></label><small>Свыше второго порога — высокий риск.</small></div>
-<div class="analytics-threshold-row"><strong>Обеспечение контракта, %</strong><label>Низкий — до включительно <input type="number" name="risk_contract_low_max" value="{{ form.risk_contract_low_max }}" min="0" max="100" required></label><label>Средний — до включительно <input type="number" name="risk_contract_medium_max" value="{{ form.risk_contract_medium_max }}" min="0" max="100" required></label><small>Свыше второго порога — высокий риск.</small></div>
+      <div class="analytics-threshold-row"><strong>Срок всего контракта, кал. дн.</strong><label>Высокий ≤ <input class="form-control" type="number" name="risk_critical_days" value="{{ form.risk_critical_days }}" min="1" max="365" required></label><label>Средний ≤ <input class="form-control" type="number" name="risk_warning_days" value="{{ form.risk_warning_days }}" min="1" max="365" required></label></div>
+<div class="analytics-threshold-row"><strong>Срок одной заявки, кал. дн.</strong><label>Высокий — до включительно <input class="form-control" type="number" name="risk_batch_critical_days" value="{{ form.risk_batch_critical_days }}" min="1" max="365" required></label><label>Средний — до включительно <input class="form-control" type="number" name="risk_batch_warning_days" value="{{ form.risk_batch_warning_days }}" min="1" max="365" required></label></div>
+<div class="analytics-threshold-row"><strong>Обеспечение заявки, %</strong><label>Низкий ≤ <input class="form-control" type="number" name="risk_application_low_max" value="{{ form.risk_application_low_max }}" min="0" max="100" required></label><label>Средний — до включительно <input class="form-control" type="number" name="risk_application_medium_max" value="{{ form.risk_application_medium_max }}" min="0" max="100" required></label></div>
+<div class="analytics-threshold-row"><strong>Обеспечение контракта, %</strong><label>Низкий — до включительно <input class="form-control" type="number" name="risk_contract_low_max" value="{{ form.risk_contract_low_max }}" min="0" max="100" required></label><label>Средний — до включительно <input class="form-control" type="number" name="risk_contract_medium_max" value="{{ form.risk_contract_medium_max }}" min="0" max="100" required></label></div>
       </div>
       <h3 class="settings-subtitle">Уровень риска за каждый фактор</h3>
-      <p class="settings-description">Для каждого подтверждённого условия выберите уровень. Неизвестное всегда остаётся серым.</p>
       <div class="ts-levels">
         {% for key, label, current in factor_levels %}
         <label class="ts-level-row">
           <span>{{ label }}</span>
-          <select name="level_{{ key }}">
+          <select class="form-control" name="level_{{ key }}">
             {% for value, title in level_choices %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ title }}</option>{% endfor %}
           </select>
         </label>
@@ -40,17 +38,14 @@
 
     <section class="panel" id="forecast">
       <div class="panel-header"><h2 class="panel-title">Прогноз снижения</h2></div>
-      <p class="settings-description">
-        Подсказка снижения в карточке тендера — медиана по похожим закупкам: сначала наши прошлые тендеры, затем открытая история ЕИС.
-        Для тендера без прогноза новый расчёт получает снижение по умолчанию.
-      </p>
+
       <div class="settings-grid settings-grid--three">
         <div class="form-group">
           <label for="default_reduction_percent">Снижение по умолчанию, %</label>
           <input type="text" inputmode="decimal" id="default_reduction_percent" name="default_reduction_percent" value="{{ form.default_reduction_percent }}" required>
         </div>
         <div class="form-group">
-          <label for="stats_target_count">Сколько похожих закупок брать</label>
+          <label for="stats_target_count">Количество аналогов в таблице</label>
           <input type="number" id="stats_target_count" name="stats_target_count" value="{{ form.stats_target_count }}" min="1" max="100" required>
         </div>
         <div class="form-group">
@@ -70,11 +65,7 @@
 
     <section class="panel" id="economy">
       <div class="panel-header"><h2 class="panel-title">Экономика — светофор ROI</h2></div>
-      <p class="settings-description">
-        Красят ROI в расчёте и на карточках. Из них же считаются ориентиры для торгов:
-        <b>желаемая граница</b> — цена, при которой ROI держится в зелёной зоне,
-        <b>минимальная цена</b> — ниже неё ROI уходит из жёлтой зоны и участвовать невыгодно.
-      </p>
+
       <div class="settings-grid">
         <div class="form-group">
           <label for="roi_good_percent">Зелёная зона — ROI от, %</label>
@@ -106,15 +97,17 @@
 </div>
 
 <style>
-  .analytics-nav { display:flex; flex-wrap:wrap; gap:16px; margin:0 0 16px; }
-  .analytics-thresholds { display:grid; gap:6px; max-width:60rem; }
+  .analytics-top { gap:12px; align-items:center; flex-wrap:wrap; }
+  .analytics-nav { display:flex; flex-wrap:wrap; gap:8px; }
+  .analytics-nav a { color:var(--ink-2); text-decoration:none; padding:7px 12px; border:1px solid var(--separator); border-radius:var(--radius-sm); }
+  .analytics-nav a:hover { color:var(--ink); background:var(--tint-neutral); }
+  .analytics-thresholds { display:grid; gap:6px;  }
   .analytics-threshold-row { display:grid; grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)); gap:8px 12px; align-items:center; padding:8px 0; border-bottom:1px solid var(--separator); }
   .analytics-threshold-row label { display:grid; gap:4px; font-size:12px; }
   .analytics-threshold-row input { width:100%; min-width:0; box-sizing:border-box; }
-  .analytics-threshold-row small { grid-column:1/-1; color:var(--ink-3); }
   @media(max-width:640px) { .analytics-threshold-row { grid-template-columns:repeat(2,minmax(0,1fr)); } .analytics-threshold-row strong { grid-column:1/-1; } }
-  .ts-levels { display: grid; gap: 8px; max-width: 640px; }
+  .ts-levels { display:grid; gap:8px; }
   .ts-level-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }
-  .ts-level-row select { font: inherit; padding: 4px 8px; border: 1px solid var(--field-border); border-radius: 8px; background: var(--field-bg); color: var(--ink); }
+  .ts-level-row select { width: min(100%, 16rem); }
 </style>
 {% endblock %}

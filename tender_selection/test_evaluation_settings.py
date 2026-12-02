@@ -25,9 +25,11 @@ class EvaluationSettingsTests(TestCase):
         admin = get_user_model().objects.create_superuser("admin", password="x")
         self.client.force_login(admin)
 
-    def test_kanban_links_to_settings(self):
+    def test_analytics_settings_are_not_kanban_settings(self):
         response = self.client.get("/tender-selection/?view=kanban")
-        self.assertContains(response, f'href="{URL}"')
+        self.assertNotContains(response, f'href="{URL}"')
+        response = self.client.get(URL)
+        self.assertEqual(response.status_code, 200)
 
     def test_page_shows_current_values(self):
         response = self.client.get(URL)
