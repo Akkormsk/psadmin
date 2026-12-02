@@ -4,7 +4,7 @@
 <div class="ts-risk-workspace">
 <div class="ts-risk-overview" data-risk-level="{{ panel.level }}">
   <div>
-    <span class="ts-sub">Итоговая оценка{% if risk.stale %} · устарела{% elif risk.preliminary or risk.degraded %} · предварительная{% endif %}</span>
+    <span class="ts-sub">Итоговая оценка{% if risk.stale %} · требует проверки{% elif risk.preliminary or risk.degraded %} · предварительная{% endif %}{% if risk_error or risk.stale or risk.preliminary or risk.degraded %} <span tabindex="0" aria-label="Основание оценки" title="{% if risk_error %}{{ risk_error }}{% elif risk.stale %}Исходные сведения изменились.{% else %}Оценка по доступным сведениям.{% endif %}">ⓘ</span>{% endif %}</span>
     <strong class="ts-risk-verdict ts-risk-ink--{{ panel.level }}">{% if panel.level == 'unknown' %}Недостаточно данных{% else %}{{ panel.label }} риск{% endif %}</strong><span class="ts-sub">Требуют внимания: {{ panel.attention_count }} · Нет данных: {{ panel.unknown_count }}</span>
   </div>
   <div class="ts-risk-scale" aria-label="Итоговый уровень: {{ panel.label }}">
@@ -13,10 +13,6 @@
     <span{% if panel.level == 'high' %} class="ts-risk-scale--high" aria-current="true"{% endif %}>Высокий</span>
   </div>
 </div>
-{% if risk.stale %}<p class="ts-warn" role="status">Исходные сведения изменились. Сохранённую оценку рисков нужно проверить повторно.</p>{% endif %}
-{% if risk.preliminary %}<p class="ts-warn">Предварительно, бесплатно — по сохранённым сведениям. Для полной оценки нужны доступные документы.</p>{% endif %}
-{% if risk_error %}<p class="ts-warn">{{ risk_error }} <button type="button" class="ts-doc-link" data-risk-refresh>Повторить проверку документов</button></p>{% endif %}
-{% if risk.degraded %}<p class="ts-warn">Ограниченный режим: документы закупки недоступны, оценка построена только по данным извещения — менее надёжна, чем по полному тексту контракта.</p>{% endif %}
 {% if panel.factors %}
 <div class="ts-risk-attention">
   <strong>{% if risk.stale %}Ранее отмеченные факторы{% else %}Перед участием{% endif %}</strong>
@@ -37,26 +33,25 @@
         {% for label, value in row.details %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
       </dl>
       {% if row.key == 'national' and risk.national_regime_details %}
-      <details class="ts-national-risk-basis"><summary>По товарам и источникам</summary><ul>{% for item in risk.national_regime_details %}<li><strong>{{ item.name }}</strong> — {{ item.regime.label|cut:"1875: " }}{% if item.regime.basis %}<ul>{% include "tender_selection/_1875_basis.html" with regime=item.regime %}</ul>{% endif %}</li>{% endfor %}</ul></details>
+      <details class="disclosure"><summary>По товарам и источникам</summary><ul>{% for item in risk.national_regime_details %}<li><strong>{{ item.name }}</strong> — {{ item.regime.label|cut:"1875: " }}{% if item.regime.basis %}<ul>{% include "tender_selection/_1875_basis.html" with regime=item.regime %}</ul>{% endif %}</li>{% endfor %}</ul></details>
       {% endif %}
     </div>
   </details>
   {% endfor %}
 </div>
 {% if risk.legal_risks or risk_docs %}
-<details class="ts-risk-conclusion">
+<details class="disclosure ts-risk-conclusion">
   <summary>Подробное обоснование и источники</summary>
   {% if risk.legal_risks %}<p class="ts-risk-narrative">{{ risk.legal_risks }}</p>{% endif %}
   {% if risk_docs %}<p class="ts-sub">Документы оценки: {{ risk_docs|join:", " }}</p>{% endif %}
 </details>
 {% endif %}
 <div class="ts-risk-footer">
-  <span class="ts-sub">{% if risk.preliminary %}Предварительная оценка{% elif risk.degraded %}Оценка по извещению{% else %}Автоматическая оценка по документам закупки{% endif %}. Не заменяет проверку контракта юристом.</span>
-  <div>{% if request.user.is_superuser %}<a class="ts-doc-link" href="{% url 'tender_selection:evaluation_settings' %}#risks">Настройки аналитики</a>{% if not risk.preliminary %} · {% endif %}{% endif %}{% if not risk.preliminary %}<button type="button" class="ts-doc-link" data-risk-refresh>Обновить оценку</button>{% endif %}</div>
+  <div>{% if request.user.is_superuser %}<a class="ts-doc-link" href="{% url 'tender_selection:evaluation_settings' %}#risks">Настройки аналитики</a>{% if not risk.preliminary or risk_error or risk.stale %} · {% endif %}{% endif %}{% if not risk.preliminary or risk_error or risk.stale %}<button type="button" class="ts-doc-link" data-risk-refresh>{% if risk_error %}Повторить проверку{% else %}Обновить оценку{% endif %}</button>{% endif %}</div>
 </div>
 </div>
 {% elif risk_error %}
 <p class="ts-warn">Не удалось оценить риски: {{ risk_error }} <button type="button" class="ts-doc-link" data-risk-refresh>Попробовать ещё раз</button></p>
 {% else %}
-<p class="settings-description">В извещении нет документов, по которым можно оценить риски (проект контракта, ТЗ, описание объекта).</p>
+<p class="ts-sub">Нет данных для оценки рисков.</p>
 {% endif %}

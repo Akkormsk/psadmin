@@ -24,7 +24,7 @@ def specification(requirements):
             'other': {key: value for key, value in requirements.items() if key not in SPECIFICATION_METADATA}}
 
 
-def estimate_input_status(estimate):
+def estimate_input_status(estimate, *, financial_only=False):
     labels = {'current': 'Товары и условия соответствуют расчёту', 'stale': 'Товары или условия изменились — проверьте расчёт',
               'unknown': 'Актуальность требований и условий не подтверждена'}
     rows = []
@@ -71,7 +71,7 @@ def estimate_input_status(estimate):
             elif type(source_id) is int and quantity is not None and old_spec is not None and not (component and component.parent_id):
                 state, reason = 'current', ''
         card_edit = (line.requirements or {}).get('card_edit')
-        if card_edit and financial_state == 'current':
+        if card_edit and financial_state == 'current' and not financial_only:
             from .product_editing import input_basis
             state = 'current' if card_edit.get('basis') == input_basis(good) else 'stale'
             reason = '' if state == 'current' else 'Изменились рабочие параметры товара.'
@@ -83,6 +83,8 @@ def estimate_input_status(estimate):
     if any(row['financial_state'] == 'stale' for row in rows):
         financial_state = 'stale'
     conditions_reason = ''
+    if financial_only:
+        return {'state': financial_state, 'financial_state': financial_state, 'label': labels[financial_state], 'lines': rows, 'conditions_reason': ''}
     basis = (estimate.summary_snapshot or {}).get('conditions_fingerprint')
     if basis is not None:
         from tender_selection.models import Tender

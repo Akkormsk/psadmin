@@ -100,7 +100,8 @@ class TenderEconomyTests(TestCase):
         self.assertEqual(status["state"], "stale")
         self.assertEqual(status["financial_state"], "current")
         result = self.snapshot(full_card="1")
-        self.assertContains(result, "Изменились условия закупки после сохранения расчёта.")
+        self.assertNotContains(result, "Цены сохранены; изменения требований")
+        self.assertNotContains(result, "Проверка товаров")
         self.assertContains(result, "data-strategy-slider")
         self.assertTrue(result.context["strategy"]["complete"])
         self.assertEqual(self.estimate.display_status(), "Готово")
@@ -112,6 +113,29 @@ class TenderEconomyTests(TestCase):
         self.assertEqual(Decimal(preview.json()["economy"]["profit"]), Decimal("2600"))
         self.estimate.refresh_from_db()
         self.assertEqual(self.estimate.summary_snapshot["conditions_fingerprint"], "old-conditions")
+
+    def test_strategy_preview_uses_small_shared_response_and_save_returns_finances(self):
+        from .estimate_actions import economy_revision
+        from unittest.mock import patch
+        original = deepcopy(self.estimate.summary_snapshot)
+        url = reverse("tender_selection:preview_tender_economy", args=[self.tender.pk])
+        params = {"reduction_percent": "20", "russia_delivery": "500",
+                  "scenario_only": "1", "revision": economy_revision(self.estimate)}
+        with patch("tenders.product_financials.compact_financial_preview", side_effect=AssertionError("HTML preview")):
+            result = self.client.get(url, params, secure=True)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(set(result.json()), {"economy"})
+        self.assertEqual(Decimal(result.json()["economy"]["profit"]), Decimal("2600"))
+        self.estimate.refresh_from_db()
+        self.assertEqual(self.estimate.summary_snapshot, original)
+        response = self.client.post(self.save_url, data=json.dumps({
+            "reduction_percent": "20", "russia_delivery": "500",
+            "revision": economy_revision(self.estimate), "include_display": True,
+        }), content_type="application/json", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Decimal(response.json()["economy"]["profit"]), Decimal("2600"))
+        self.assertEqual(Decimal(response.json()["total"]["rrp_total"]), Decimal("8000"))
+        self.assertFalse(response.json()["full_refresh_required"])
 
     def test_missing_old_conditions_version_is_not_a_financial_block(self):
         self.estimate.summary_snapshot.pop("conditions_fingerprint", None)

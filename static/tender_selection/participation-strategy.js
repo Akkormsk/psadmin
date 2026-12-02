@@ -7,7 +7,7 @@
   const formatMoney=v=>v===null||v===undefined?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v))+' ₽';
   const formatPct=v=>v===null||v===undefined?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(v))+'%';
   let dirty=false,refreshing=false,saving=false,valid=true,timer,controller,refreshController,version=0;
-  const status=(form,text)=>{const el=form?.querySelector('[data-strategy-status]');if(el)el.textContent=text};
+  const status=(form,text='')=>{const el=form?.querySelector('[data-strategy-status]');if(el){el.textContent=text;el.hidden=!text}};
   const number=form=>form.querySelector('[data-strategy-number]');
   const applyButton=form=>form?.querySelector('[data-strategy-apply]');
   const productDraft=()=>!!document.querySelector('#ts-panel-products [data-economy-actions]:not([hidden])');
@@ -54,22 +54,17 @@
     controller?.abort();const request=new AbortController();controller=request;
     const d=number(form).value;
     try{
-      const url=new URL(form.dataset.previewUrl,location.origin);url.searchParams.set('reduction_percent',d);url.searchParams.set('russia_delivery',form.dataset.delivery);
+      const url=new URL(form.dataset.previewUrl,location.origin);url.searchParams.set('reduction_percent',d);url.searchParams.set('russia_delivery',form.dataset.delivery);url.searchParams.set('scenario_only','1');url.searchParams.set('revision',form.dataset.revision);
       let response=await fetch(url,{cache:'no-store',signal:request.signal});
       let payload=await response.json();
       if(!response.ok||payload.error)throw Error(payload.error||'Не удалось проверить сценарий.');
-      if(payload.full_refresh_required){
-        const fallback=new URL(location.href);fallback.searchParams.set('analysis_snapshot','1');fallback.searchParams.set('economy_preview','1');fallback.searchParams.set('strategy_preview','1');fallback.searchParams.set('reduction',d);fallback.searchParams.set('delivery',form.dataset.delivery);
-        response=await fetch(fallback,{cache:'no-store',signal:request.signal});payload=await response.json();
-        if(!response.ok||payload.error)throw Error(payload.error||'Не удалось проверить сценарий.');
-      }
       if(controller!==request||form!==preview()||dirty)return;
       const e=payload.economy;
       if(!e||!e.complete||e.revision!==form.dataset.revision){markDirty();return;}
       for(const key of ['offer','profit','roi'])form.querySelector('[data-strategy-value="'+key+'"]').textContent=key==='roi'?formatPct(e[key]):formatMoney(e[key]);
       const permitted=Number(e.offer)>0&&Number(e.offer)<=Number(form.dataset.maxOffer);
       valid=permitted;toggleApply(form,permitted);
-      status(form,permitted?'Предпросмотр · расчёт не изменён.':'Цена вне допустимых границ.');
+      status(form,permitted?'':'Цена вне допустимых границ.');
     }catch(error){if(error.name!=='AbortError'&&controller===request){valid=false;toggleApply(form,false);status(form,error.message);}}
   }
   function schedule(form,value){
@@ -79,9 +74,8 @@
     clearPreview();valid=false;toggleApply(form,false);
     if(!input.validity.valid||input.value===''){for(const el of form.querySelectorAll('[data-strategy-value]'))el.textContent='—';status(form,'Проверьте значение снижения.');return;}
     if(slider)slider.value=input.value;
-    setMarker(form);status(form,'Пересчёт…');
-    for(const el of form.querySelectorAll('[data-strategy-value]'))el.textContent='—';
-    timer=setTimeout(()=>run(form),160);
+    setMarker(form);status(form);
+    timer=setTimeout(()=>run(form),50);
   }
   panel.addEventListener('input',event=>{
     const form=event.target.closest('[data-strategy-preview]');
@@ -98,15 +92,31 @@
     if(productDraft()){status(form,'Сохраните или отмените изменения экономики в Товарах.');return;}
     saving=true;toggleApply(form,false);status(form,'Сохранение…');
     try{
-      const response=await fetch(form.dataset.saveUrl,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify({reduction_percent:number(form).value,russia_delivery:form.dataset.delivery,revision:form.dataset.revision})});
+      const response=await fetch(form.dataset.saveUrl,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.querySelector('[name=csrfmiddlewaretoken]').value},body:JSON.stringify({reduction_percent:number(form).value,russia_delivery:form.dataset.delivery,revision:form.dataset.revision,include_display:true})});
       const data=await response.json();if(!response.ok||data.error)throw Error(data.error||'Не удалось применить сценарий.');
-      document.dispatchEvent(new CustomEvent('ps-product-economy-saved',{detail:data.summary}));
-      if(typeof window.tsRefreshProductSnapshot==='function')await window.tsRefreshProductSnapshot();
-      markDirty();
+      const saved=data.economy;
+      if(!saved?.complete){markDirty();if(typeof window.tsRefreshProductSnapshot==='function')await window.tsRefreshProductSnapshot();return;}
+      form.dataset.revision=data.revision;form.dataset.plan=data.reduction_percent;
+      const label=form.querySelector('[data-strategy-plan-label]');if(label)label.textContent='План: '+formatPct(data.reduction_percent);
+      const lower=Number(form.dataset.lower),x=30+540*(Number(data.reduction_percent)-lower)/(100-lower);
+      const marker=form.querySelector('[data-strategy-plan-marker]');
+      if(marker){marker.setAttribute('x1',x);marker.setAttribute('x2',x);marker.removeAttribute('visibility');const title=marker.querySelector('title');if(title)title.textContent='Сохранённый план '+formatPct(data.reduction_percent);}
+      for(const key of ['offer','profit','roi'])form.querySelector('[data-strategy-value="'+key+'"]').textContent=key==='roi'?formatPct(saved[key]):formatMoney(saved[key]);
+      const row=current()?.querySelector('[data-strategy-plan-row]');
+      if(row&&row.cells.length===5){
+        row.cells[1].textContent=formatPct(data.reduction_percent);row.cells[2].textContent=formatMoney(saved.offer);row.cells[3].textContent=formatMoney(saved.profit);row.cells[4].textContent=formatPct(saved.roi);
+        const pick=row.querySelector('[data-strategy-pick]');if(pick)pick.dataset.strategyPick=data.reduction_percent;
+        const good=Number(form.dataset.good),thin=Number(form.dataset.thin),roi=Number(saved.roi);
+        row.cells[4].className='ts-strategy-roi--'+(roi>=good?'good':roi>=thin?'thin':Number(saved.profit)<0?'loss':'below');
+      }
+      document.dispatchEvent(new CustomEvent('ps-strategy-plan-saved',{detail:data}));
+      if(data.full_refresh_required&&typeof window.tsRefreshProductSnapshot==='function')await window.tsRefreshProductSnapshot();
+      status(form);
     }catch(error){status(form,error.message);}
     finally{saving=false;if(dirty)refresh();else toggleApply(form,valid);}
   });
-  for(const event of ['ps-manual-price-saved','ps-product-economy-saved','ps-product-calculation-saved','ps-card-snapshot'])document.addEventListener(event,markDirty);
+  for(const event of ['ps-manual-price-saved','ps-product-economy-saved','ps-product-calculation-saved'])document.addEventListener(event,markDirty);
+  document.addEventListener('ps-card-snapshot',()=>{if(!saving)markDirty()});
   new MutationObserver(()=>{if(!panel.hidden)refresh();}).observe(panel,{attributes:true,attributeFilter:['hidden']});
   const risk=panel.querySelector('#ts-risk-block');if(risk)new MutationObserver(riskStatus).observe(risk,{childList:true,subtree:true});
 })();

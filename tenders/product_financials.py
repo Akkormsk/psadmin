@@ -132,6 +132,7 @@ def compact_financial_preview(user, tender, estimate, lines, calculated, summary
     economy['results_html'] = economy_results_html(economy)
     return {
         'lines': rows,
+        'total': {**totals, 'nmck_unit': None, 'rrp_unit': None, 'purchase_unit': None, 'profit_unit': None},
         'full_refresh_required': full_refresh_required,
         'economy': economy,
     }

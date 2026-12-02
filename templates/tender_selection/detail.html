@@ -260,7 +260,7 @@
     <div class="ts-tab-panel" id="ts-panel-results" role="tabpanel" aria-labelledby="ts-tab-results" tabindex="0" hidden>
   {% if pushed_estimate_id or is_archived %}
   <details class="panel panel--separated" {% if active_stage == "calculation" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Расчёт</h2><span class="ts-stage-summary">{% if calc_verdict %}{% if calc_verdict.requires_review %}<span class="ts-summary-pill ts-summary-pill--warning">Требует проверки</span>{% else %}<span class="ts-summary-pill ts-summary-pill--positive">Готов</span>{% endif %}<span class="ts-summary-value">Прибыль {{ calc_verdict.net_profit|floatformat:0|group_number }} ₽</span><span class="ts-summary-pill ts-summary-pill--roi">ROI {{ calc_verdict.roi|group_number }}%</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">Расчёт не завершён</span>{% endif %}</span></summary>
+    <summary class="panel-header"><h2 class="panel-title">Расчёт</h2><span class="ts-stage-summary" data-plan-result-summary>{% if calc_verdict %}{% if calc_verdict.requires_review %}<span class="ts-summary-pill ts-summary-pill--warning">Требует проверки</span>{% else %}<span class="ts-summary-pill ts-summary-pill--positive">Готов</span>{% endif %}<span class="ts-summary-value">Прибыль {{ calc_verdict.net_profit|floatformat:0|group_number }} ₽</span><span class="ts-summary-pill ts-summary-pill--roi">ROI {{ calc_verdict.roi|group_number }}%</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">Расчёт не завершён</span>{% endif %}</span></summary>
     <a href="#tender-economy" class="button-secondary">К экономике тендера</a>
     <a href="#participation-strategy" class="ts-quiet">Ориентиры для торгов ↗</a>
 
@@ -631,7 +631,6 @@
   .ts-stats-lead { margin: 0 0 8px; font-size: 14px; line-height: 1.55; }
   .ts-stats-suggest { margin: 0 0 12px; font-size: 13px; color: var(--ink-2); }
   .ts-stats-details { margin: 8px 0; }
-  .ts-stats-details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
   .ts-stats-table { font-size: 12px; margin-top: 10px; }
   .ts-stats-table td { vertical-align: top; }
   .ts-risk-workspace { max-width:64rem; margin-inline:auto; }
@@ -667,16 +666,15 @@
   .ts-risk-detail dt { color:var(--ink-3); font-size:12px; }
   .ts-risk-detail dd { margin:2px 0 0; white-space:pre-wrap; }
   .ts-risk-conclusion { padding:12px 0; border-bottom:1px solid var(--separator); font-size:13px; }
-  .ts-risk-conclusion summary { cursor:pointer; font-weight:600; }
   .ts-risk-narrative { margin:8px 0; font-size:13px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
   .ts-risk-footer { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin:12px 0 0; flex-wrap:wrap; }
   .ts-risk-panel[open] > .panel-header [data-card-refresh="risk-summary"] { display:none; }
   @media(max-width:640px) { .ts-risk-overview { grid-template-columns:1fr; gap:10px; } .ts-risk-row-head { grid-template-columns:minmax(0,1fr) auto 12px; gap:5px 8px; } .ts-risk-fact { grid-column:1/-1; grid-row:2; } .ts-risk-chip { grid-column:2; grid-row:1; } .ts-risk-chevron { grid-column:3; grid-row:1; } .ts-dl > div { grid-template-columns:1fr; gap:2px; } .ts-stage-summary { margin-left:22px; justify-content:flex-start; text-align:left; } .tender-saved-bid { align-items:flex-start; } }
 </style>
-<script src="{% static 'tender_selection/tabs.js' %}?v=20261119-route-blocks" defer></script>
+<script src="{% static 'tender_selection/tabs.js' %}?v=20261202-4" defer></script>
 <script src="{% static 'tender_selection/product-editing.js' %}?v=20261201-economy-1" defer></script>
-<script src="{% static 'tender_selection/economy.js' %}?v=20261201-1" defer></script>
-<script src="{% static 'tender_selection/participation-strategy.js' %}?v=20261202-3" defer></script>
+<script src="{% static 'tender_selection/economy.js' %}?v=20261202-4" defer></script>
+<script src="{% static 'tender_selection/participation-strategy.js' %}?v=20261202-4" defer></script>
 <script src="{% static 'tender_selection/products.js' %}?v=20261119-route-blocks" defer></script>
 {# Working routes are rendered by the server; do not mount the legacy estimate editor. #}
 <script>

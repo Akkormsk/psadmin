@@ -44,7 +44,7 @@
     {% endif %}
     {% endwith %}
     <p class="ts-stats-suggest">Ориентир для нового расчёта: <strong>{{ price_stats.suggested_reduction }}%</strong>{% if price_stats.suggested_reduction != price_stats.median %} <span class="ts-sub">(с учётом настроенных границ)</span>{% endif %}.</p>
-    <details class="ts-stats-details">
+    <details class="disclosure ts-stats-details">
       <summary>Похожие закупки ({{ price_stats.displayed_count }} из {{ price_stats.count }})</summary>
       <div class="table-wrapper"><table class="table ts-stats-table">
         <thead><tr><th>Закупка</th><th>Регион</th><th>НМЦК</th><th>Итог</th><th>Снижение</th><th>Участники</th><th>Дата</th></tr></thead>

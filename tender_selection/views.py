@@ -1846,7 +1846,9 @@ def preview_tender_economy_action(request, pk):
     try:
         result = preview_tender_economy(request.user, pk,
                                         request.GET["reduction_percent"],
-                                        request.GET["russia_delivery"])
+                                        request.GET["russia_delivery"],
+                                        scenario_only=request.GET.get("scenario_only") == "1",
+                                        revision=request.GET.get("revision"))
     except (ValueError, TypeError, KeyError) as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     return JsonResponse(result)
@@ -1860,7 +1862,7 @@ def save_tender_economy_action(request, pk):
     try:
         data = json.loads(request.body)
         result = save_tender_economy(request.user, pk, data["reduction_percent"], data["russia_delivery"],
-                                     revision=data["revision"])
+                                     revision=data["revision"], include_display=data.get("include_display") is True)
     except (ValueError, TypeError, KeyError) as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     return JsonResponse(result)

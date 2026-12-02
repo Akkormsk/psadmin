@@ -281,19 +281,20 @@ def economy_revision(estimate):
     return f"{estimate.pk}:{estimate.updated_at.isoformat()}" if estimate is not None else "new"
 
 
-@transaction.atomic
-def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery):
+def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, scenario_only=False, revision=None):
     from tender_selection.models import Tender
     from .models import TenderSettings
     if not user.is_superuser:
         raise EstimateActionError("Недостаточно прав.")
     reduction, delivery = economy_inputs(reduction_percent, russia_delivery)
-    tender = Tender.objects.select_for_update().filter(pk=tender_id).first()
+    tender = Tender.objects.filter(pk=tender_id).first()
     if tender is None:
         raise EstimateActionError("Тендер не найден.")
     estimate = tender.estimates.order_by("-updated_at", "-pk").first()
     if not economy_editable(user, tender, estimate):
         raise EstimateActionError("Экономика этого расчёта недоступна для изменения.")
+    if scenario_only and (estimate is None or revision != economy_revision(estimate)):
+        raise EstimateActionError("Расчёт изменился. Обновите карточку.")
     if estimate is None:
         lines = []
         vat_rate = (TenderSettings.objects.first() or TenderSettings()).vat_rate
@@ -305,8 +306,21 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery):
                                            "requirements"))
         vat_rate = estimate.vat_rate_snapshot
         from .input_freshness import estimate_input_status
-        freshness = estimate_input_status(estimate)["financial_state"]
+        freshness = estimate_input_status(estimate, financial_only=scenario_only)["financial_state"]
     calculated, summary = calculate_tender(lines, reduction, delivery, vat_rate)
+    if scenario_only:
+        # No product presentation, rendered HTML, market/risk reads or lock.
+        from .services import route_cost_complete
+        complete = bool(lines and freshness == "current" and all(
+            row["quantity"] > 0 and route_cost_complete(row) and
+            (values["nmck_total"] is None or row["nmck_unit"] > 0 or
+             (row.get("requirements") or {}).get("card_edit", {}).get("nmck_known"))
+            for row, values in zip(lines, calculated)
+        ) and all(not group["is_incomplete"] for group in summary.get("groups", {}).values()))
+        return {"economy": {"complete": complete, "revision": economy_revision(estimate),
+                            "offer": summary["rrp_total"],
+                            "profit": summary["net_profit"] if complete else None,
+                            "roi": summary["roi"] if complete and summary["all_expenses"] else None}}
     from .product_financials import compact_financial_preview
     preview = compact_financial_preview(
         user, tender, estimate, lines, calculated, summary, freshness,
@@ -321,7 +335,7 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery):
 
 
 @transaction.atomic
-def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, revision=None):
+def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, revision=None, include_display=False):
     from tender_selection.models import Tender
     from tender_selection.services import create_tender_estimate
     from .models import TenderSettings
@@ -339,9 +353,9 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     if estimate is None:
         estimate = TenderEstimate.objects.get(pk=create_tender_estimate(user, tender.pk)["estimate_id"])
         estimate.vat_rate_snapshot = (TenderSettings.objects.first() or TenderSettings()).vat_rate
-    lines = list(estimate.lines.values("name", "quantity", "nmck_unit", "material_unit", "application_unit",
+    lines = list(estimate.lines.values("id", "commercial_item_id", "component_id", "name", "quantity", "nmck_unit", "material_unit", "application_unit",
                                       "logistics_unit", "group_key", "requirements"))
-    _, summary = calculate_tender(lines, reduction, delivery, estimate.vat_rate_snapshot)
+    calculated, summary = calculate_tender(lines, reduction, delivery, estimate.vat_rate_snapshot)
     old = estimate.summary_snapshot or {}
     estimate.summary_snapshot = {**old, **{key: value if key == "groups" else str(value) for key, value in summary.items()}}
     if "groups" not in summary:
@@ -350,6 +364,13 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     estimate.reduction_percent = reduction
     estimate.russia_delivery = delivery
     estimate.save(update_fields=["reduction_percent", "russia_delivery", "vat_rate_snapshot", "summary_snapshot", "updated_at"])
-    return {"saved": True, "estimate_id": estimate.pk, "revision": economy_revision(estimate),
+    result = {"saved": True, "estimate_id": estimate.pk, "revision": economy_revision(estimate),
             "reduction_percent": str(reduction), "russia_delivery": str(delivery),
             "summary": {key: str(value) if key != "groups" else value for key, value in summary.items()}}
+    if include_display:
+        from .product_financials import compact_financial_preview
+        from .input_freshness import estimate_input_status
+        freshness = estimate_input_status(estimate, financial_only=True)["financial_state"]
+        result.update(compact_financial_preview(user, tender, estimate, lines, calculated, summary,
+            freshness, tender.max_price, reduction, delivery, estimate.vat_rate_snapshot))
+    return result
