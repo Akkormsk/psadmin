@@ -43,18 +43,40 @@
       badge.textContent = label;
       container.replaceChildren(badge);
     }
+    function updateResultEconomy(e) {
+      var table = workspace.querySelector('[data-results-live]');
+      if (!table || !e) return;
+      var known = e.actual_price !== null && e.actual_price !== undefined && e.actual_price !== '';
+      var complete = known && e.complete;
+      function val(x) { return x === null || x === undefined || x === '' || x === 'None' ? null : Number(x); }
+      var money = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:2});
+      var pct = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
+      table.querySelectorAll('[data-result-current]').forEach(function (cell) {
+        var key=cell.dataset.resultCurrent, value=val(e[key]);
+        if ((key==='offer' && !known) || (!complete && ['purchase','vat','expenses','profit','roi'].includes(key))) value=null;
+        cell.textContent = value === null || !Number.isFinite(value) ? '—' : (key==='roi' ? pct.format(value)+'%' : money.format(value)+' ₽');
+      });
+      var oldProfit=val(table.dataset.planProfit), profit=complete?val(e.profit):null;
+      var delta=oldProfit===null || profit===null ? null : profit-oldProfit;
+      var row=workspace.querySelector('[data-result-delta-row]'), target=workspace.querySelector('[data-result-delta]');
+      if(row&&target){row.hidden=delta===null;target.textContent=delta===null?'—':money.format(delta)+' ₽';target.className=delta===null?'':delta<0?'ts-risk-ink--high':delta>0?'ts-risk-ink--low':'';}
+      var close=workspace.querySelector('[data-result-complete]'), note=workspace.querySelector('[data-result-incomplete]');
+      if(close)close.hidden=!complete;if(note)note.hidden=!!complete;
+    }
+    document.addEventListener('ps-manual-price-saved', function(event) {
+      if (!event.detail?.full_refresh_required) updateResultEconomy(event.detail?.display);
+    });
+    document.addEventListener('ps-card-snapshot', function(event) {
+      var data=event.detail?.document?.querySelector('#ts-result-finance-data');
+      if(data){try{updateResultEconomy(JSON.parse(data.textContent));}catch(error){}}
+    });
     document.addEventListener('ps-strategy-plan-saved', function (event) {
       var data=event.detail, e=data.economy;
       if(!e||!e.complete||data.actual_result)return;
       var fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
       var container=workspace.querySelector('[data-card-refresh="tab-badge-results"]');
       if(container){var badge=container.querySelector('.ts-tab-badge');if(badge){badge.textContent='ROI '+fmt.format(Number(e.roi))+'%';badge.className='ts-tab-badge ts-tab-badge--'+(data.roi_state||'neutral');}}
-      var panel=workspace.querySelector('#ts-panel-results [data-plan-result-summary]');
-      if(panel){
-        var profit=panel.querySelector('.ts-summary-value'),roi=panel.querySelector('.ts-summary-pill--roi');
-        if(profit)profit.textContent='Прибыль '+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0}).format(Number(e.profit))+' ₽';
-        if(roi)roi.textContent='ROI '+fmt.format(Number(e.roi))+'%';
-      }
+
     });
     document.addEventListener('ps-product-economy-saved', function () {
       resultNotice('Расчёт обновлён');

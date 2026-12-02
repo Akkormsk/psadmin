@@ -1,5 +1,6 @@
 {% load tender_selection_extras %}
 <div data-analysis-result="{{ tender.pk }}" data-analysis-revision="{{ analysis_status.revision }}">
+    {% if results.finance_update %}{{ results.finance_update|json_script:"ts-result-finance-data" }}{% endif %}
     {% if product_calculation %}{{ product_calculation|json_script:"ts-product-calculation-data" }}{% endif %}
     <div id="tender-items"></div>
     {% if document_proposal_groups %}

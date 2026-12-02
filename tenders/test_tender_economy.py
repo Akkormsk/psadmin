@@ -212,8 +212,10 @@ class TenderEconomyTests(TestCase):
             result = self.snapshot(economy_preview="1", reduction="20", delivery="500")
             self.assertEqual(result.status_code, 200)
             self.assertTrue(result.context["tender_economy"]["editable"])
-            self.assertEqual(result.context["product_finance_totals"]["rrp_total"], Decimal("8000"))
-            self.assertEqual(result.context["tender_economy"]["profit"], Decimal("2600"))
+            expected_offer = Decimal("6234.56") if outcome == Tender.OUTCOME_WON else Decimal("8000")
+            expected_profit = Decimal("922.83") if outcome == Tender.OUTCOME_WON else Decimal("2600")
+            self.assertEqual(result.context["product_finance_totals"]["rrp_total"], expected_offer)
+            self.assertEqual(result.context["tender_economy"]["profit"], expected_profit)
             self.estimate.refresh_from_db()
             self.assertEqual(self.estimate.reduction_percent, before)
             result = self.client.post(self.save_url, {"reduction_percent":"20", "russia_delivery":"500",
@@ -226,7 +228,45 @@ class TenderEconomyTests(TestCase):
             self.assertEqual(self.tender.bid_price, Decimal("6400"))
             self.estimate.refresh_from_db()
             self.assertEqual(self.estimate.status, TenderEstimate.Status.FINALIZED)
-            self.assertEqual(self.snapshot().context["tender_economy"]["profit"], Decimal("2600"))
+            self.assertEqual(self.snapshot().context["tender_economy"]["profit"], expected_profit)
+
+    def test_result_lifecycle_keeps_plan_and_confirms_fact_in_history(self):
+        from tender_selection.models import TenderHistory
+        from tender_selection.results import save_result_comment, complete_tender_result
+        from .estimate_actions import set_tender_estimate_status, save_tender_economy
+        set_tender_estimate_status(self.user, self.estimate.pk, Tender.OUTCOME_PENDING)
+        history = TenderHistory.objects.get(tender=self.tender)
+        plan = deepcopy(history.participation_snapshot)
+        self.assertTrue(plan["complete"])
+        self.assertEqual(Decimal(plan["offer"]), Decimal("7000"))
+        self.tender.refresh_from_db()
+        self.tender.outcome_status = Tender.OUTCOME_WON
+        self.tender.contract_price = Decimal("8000")
+        self.tender.contract_reduction_percent = Decimal("20")
+        self.tender.save(update_fields=["outcome_status", "contract_price", "contract_reduction_percent"])
+        save_tender_economy(self.user, self.tender.pk, "99", "500")
+        self.estimate.refresh_from_db()
+        self.assertEqual(self.estimate.reduction_percent, Decimal("30"))
+        response = self.snapshot(full_card="1")
+        self.assertContains(response, "Экономика контракта")
+        self.assertEqual(response.context["tender_economy"]["offer"], Decimal("8000"))
+        self.assertEqual(response.context["tender_economy"]["profit"], Decimal("2600"))
+        save_result_comment(self.user, self.tender.pk, "Новая цена доставки")
+        close_url = reverse("tender_selection:complete_tender_result", args=[self.tender.pk])
+        self.client.post(close_url, {}, secure=True)
+        history.refresh_from_db()
+        self.assertFalse(history.completion_snapshot)
+        complete_tender_result(self.user, self.tender.pk)
+        history.refresh_from_db()
+        self.tender.refresh_from_db()
+        self.assertEqual(history.participation_snapshot, plan)
+        self.assertEqual(Decimal(history.completion_snapshot["profit"]), Decimal("2600"))
+        self.assertEqual(history.result_comment, "Новая цена доставки")
+        self.assertEqual(self.tender.status, Tender.DISMISSED)
+        final = deepcopy(history.completion_snapshot)
+        complete_tender_result(self.user, self.tender.pk)
+        history.refresh_from_db()
+        self.assertEqual(history.completion_snapshot, final)
 
     def test_assistant_uses_same_save_and_invalid_values_rejected(self):
         from .assistant_tools import execute_tool

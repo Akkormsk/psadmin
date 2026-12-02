@@ -57,7 +57,7 @@
       });
     }
   }
-  function updateRrpInfo(reduction){const note=root.querySelector('[data-rrp-info]');if(note)note.title='Плановое снижение '+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(reduction))+'%';}
+  function updateRrpInfo(reduction){const note=root.querySelector('[data-rrp-info]');if(note)note.title=root.querySelector('#ts-economy-reduction[type=hidden]')?'По цене торгов, если она известна':'Плановое снижение '+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(reduction))+'%';}
   function applyEconomy(display) {
     if(!display)return;
     for(const [key,value] of Object.entries({offer:display.offer,purchase:display.purchase,vat:display.vat,expenses:display.expenses})){
