@@ -92,24 +92,43 @@ class TenderEconomyTests(TestCase):
         self.assertFalse(result.context["strategy"]["complete"])
         self.assertNotContains(result, "data-strategy-slider")
 
-    def test_stale_conditions_explain_strategy_block_and_keep_saved_profit(self):
+    def test_changed_conditions_warn_without_blocking_working_economy(self):
         from .input_freshness import estimate_input_status
-        old = deepcopy(self.estimate.summary_snapshot)
         self.estimate.summary_snapshot["conditions_fingerprint"] = "old-conditions"
         self.estimate.save(update_fields=["summary_snapshot"])
-        self.assertEqual(estimate_input_status(self.estimate)["state"], "stale")
+        status = estimate_input_status(self.estimate)
+        self.assertEqual(status["state"], "stale")
+        self.assertEqual(status["financial_state"], "current")
         result = self.snapshot(full_card="1")
-        self.assertContains(result, "Стратегия пока недоступна")
         self.assertContains(result, "Изменились условия закупки после сохранения расчёта.")
-        self.assertNotContains(result, "data-strategy-slider")
-        self.assertIsNone(result.context["tender_economy"]["profit"])
-        self.assertEqual(result.context["product_finance_totals"]["saved_profit"], Decimal("2500"))
-        self.assertContains(result, "По сохранённому расчёту")
+        self.assertContains(result, "data-strategy-slider")
+        self.assertTrue(result.context["strategy"]["complete"])
+        self.assertEqual(result.context["product_finance_totals"]["profit"], Decimal("2500"))
+        self.assertEqual(result.context["tender_economy"]["profit"], Decimal("2150"))
+        preview = self.client.get(reverse("tender_selection:preview_tender_economy", args=[self.tender.pk]),
+                                  {"reduction_percent": "20", "russia_delivery": "500"}, secure=True)
+        self.assertEqual(Decimal(preview.json()["economy"]["profit"]), Decimal("2600"))
         self.estimate.refresh_from_db()
         self.assertEqual(self.estimate.summary_snapshot["conditions_fingerprint"], "old-conditions")
-        self.estimate.summary_snapshot = old
+
+    def test_missing_old_conditions_version_is_not_a_financial_block(self):
+        self.estimate.summary_snapshot.pop("conditions_fingerprint", None)
         self.estimate.save(update_fields=["summary_snapshot"])
-        self.assertTrue(self.snapshot(full_card="1").context["strategy"]["complete"])
+        result = self.snapshot(full_card="1")
+        self.assertTrue(result.context["strategy"]["complete"])
+        self.assertContains(result, "data-strategy-slider")
+
+    def test_changed_batch_quantity_still_blocks_working_economy(self):
+        from .input_freshness import estimate_input_status
+        line = self.estimate.lines.get()
+        good = line.commercial_item
+        good.quantity += 1
+        good.save(update_fields=["quantity"])
+        status = estimate_input_status(self.estimate)
+        self.assertEqual(status["financial_state"], "stale")
+        result = self.snapshot(full_card="1")
+        self.assertFalse(result.context["strategy"]["complete"])
+        self.assertNotContains(result, "data-strategy-slider")
 
     def test_market_strategy_maps_official_price_to_working_base(self):
         from tender_selection.participation_strategy import strategy_for

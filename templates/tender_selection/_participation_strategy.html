@@ -12,6 +12,7 @@
     </div>
 
       {% if price_stats %}<p class="ts-strategy-message">{{ strategy.message }}</p>{% endif %}
+      {% if strategy.input_warning %}<p class="ts-sub">Расчёт по сохранённым ценам. Уточнения ТЗ и условий проверьте в <a href="#ts-panel-products">товарах</a>.</p>{% endif %}
       {% if strategy.corrected %}<p class="ts-warn">Официальная НМЦК {{ strategy.nmck|rub_precise }}, рабочая {{ strategy.base|rub_precise }}. Шкала и сценарии — снижение от рабочей цены; рынок переведён через цену предложения.</p>{% elif strategy.nmck is None %}<p class="ts-sub">Официальная НМЦК неизвестна; рыночный диапазон не сопоставляется с рабочей ценой.</p>{% endif %}
       <div class="ts-strategy-scenario" data-strategy-preview data-preview-url="{% url 'tender_selection:preview_tender_economy' tender.pk %}" data-save-url="{% url 'tender_selection:save_tender_economy' tender.pk %}" data-revision="{{ strategy.revision }}" data-delivery="{{ strategy.delivery|floatformat:'2u' }}" data-lower="{{ strategy.lower|floatformat:'2u' }}" data-plan="{{ strategy.plan.discount|floatformat:'2u' }}" data-max-offer="{{ strategy.max_offer|floatformat:'2u' }}">
         {% csrf_token %}

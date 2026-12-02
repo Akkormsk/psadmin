@@ -177,6 +177,16 @@ class ProductEditingTests(TestCase):
         self.save(state)
         self.assertTrue(self.tender.estimates.latest('pk').lines.get().requirements['card_edit']['known'])
 
+    def test_saved_price_batch_does_not_depend_on_route_hash(self):
+        from .product_editing import _route_price_matches_batch
+        route = {"known": True, "basis": "old-hash", "price_quantity": "100", "price_unit": "шт",
+                 "requirements": {"production": {"costs": [{"step_id": 1, "amount_total": "3000"}]}}}
+        self.assertTrue(_route_price_matches_batch(route, Decimal("100"), "шт"))
+        self.assertFalse(_route_price_matches_batch(route, Decimal("101"), "шт"))
+        self.assertFalse(_route_price_matches_batch(route, Decimal("100"), "компл"))
+        route["known"] = False
+        self.assertFalse(_route_price_matches_batch(route, Decimal("100"), "шт"))
+
     def test_saved_route_price_survives_manual_switch(self):
         from .models import TenderEstimate, TenderLine
         original = TenderEstimate.objects.create(tender=self.tender, owner=self.user, tender_number='x', name='Original')

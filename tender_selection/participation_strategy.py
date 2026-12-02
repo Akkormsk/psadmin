@@ -32,7 +32,7 @@ def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False, inp
               "reason": "Заполните себестоимость всех товаров во вкладке «Товары»."}
     if not economy.get("complete"):
         status = input_status or {}
-        if status.get("state") in {"stale", "unknown"}:
+        if status.get("financial_state", status.get("state")) in {"stale", "unknown"}:
             result["reason"] = "Сохранённый расчёт требует проверки актуальности."
             result["conditions_reason"] = status.get("conditions_reason")
             result["input_issues"] = [line for line in status.get("lines", []) if line.get("reason")]
@@ -140,7 +140,7 @@ def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False, inp
             message = "Рыночная цена вне доступного диапазона рабочей НМЦК."
     else:
         message = "Рыночного ориентира пока нет. Используйте финансовые границы."
-    result.update(complete=True, reason="", base=base, nmck=nmck, corrected=nmck is not None and base != nmck,
+    result.update(complete=True, reason="", input_warning=(input_status or {}).get("state") in {"stale", "unknown"}, base=base, nmck=nmck, corrected=nmck is not None and base != nmck,
                   good=good, thin=thin, lower=lower, max_offer=max_offer, delivery=delivery,
                   revision=economy.get("revision"), editable=bool(economy.get("editable") and not economy.get("new_estimate")),
                   plan=planned, initial=initial, target=target, floor=limit, zero=zero,

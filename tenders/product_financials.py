@@ -178,7 +178,7 @@ def present_product_financials(items, groups, workspace, estimate, notification_
             by_component[line['component_id']].append(pair)
         if line.get('group_key'):
             by_group[line['group_key']].append(pair)
-    freshness = workspace['input_status']['state']
+    freshness = workspace['input_status'].get('financial_state', workspace['input_status']['state'])
     covered = set()
     for item in items:
         component_matches = [pair for child in item.get('components_detail', [])

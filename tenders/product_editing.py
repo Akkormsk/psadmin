@@ -226,6 +226,32 @@ def _remember(obj, row, user):
     obj.provenance = previous
 
 
+def _route_price_matches_batch(route, quantity, unit, previous=None):
+    """Saved route prices belong to the working batch, not a requirement hash."""
+    if not route.get('known') or quantity is None or quantity <= 0:
+        return False
+    production = (route.get('requirements') or {}).get('production') or {}
+    priced_quantity = route.get('price_quantity', production.get('quantity'))
+    priced_unit = route.get('price_unit')
+    if priced_quantity is None and previous is not None:
+        old_edit = (previous.requirements or {}).get('card_edit') or {}
+        if old_edit.get('mode') != 'manual' and (not old_edit or old_edit.get('known')):
+            priced_quantity = previous.quantity
+            priced_unit = previous.requirements.get('source_unit', unit)
+    try:
+        same_quantity = priced_quantity is not None and Decimal(str(priced_quantity)) == quantity
+    except (ValueError, ArithmeticError, TypeError):
+        same_quantity = False
+    return same_quantity and (priced_unit is None or str(priced_unit).strip().casefold() == str(unit).strip().casefold())
+
+
+def _remember_price_batch(route, quantity, unit):
+    if quantity is not None:
+        route['price_quantity'] = str(quantity)
+        route['price_unit'] = unit
+    return route
+
+
 def _route_price(good, previous, unchanged):
     stored = (good.provenance or {}).get('card_edit', {}).get('route_price')
     if stored:
@@ -241,7 +267,8 @@ def _route_price(good, previous, unchanged):
         complete = _cost_complete({'name': previous.name, 'quantity': previous.quantity, 'requirements': previous.requirements, **old_values})
         return {'values': {field: str(getattr(previous, field + '_unit')) for field in COST_FIELDS},
                 'known': complete,
-                'basis': input_basis(good) if unchanged and previous.quantity == (good.quantity or 0) and previous.requirements.get('source_unit', good.unit) == good.unit else None,
+                'basis': input_basis(good) if unchanged else None,
+                'price_quantity': str(previous.quantity), 'price_unit': previous.requirements.get('source_unit', good.unit),
                 'requirements': deepcopy(previous.requirements)}
     return {'values': {}, 'known': False, 'basis': None, 'requirements': {}}
 
@@ -359,9 +386,10 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
                                 'known': bool(old and _cost_complete({'name': old.name, 'quantity': old.quantity,
                                     'requirements': old.requirements, **{field + '_unit': getattr(old, field + '_unit') for field in COST_FIELDS}})),
                                 'basis': basis if old_component_basis.get(component.pk) == basis else None,
+                                'price_quantity': str(old.quantity) if old else None, 'price_unit': old.requirements.get('source_unit', component.unit) if old else None,
                                 'requirements': deepcopy(old.requirements) if old else {}}
             if route_updates and f'component-{component.pk}' in route_updates:
-                stored_route = {**route_updates[f'component-{component.pk}'], 'basis': basis}
+                stored_route = _remember_price_batch({**route_updates[f'component-{component.pk}'], 'basis': basis}, component.effective_quantity, component.unit)
             component.provenance['card_edit']['route_price'] = stored_route
             component.save(update_fields=['provenance'])
             component_ids.append(component.pk)
@@ -384,6 +412,7 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
         if route_updates and f'good-{good.pk}' in route_updates:
             route = route_updates[f'good-{good.pk}']
             route['basis'] = input_basis(good)
+            _remember_price_batch(route, good.quantity, good.unit)
         good.provenance['card_edit']['route_price'] = route
         good.save(update_fields=['provenance'])
         if not unchanged:
@@ -428,10 +457,9 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
                 manual = edit['mode'] == 'manual'
                 values = manual_values({**edit['manual'], 'cost_entry': edit.get('cost_entry', 'parts')}) if manual else {
                     field: _number(component_route['values'].get(field), optional=True) for field in COST_FIELDS}
-                known = any(value is not None for value in values.values()) if manual else bool(
-                    component_route['known'] and component_route['basis'] == component_basis(component))
-                known = known and good.quantity is not None and component.parent_id is None
                 old = _matching_line(old_lines, component=component, source_id=component.source_item_id)
+                known = any(value is not None for value in values.values()) if manual else _route_price_matches_batch(component_route, component.effective_quantity, component.unit, old)
+                known = known and good.quantity is not None and component.parent_id is None
                 requirements = deepcopy(component_route.get('requirements') or (old.requirements if old else {}))
                 requirements.update(source_item_id=component.source_item_id, source_unit=component.unit,
                     source_requirements=deepcopy(component.requirements),
@@ -448,7 +476,7 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             continue
         manual = row['mode'] == 'manual'
         values = manual_values(row) if manual else {field: _number(route['values'].get(field), optional=True) for field in COST_FIELDS}
-        known = any(value is not None for value in values.values()) if manual else route['known'] and route['basis'] == input_basis(good)
+        known = any(value is not None for value in values.values()) if manual else _route_price_matches_batch(route, good.quantity, good.unit, old_line)
         known = known and good.quantity is not None
         requirements = deepcopy(old_line.requirements) if old_line else {}
         if len(sources) == 1:
@@ -530,7 +558,7 @@ def save_route_prices(user, estimate, data):
     import json
     from .input_freshness import estimate_input_status
     latest = estimate.tender.estimates.order_by('-updated_at', '-pk').first()
-    if latest.pk != estimate.pk or estimate_input_status(estimate)['state'] != 'current':
+    if latest.pk != estimate.pk or estimate_input_status(estimate)['financial_state'] != 'current':
         raise ValueError('Расчёт изменился. Откройте карточку заново.')
     posted = json.loads(data.get('lines_json', '[]'))
     stored = {line.pk: line for line in estimate.lines.all()}
@@ -759,7 +787,7 @@ def _update_existing_route_cost(user, tender, good, subject, update):
                    or 'known' not in row.requirements['card_edit']
                    or 'nmck_known' not in row.requirements['card_edit'] for row in lines)):
         return None
-    update = {**update, 'basis': basis if simple else component_basis(subject)}
+    update = _remember_price_batch({**update, 'basis': basis if simple else component_basis(subject)}, quantity, subject.unit)
     subject_edit['route_price'] = update
     provenance['card_edit'] = subject_edit
     subject.provenance = provenance
@@ -808,7 +836,7 @@ def _update_existing_route_cost(user, tender, good, subject, update):
         return None if value is None else str(value)
     compact = compact_financial_preview(
         user, tender, estimate, inputs, calculated, summary,
-        estimate_input_status(estimate)['state'], tender.max_price,
+        estimate_input_status(estimate)['financial_state'], tender.max_price,
         estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot,
     )
     production = (line.requirements.get('production') or {})
@@ -973,7 +1001,7 @@ def reconcile_working_route_prices(plan, component, removed):
         history.append({'action': 'route_removed_steps', 'previous': lost, 'at': timezone.now().isoformat()})
     manual = _manual_price_state(stored, plan, subject, quantity)
     update = _apply_manual_step_prices(automatic, manual, steps, quantity, history) if manual.get('costs') else {**automatic, 'price_history': history}
-    subject.provenance['card_edit']['route_price'] = update
+    subject.provenance['card_edit']['route_price'] = _remember_price_batch(update, quantity, subject.unit)
     subject.save(update_fields=['provenance'])
     # Reuse the existing estimate writer, never create another calculation.
     estimate = good.tender.estimates.order_by('-updated_at', '-pk').first()

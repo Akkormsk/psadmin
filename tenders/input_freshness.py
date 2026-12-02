@@ -1,4 +1,4 @@
-"""Read saved calculation inputs against accepted goods; never recompute prices."""
+"""Separate documentary warnings from the validity of current working money inputs."""
 from decimal import Decimal, InvalidOperation
 
 from .source_memory import signature
@@ -29,7 +29,7 @@ def estimate_input_status(estimate):
               'unknown': 'Актуальность требований и условий не подтверждена'}
     rows = []
     if not getattr(estimate, 'tender_id', None) or not estimate.pk:
-        return {'state': 'unknown', 'label': labels['unknown'], 'lines': rows}
+        return {'state': 'unknown', 'financial_state': 'unknown', 'label': labels['unknown'], 'lines': rows}
     from django.db.models import Prefetch
     from .models import TenderSourceItem
     sources = TenderSourceItem.objects.only('pk', 'is_active')
@@ -39,6 +39,7 @@ def estimate_input_status(estimate):
         component = line.component
         good = component.commercial_item if component else line.commercial_item
         state, reason = 'unknown', 'У строки нет подтверждённой связи с исходным товаром.'
+        financial_state = 'unknown'
         if good and good.tender_id == estimate.tender_id:
             requirements = line.requirements if isinstance(line.requirements, dict) else {}
             source_id = requirements.get('source_item_id')
@@ -54,21 +55,33 @@ def estimate_input_status(estimate):
                 quantity_changed = quantity is not None and Decimal(str(quantity)) != line.quantity
             except (InvalidOperation, TypeError, ValueError):
                 quantity, quantity_changed = None, False
-            if good.status != 'active' or component and component.status != 'active' or source_id and source_id not in source_ids:
+            # A working line is not a route version. Only a changed monetary
+            # subject, quantity or unit invalidates its use in the calculator.
+            # Evidence and requirements can change without deleting its price.
+            active = good.status == 'active' and (component is None or component.status == 'active')
+            linked = not source_id or source_id in source_ids or bool(requirements.get('card_edit'))
+            if not active or not linked or quantity_changed or unit_changed:
+                financial_state = 'stale'
+            elif quantity is not None and quantity > 0 and not (component and component.parent_id):
+                financial_state = 'current'
+            if not active or source_id and source_id not in source_ids:
                 state, reason = 'stale', 'Изменилась принятая позиция или состав.'
             elif type(source_id) is int and (quantity_changed or unit_changed or old_spec is not None and old_spec != specification(current_spec)):
                 state, reason = 'stale', 'Изменились количество или требования товара.'
             elif type(source_id) is int and quantity is not None and old_spec is not None and not (component and component.parent_id):
                 state, reason = 'current', ''
         card_edit = (line.requirements or {}).get('card_edit')
-        if card_edit and good and good.status == 'active':
+        if card_edit and financial_state == 'current':
             from .product_editing import input_basis
             state = 'current' if card_edit.get('basis') == input_basis(good) else 'stale'
             reason = '' if state == 'current' else 'Изменились рабочие параметры товара.'
-        rows.append({'line_id': line.pk, 'name': line.name, 'state': state, 'reason': reason})
+        rows.append({'line_id': line.pk, 'name': line.name, 'state': state, 'financial_state': financial_state, 'reason': reason})
     state = 'unknown' if not rows or any(row['state'] == 'unknown' for row in rows) else 'current'
     if any(row['state'] == 'stale' for row in rows):
         state = 'stale'
+    financial_state = 'unknown' if not rows or any(row['financial_state'] == 'unknown' for row in rows) else 'current'
+    if any(row['financial_state'] == 'stale' for row in rows):
+        financial_state = 'stale'
     conditions_reason = ''
     basis = (estimate.summary_snapshot or {}).get('conditions_fingerprint')
     if basis is not None:
@@ -81,4 +94,4 @@ def estimate_input_status(estimate):
         if state == 'current':
             state = 'unknown'
         conditions_reason = 'В расчёте не сохранена версия условий закупки.'
-    return {'state': state, 'label': labels[state], 'lines': rows, 'conditions_reason': conditions_reason}
+    return {'state': state, 'financial_state': financial_state, 'label': labels[state], 'lines': rows, 'conditions_reason': conditions_reason}

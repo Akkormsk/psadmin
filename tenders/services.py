@@ -3468,7 +3468,7 @@ def verdict_for(estimate, source_tender) -> dict | None:
     else:
         roi_label, roi_state = "не держится", "negative"
 
-    if input_status['state'] == 'stale':
+    if input_status['financial_state'] == 'stale':
         roi_label, roi_state = 'проверьте расчёт по новым требованиям', 'warning'
     risk = source_tender.risk_assessment if source_tender else None
     try:
@@ -3503,5 +3503,5 @@ def verdict_for(estimate, source_tender) -> dict | None:
         "risk_available": bool(risk),
         "price_thresholds": price_thresholds_for(estimate),
         "input_status": input_status,
-        "requires_review": input_status['state'] == 'stale',
+        "requires_review": input_status['financial_state'] != 'current',
     }

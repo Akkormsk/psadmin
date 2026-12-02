@@ -847,7 +847,7 @@ def tender_detail(request, pk):
         })
         response["Cache-Control"] = "no-store"
         return response
-    if product_calculation and product_calculation["input_status"]["state"] == "unknown":
+    if product_calculation and product_calculation["input_status"]["financial_state"] == "unknown":
         calc_verdict = None
     if not economy["complete"]:
         calc_verdict = None

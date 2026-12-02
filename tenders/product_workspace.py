@@ -19,7 +19,7 @@ def estimate_workspace(estimate, user):
         })
     return {
         'estimate_id': estimate.pk, 'lines': lines,
-        'editable': user.is_superuser and estimate.status != 'finalized' and freshness['state'] != 'stale',
+        'editable': user.is_superuser and estimate.status != 'finalized' and freshness['financial_state'] == 'current',
         'input_status': freshness,
         'save_url': reverse('tender_pipeline_estimate_save', args=[estimate.pk]),
         'fields': {

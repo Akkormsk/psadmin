@@ -305,7 +305,7 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery):
                                            "requirements"))
         vat_rate = estimate.vat_rate_snapshot
         from .input_freshness import estimate_input_status
-        freshness = estimate_input_status(estimate)["state"]
+        freshness = estimate_input_status(estimate)["financial_state"]
     calculated, summary = calculate_tender(lines, reduction, delivery, vat_rate)
     from .product_financials import compact_financial_preview
     preview = compact_financial_preview(
