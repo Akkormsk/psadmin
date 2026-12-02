@@ -34,8 +34,10 @@ def _finish(finance, quantity, reduction=None):
     for label, total, unit in COLUMN_DEFINITIONS:
         if total == 'purchase_total' and not finance['complete'] and finance[total] is not None:
             label = 'Себестоимость (часть)'
-        finance['cells'].append({'label': label, 'total': finance[total],
-            'unit': finance.get(unit), 'profit': total == 'profit'})
+        saved = finance.get('saved_profit') if total == 'profit' else finance.get('saved_rrp') if total == 'rrp_total' else None
+        provisional = finance[total] is None and saved is not None
+        finance['cells'].append({'label': label, 'total': saved if provisional else finance[total],
+            'unit': None if provisional else finance.get(unit), 'profit': total == 'profit', 'provisional': provisional})
     return finance
 
 
@@ -195,6 +197,8 @@ def present_product_financials(items, groups, workspace, estimate, notification_
                 finance.update(nmck_total=_source_decimal(group_values['nmck_total']),
                     rrp_total=_source_decimal(group_values.get('rrp_total')),
                     profit=_source_decimal(group_values.get('gross_profit')) if complete else None)
+            if freshness in ('stale', 'unknown') and complete and group_values.get('nmck_total') is not None:
+                finance['saved_profit'] = _source_decimal(group_values.get('gross_profit'))
             item['finance'] = _finish(finance, _source_decimal(item.get('quantity')), reduction)
             for child in item['components_detail']:
                 matches = by_component.get(child.get('component_id'), [])
@@ -226,6 +230,9 @@ def present_product_financials(items, groups, workspace, estimate, notification_
                     rrp_total=values['rrp_total'], rrp_unit=values['rrp_unit'], profit=values['profit'] if complete else None)
             else:
                 finance['state'] = 'partial'
+        if freshness in ('stale', 'unknown') and complete and values['nmck_total'] is not None and (
+                line['nmck_unit'] > 0 or line.get('requirements', {}).get('card_edit', {}).get('nmck_known')):
+            finance['saved_profit'] = values['profit']
         edit = line.get('requirements', {}).get('card_edit', {})
         if edit and not edit.get('known') and edit.get('mode') == 'route' and edit.get('route_known'):
             finance['state'] = 'stale'
@@ -239,6 +246,8 @@ def present_product_financials(items, groups, workspace, estimate, notification_
             for _, total, _ in COLUMN_DEFINITIONS:
                 known_values = [child[total] for child in child_finances if child[total] is not None]
                 finance[total] = sum(known_values) if known_values and (total == 'purchase_total' or len(known_values) == len(child_finances)) else None
+            if freshness in ('stale', 'unknown') and finance['complete'] and all(child.get('saved_profit') is not None for child in child_finances):
+                finance['saved_profit'] = sum(child['saved_profit'] for child in child_finances)
             group['finance'] = _finish(finance, None)
             continue
         source_ids = [item.get('source_id') for item in group['items']]
@@ -265,6 +274,8 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         if freshness == 'current':
             finance.update(nmck_total=_source_decimal(values['nmck_total']) if values['nmck_total'] is not None else finance['nmck_total'], rrp_total=_source_decimal(values['rrp_total']),
                 profit=_source_decimal(values['gross_profit']) if complete else None)
+        if freshness in ('stale', 'unknown') and complete and values['nmck_total'] is not None:
+            finance['saved_profit'] = _source_decimal(values.get('gross_profit'))
         group['finance'] = _finish(finance, _source_decimal(quote.get('quantity')), reduction)
 
     if not lines or covered != {line['id'] for line in lines}:
@@ -276,8 +287,13 @@ def present_product_financials(items, groups, workspace, estimate, notification_
     finance['state'] = _state(freshness, complete)
     if any(_has_known_cost(line, values) for line, values in zip(lines, calculated)):
         finance['purchase_total'] = summary['purchase_total']
+    known_prices = not missing_items and all(values['nmck_total'] is None or values['nmck_total'] > 0 or line.get('requirements', {}).get('card_edit', {}).get('nmck_known') for line, values in zip(lines, calculated))
+    groups_complete = all(not value['is_incomplete'] for value in summary.get('groups', {}).values())
+    if freshness in ('stale', 'unknown') and complete and known_prices and groups_complete:
+        finance['saved_profit'] = summary['gross_profit']
+        finance['saved_rrp'] = summary['rrp_total']
+        finance['saved_economy'] = {key: summary[key] for key in ('net_profit', 'roi')}
     if freshness == 'current':
-        known_prices = not missing_items and all(values['nmck_total'] is None or values['nmck_total'] > 0 or line.get('requirements', {}).get('card_edit', {}).get('nmck_known') for line, values in zip(lines, calculated))
         if not known_prices:
             finance['state'] = 'partial'
         if known_prices:

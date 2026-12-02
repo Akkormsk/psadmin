@@ -23,6 +23,7 @@ def tender_economy(user, tender, estimate, totals, notification_total, reduction
               "editable": economy_editable(user, tender, estimate),
               "revision": economy_revision(estimate), "new_estimate": estimate is None,
               "complete": bool(complete), "state": totals.get("state", "unavailable"),
+              "saved_economy": totals.get("saved_economy"), "saved_rrp": totals.get("saved_rrp"),
               "vat": amounts.get("vat"), "expenses": amounts.get("all_expenses"),
               "profit": amounts.get("net_profit"), "roi": amounts.get("roi"), "segments": []}
     profit = result["profit"]

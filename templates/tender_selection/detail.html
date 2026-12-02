@@ -553,6 +553,11 @@
 
 
   .ts-strategy-workspace { width:100%; min-width:0; }
+  .ts-strategy-unavailable { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px; background:var(--tint-neutral); border-radius:var(--radius-sm); }
+  .ts-strategy-unavailable > div { flex:1; min-width:0; }
+  .ts-strategy-unavailable p { font-size:13px; margin:4px 0; color:var(--ink-2); }
+  .ts-finance-cell.is-provisional b { color:var(--ink-2); font-weight:500; }
+  .ts-finance-cell.is-provisional small { color:var(--ink-3); }
   .ts-strategy-headline,.ts-strategy-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:6px 0 10px; }
   .ts-strategy-headline strong,.ts-strategy-metrics strong { display:block; font-size:clamp(15px,2vw,22px); line-height:1.25; margin-top:3px; overflow-wrap:anywhere; }
   .ts-strategy-headline .ts-strategy-empty { color:var(--ink-3); font-size:14px; font-weight:500; }

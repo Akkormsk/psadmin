@@ -3,14 +3,14 @@
 <section class="panel panel--separated ts-strategy" id="participation-strategy" data-participation-strategy>
   <div class="panel-header"><h2 class="panel-title">Стратегия участия</h2><a class="ts-quiet" href="#tender-economy">К экономике ↗</a></div>
   <div class="ts-strategy-workspace">
+    <p data-strategy-stale class="ts-warn" hidden>Экономика изменилась. Обновляем стратегию… <button type="button" class="ts-doc-link" data-strategy-reload>Обновить</button></p>
     {% if is_archived or active_stage == "result" %}<p class="ts-sub">Ретроспективный сценарий. Фактическая цена и результат торгов не изменяются.</p>{% endif %}
-    <div class="ts-strategy-headline">
+    {% if strategy.complete %}<div class="ts-strategy-headline">
       <div><span class="ts-sub">Рыночное снижение</span><strong>{% if price_stats %}{{ price_stats.median }}%{% else %}<span class="ts-strategy-empty">Нет данных</span>{% endif %}</strong></div>
       <div><span class="ts-sub">Предел снижения · минимальный ROI</span><strong>{% if strategy.complete and not strategy.floor.unavailable %}{{ strategy.floor.discount|floatformat:"-2" }}%{% elif strategy.complete %}Недостижим{% else %}—{% endif %}</strong></div>
       <div><span class="ts-sub" title="Финансовая выгода не отменяет обязательные условия закупки.">Юридический риск</span><strong data-strategy-risk class="ts-risk-ink--{{ strategy.risk_level }}">{% if strategy.risk_level == "high" %}Высокий{% elif strategy.risk_level == "medium" %}Средний{% elif strategy.risk_level == "low" %}Низкий{% else %}Нет полной оценки{% endif %}</strong></div>
     </div>
-    <p data-strategy-stale class="ts-warn" hidden>Экономика изменилась. Обновляем стратегию… <button type="button" class="ts-doc-link" data-strategy-reload>Обновить</button></p>
-    {% if strategy.complete %}
+
       {% if price_stats %}<p class="ts-strategy-message">{{ strategy.message }}</p>{% endif %}
       {% if strategy.corrected %}<p class="ts-warn">Официальная НМЦК {{ strategy.nmck|rub_precise }}, рабочая {{ strategy.base|rub_precise }}. Шкала и сценарии — снижение от рабочей цены; рынок переведён через цену предложения.</p>{% elif strategy.nmck is None %}<p class="ts-sub">Официальная НМЦК неизвестна; рыночный диапазон не сопоставляется с рабочей ценой.</p>{% endif %}
       <div class="ts-strategy-scenario" data-strategy-preview data-preview-url="{% url 'tender_selection:preview_tender_economy' tender.pk %}" data-save-url="{% url 'tender_selection:save_tender_economy' tender.pk %}" data-revision="{{ strategy.revision }}" data-delivery="{{ strategy.delivery|floatformat:'2u' }}" data-lower="{{ strategy.lower|floatformat:'2u' }}" data-plan="{{ strategy.plan.discount|floatformat:'2u' }}" data-max-offer="{{ strategy.max_offer|floatformat:'2u' }}">
@@ -59,7 +59,10 @@
         </table></div>
       </details>
     {% else %}
-      <p class="ts-warn">{{ strategy.reason }}{% if price_stats %} Рыночная статистика доступна ниже, финансовые рекомендации пока не рассчитываются.{% endif %}</p>
+      <div class="ts-strategy-unavailable">
+        <div><strong>Стратегия пока недоступна</strong><p>{{ strategy.reason }}{% if strategy.conditions_reason %} {{ strategy.conditions_reason }}{% endif %}</p>{% if strategy.input_issues %}<details class="ts-stats-details"><summary>Что проверить ({{ strategy.input_issues|length }})</summary>{% for line in strategy.input_issues %}<p>{{ line.name }} — {{ line.reason }}</p>{% endfor %}</details>{% endif %}{% if price_stats %}<p class="ts-sub">Рыночный прогноз доступен ниже.</p>{% endif %}</div>
+        <a class="button-secondary" href="#ts-panel-products">К товарам ↗</a>
+      </div>
     {% endif %}
   </div>
 </section>

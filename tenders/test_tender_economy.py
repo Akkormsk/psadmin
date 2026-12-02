@@ -92,6 +92,25 @@ class TenderEconomyTests(TestCase):
         self.assertFalse(result.context["strategy"]["complete"])
         self.assertNotContains(result, "data-strategy-slider")
 
+    def test_stale_conditions_explain_strategy_block_and_keep_saved_profit(self):
+        from .input_freshness import estimate_input_status
+        old = deepcopy(self.estimate.summary_snapshot)
+        self.estimate.summary_snapshot["conditions_fingerprint"] = "old-conditions"
+        self.estimate.save(update_fields=["summary_snapshot"])
+        self.assertEqual(estimate_input_status(self.estimate)["state"], "stale")
+        result = self.snapshot(full_card="1")
+        self.assertContains(result, "Стратегия пока недоступна")
+        self.assertContains(result, "Изменились условия закупки после сохранения расчёта.")
+        self.assertNotContains(result, "data-strategy-slider")
+        self.assertIsNone(result.context["tender_economy"]["profit"])
+        self.assertEqual(result.context["product_finance_totals"]["saved_profit"], Decimal("2500"))
+        self.assertContains(result, "По сохранённому расчёту")
+        self.estimate.refresh_from_db()
+        self.assertEqual(self.estimate.summary_snapshot["conditions_fingerprint"], "old-conditions")
+        self.estimate.summary_snapshot = old
+        self.estimate.save(update_fields=["summary_snapshot"])
+        self.assertTrue(self.snapshot(full_card="1").context["strategy"]["complete"])
+
     def test_market_strategy_maps_official_price_to_working_base(self):
         from tender_selection.participation_strategy import strategy_for
         settings = TenderSettings.objects.first()

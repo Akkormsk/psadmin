@@ -69,12 +69,16 @@ def estimate_input_status(estimate):
     state = 'unknown' if not rows or any(row['state'] == 'unknown' for row in rows) else 'current'
     if any(row['state'] == 'stale' for row in rows):
         state = 'stale'
+    conditions_reason = ''
     basis = (estimate.summary_snapshot or {}).get('conditions_fingerprint')
     if basis is not None:
         from tender_selection.models import Tender
         conditions = Tender.objects.using(estimate._state.db).filter(pk=estimate.tender_id).values_list('conditions', flat=True).first()
         if conditions is not None and basis != conditions_fingerprint(conditions):
             state = 'stale'
-    elif state == 'current':
-        state = 'unknown'
-    return {'state': state, 'label': labels[state], 'lines': rows}
+            conditions_reason = 'Изменились условия закупки после сохранения расчёта.'
+    elif basis is None:
+        if state == 'current':
+            state = 'unknown'
+        conditions_reason = 'В расчёте не сохранена версия условий закупки.'
+    return {'state': state, 'label': labels[state], 'lines': rows, 'conditions_reason': conditions_reason}

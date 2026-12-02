@@ -20,7 +20,7 @@ def _pct(value, rounding=ROUND_HALF_UP):
     return value.quantize(CENT, rounding=rounding)
 
 
-def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False):
+def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False, input_status=None):
     """Read-only, no data refresh or forecast adjustment."""
     economy = economy or {}
     charts = (stats or {}).get("charts") or {}
@@ -29,8 +29,15 @@ def strategy_for(economy, stats, settings, *, risk=None, risk_pending=False):
         risk_level = "unknown"
     result = {"complete": False, "risk_level": risk_level, "market": stats,
               "risk_pending": risk_pending,
-              "reason": "Завершите актуальный расчёт себестоимости товаров."}
+              "reason": "Заполните себестоимость всех товаров во вкладке «Товары»."}
     if not economy.get("complete"):
+        status = input_status or {}
+        if status.get("state") in {"stale", "unknown"}:
+            result["reason"] = "Сохранённый расчёт требует проверки актуальности."
+            result["conditions_reason"] = status.get("conditions_reason")
+            result["input_issues"] = [line for line in status.get("lines", []) if line.get("reason")]
+        elif economy.get("purchase") is not None:
+            result["reason"] = "Проверьте, что все этапы товаров имеют подтверждённую цену."
         return result
     nmck = _decimal(economy.get("nmck"))
     base = _decimal(economy.get("base")) if economy.get("base") is not None else nmck

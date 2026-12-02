@@ -59,8 +59,12 @@ class ProductFinancialsTests(SimpleTestCase):
     def test_stale_unknown_and_ambiguous_bindings_do_not_show_current_profit(self):
         for state in ('stale', 'unknown'):
             item = {'source_id': 42, 'quantity': 10, 'sum': 1000}
-            present_product_financials([item], [], self.workspace([self.line(42, 20)], state), self.estimate())
+            totals = present_product_financials([item], [], self.workspace([self.line(42, 20)], state), self.estimate())
             self.assertIsNone(item['finance']['profit'])
+            self.assertEqual(item['finance']['saved_profit'], Decimal('600'))
+            self.assertEqual(totals['saved_rrp'], Decimal('800'))
+            self.assertIsNone(totals['profit'])
+            self.assertTrue(item['finance']['cells'][-1]['provisional'])
             self.assertEqual(item['finance']['rrp_total'], Decimal('800'))
         item = {'source_id': 42, 'quantity': 10}
         present_product_financials([item], [], self.workspace([self.line(42, 20), self.line(42, 30)]), self.estimate())

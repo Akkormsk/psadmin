@@ -922,7 +922,8 @@ def tender_detail(request, pk):
     strategy = None
     if show_strategy and (is_archived or tender.review != Tender.UNREVIEWED or estimate is not None):
         from .participation_strategy import strategy_for
-        strategy = strategy_for(economy, stats, settings, risk=risk, risk_pending=risk_needs_fetch)
+        strategy = strategy_for(economy, stats, settings, risk=risk, risk_pending=risk_needs_fetch,
+                                input_status=(product_calculation or {}).get("input_status"))
     if analysis_snapshot and request.GET.get("strategy_only") == "1":
         response = render(request, "tender_selection/_participation_strategy.html", {
             "strategy": strategy, "price_stats": stats, "tender": tender,

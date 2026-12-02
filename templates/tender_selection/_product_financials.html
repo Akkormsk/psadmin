@@ -4,7 +4,7 @@
   <span class="ts-product-cost-total"><span>Себестоимость товара{% if finance.state == 'stale' or finance.state == 'partial' %} <span tabindex="0" title="{{ finance.label }}">ⓘ</span>{% endif %}</span><b>{{ finance.purchase_total|rub_precise }}</b><small>{% if finance.purchase_unit is not None %}{{ finance.purchase_unit|rub_precise }} / ед.{% endif %}</small></span>
   {% else %}
   <span class="ts-finance-values">
-    {% if finance.cells %}{% for cell in finance.cells %}<span class="ts-finance-cell{% if cell.profit %} ts-finance-cell--profit{% endif %}{% if cell.total is not None %} is-known{% endif %}{% if cell.total < 0 %} is-negative{% endif %}" data-label="{{ cell.label }}"><b>{{ cell.total|rub_precise }}</b>{% if cell.unit is not None %}<small>{{ cell.unit|rub_precise }} / ед.</small>{% endif %}</span>{% endfor %}{% else %}
+    {% if finance.cells %}{% for cell in finance.cells %}<span class="ts-finance-cell{% if cell.profit %} ts-finance-cell--profit{% endif %}{% if cell.provisional %} is-provisional{% elif cell.total is not None %} is-known{% endif %}{% if cell.total < 0 and not cell.provisional %} is-negative{% endif %}" data-label="{{ cell.label }}"><b>{{ cell.total|rub_precise }}</b>{% if cell.provisional %}<small>По сохранённому расчёту</small>{% elif cell.unit is not None %}<small>{{ cell.unit|rub_precise }} / ед.</small>{% endif %}</span>{% endfor %}{% else %}
     <span class="ts-finance-cell" data-label="НМЦК"><b>—</b></span><span class="ts-finance-cell" data-label="РРЦ"><b>—</b></span><span class="ts-finance-cell" data-label="Себестоимость"><b>—</b></span><span class="ts-finance-cell" data-label="Прибыль*"><b>—</b></span>
     {% endif %}
   </span>
