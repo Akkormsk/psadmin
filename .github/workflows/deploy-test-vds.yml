@@ -319,6 +319,8 @@ jobs:
             tenders.test_product_financials \
             tenders.test_tender_economy \
             tender_selection.test_card_navigation \
+            tender_selection.test_results \
+            tender_selection.test_protocols \
             tenders.test_source_memory \
             tenders.test_document_evidence \
             tenders.test_document_acceptance.DocumentRepeatSmokeTests \

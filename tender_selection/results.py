@@ -151,9 +151,18 @@ def result_context(tender, estimate, economy, settings, forecast_stat, protocol)
     market = ("Нет данных" if forecast_stat is None else
               "Не используется в прогнозе" if not forecast_stat.forecast_included or forecast_stat.shared_purchase or forecast_stat.law != "fz44" or forecast_stat.discount_pct is None else
               "В базе рыночного прогноза")
-    scenario = winner_scenario(tender.contract_price, current.get("purchase"), current.get("delivery"),
-                               estimate.vat_rate_snapshot if estimate else None, settings.roi_good_percent) if tender.outcome_status == Tender.OUTCOME_LOST and not ours.get("rejected") else None
-    return {"plan": plan, "final": final, "rows": rows, "delta": new-old if old is not None and new is not None else None,
+    baseline = plan if plan.get("complete") else current
+    scenario = winner_scenario(tender.contract_price, baseline.get("purchase"), baseline.get("delivery"),
+                               plan.get("vat_rate") if plan.get("complete") else estimate.vat_rate_snapshot if estimate else None, settings.roi_good_percent) if tender.outcome_status == Tender.OUTCOME_LOST and not ours.get("rejected") else None
+    forecast_rows = []
+    for label, value, kind in (("Прогноз", tender.market_forecast_percent, "market"),
+                               ("Наш план", plan.get("reduction"), "plan"),
+                               ("Факт", tender.contract_reduction_percent, "actual")):
+        value = number(value)
+        if value is not None:
+            forecast_rows.append({"label": label, "value": value, "kind": kind,
+                                  "width": format(max(Decimal(0), min(Decimal(100), value)), "f")})
+    return {"plan": plan, "final": final, "rows": rows, "forecast_rows": forecast_rows, "delta": new-old if old is not None and new is not None else None,
             "comment": history.result_comment if history else "", "market": market, "scenario": scenario,
             "finance_update": {**current, "complete": economy.get("complete"), "actual_price": tender.contract_price if tender.outcome_status == Tender.OUTCOME_WON else None},
             "can_complete": bool(tender.outcome_status == Tender.OUTCOME_WON and tender.status != Tender.DISMISSED

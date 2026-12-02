@@ -445,6 +445,13 @@
   .ts-results-metrics strong { display:block; margin-top:4px; font-size:clamp(15px,2vw,22px); overflow-wrap:anywhere; }
   .ts-results-section > summary { display:flex; justify-content:space-between; gap:8px; align-items:center; font-weight:600; }
   .ts-results-section > summary > :last-child { margin-left:auto; }
+  .ts-result-forecast-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,15rem); gap:24px; align-items:center; padding:8px 0; }
+  .ts-result-forecast-row { display:grid; grid-template-columns:minmax(6rem,auto) minmax(0,1fr) 4rem; gap:8px; align-items:center; margin:10px 0; font-size:13px; }
+  .ts-result-forecast-track { display:block; height:12px; background:var(--tint-neutral); border-radius:3px; overflow:hidden; }
+  .ts-result-forecast-track i { display:block; height:100%; background:#7b9fc0; border-radius:3px; }
+  .ts-result-forecast-track .ts-result-forecast--plan { background:var(--ink-3); }
+  .ts-result-forecast-track .ts-result-forecast--actual { background:#489772; }
+  @media(max-width:800px) { .ts-result-forecast-layout { grid-template-columns:minmax(0,1fr); gap:12px; } }
   .ts-result-economy th:not(:first-child),.ts-result-economy td:not(:first-child) { text-align:right; }
   .ts-result-economy td:nth-child(2) { color:var(--ink-2); }
   #ts-panel-results .tender-saved-bid { border:0; border-radius:0; background:transparent; padding:0; margin:0; }

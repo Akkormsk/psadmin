@@ -95,13 +95,16 @@
     </table></div>
 </details>
 {% endif %}
-{% if tender.market_forecast_percent is not None or results.plan or tender.contract_reduction_percent is not None %}
+{% if tender.outcome_status == "pending" and results.plan %}
+<details class="disclosure ts-results-section"><summary><span>Первоначальный план</span><span class="ts-sub">Сохранён</span></summary>
+<div class="ts-results-metrics"><div><span class="ts-sub">Предложение</span><strong>{{ results.plan.offer|rub_precise }}</strong></div><div><span class="ts-sub">Себестоимость товаров</span><strong>{{ results.plan.purchase|rub_precise }}</strong></div><div><span class="ts-sub">ROI</span><strong>{% if results.plan.roi is not None %}{{ results.plan.roi|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div></div>
+</details>
+{% endif %}
+{% if results.forecast_rows %}
 <details class="disclosure ts-results-section"><summary><span>Прогноз и факт</span>{% if forecast_comparison %}<span class="ts-sub">{% if forecast_comparison.direction == "exact" %}Совпали{% else %}Факт {{ forecast_comparison.direction }} прогноза на {{ forecast_comparison.delta|floatformat:"2u" }} п.п.{% endif %}</span>{% endif %}</summary>
-<div class="ts-results-metrics">
-  <div><span class="ts-sub">Прогноз рынка</span><strong>{% if tender.market_forecast_percent is not None %}{{ tender.market_forecast_percent|floatformat:"2u" }}%{% else %}—{% endif %}</strong></div>
-  <div><span class="ts-sub">Плановое снижение</span><strong>{% if results.plan and results.plan.reduction is not None %}{{ results.plan.reduction|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
-  <div><span class="ts-sub">Факт торгов</span><strong>{% if tender.contract_reduction_percent is not None %}{{ tender.contract_reduction_percent|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
-</div>{% if tender.market_forecast_sample_count %}<p class="ts-sub">Прогноз по {{ tender.market_forecast_sample_count }} аналогам.</p>{% endif %}
+<div class="ts-result-forecast-layout"><div class="ts-result-forecast-chart">
+{% for row in results.forecast_rows %}<div class="ts-result-forecast-row"><span>{% if row.kind == "market" %}Прогноз рынка{% else %}{{ row.label }}{% endif %}</span><span class="ts-result-forecast-track"><i class="ts-result-forecast--{{ row.kind }}" style="width:{{ row.width }}%"></i></span><strong>{{ row.value|floatformat:"2u" }}%</strong></div>{% endfor %}
+</div><div class="ts-forecast-hint">{% if forecast_comparison %}<p>{% if forecast_comparison.direction == "exact" %}Факт совпал с прогнозом.{% else %}Факт {{ forecast_comparison.direction }} прогноза на {{ forecast_comparison.delta|floatformat:"2u" }} п.п.{% endif %}</p>{% endif %}{% if tender.market_forecast_sample_count %}<span class="ts-sub">Прогноз по {{ tender.market_forecast_sample_count }} аналогам.</span>{% endif %}</div></div>
 </details>
 {% endif %}
 {% if tender.outcome_status == "won" or tender.contract_reg_num or tender.contract_winner_inn %}
