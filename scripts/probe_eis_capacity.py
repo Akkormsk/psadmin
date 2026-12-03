@@ -46,7 +46,7 @@ def request_region(region, day=DAY):
             root = ET.fromstring(response.read())
     except Exception as exc:
         return {'region': region, 'seconds': round(time.monotonic()-started, 3),
-                'error': type(exc).__name__}
+                'error': type(exc).__name__, 'http_code': getattr(exc, 'code', None)}
     errors = [{name(child): eis_docs._redact((child.text or '')[:150]) for child in node}
               for node in root.iter() if name(node) == 'errorInfo']
     urls = [node.text.strip() for node in root.iter()
@@ -114,10 +114,10 @@ def size_probe():
     return results
 
 
-def rate_probe():
+def rate_probe(stages):
     regions = (77, 50, 78, 6)
     counts = Counter()
-    for interval, attempts in ((1.0, 30), (0.5, 30), (0.25, 20)):
+    for interval, attempts in stages:
         started = time.monotonic()
         latencies = []
         for index in range(attempts):
@@ -129,7 +129,7 @@ def rate_probe():
             result.pop('urls', None)
             latencies.append(result['seconds'])
             counts['attempts'] += 1
-            counts['archives'] += result['archive_count']
+            counts['archives'] += result.get('archive_count', 0)
             if result.get('error') or result.get('errors'):
                 print(json.dumps({'stage': 'rate_stopped', 'interval_seconds': interval,
                                   'attempts_total': counts['attempts'],
@@ -156,6 +156,8 @@ with transaction.atomic():
     if mode == 'size':
         size_probe()
     elif mode == 'rate':
-        rate_probe()
+        rate_probe(((1.0, 30), (0.5, 30), (0.25, 20)))
+    elif mode == 'burst':
+        rate_probe(((0.25, 20),))
     else:
         raise ValueError('invalid probe mode')

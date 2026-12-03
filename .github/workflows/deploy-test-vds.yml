@@ -84,7 +84,7 @@ on:
         type: boolean
 
       eis_probe_mode:
-        description: "size or rate; used only with inspect_eis_capacity"
+        description: "size, rate or burst; used only with inspect_eis_capacity"
         required: false
         default: "size"
         type: string
@@ -553,7 +553,7 @@ jobs:
           [[ -z "$BINDING_PROBE_BUDGET_RUB" || "$BINDING_PROBE_BUDGET_RUB" =~ ^[0-9]+([.][0-9]+)?$ ]]
           [[ -z "$SOURCE_DUPLICATE_REPAIR" || "$SOURCE_DUPLICATE_REPAIR" = preview || "$SOURCE_DUPLICATE_REPAIR" = apply ]]
           [[ -z "$STOP_INTERRUPTED_JOB_ID" || "$STOP_INTERRUPTED_JOB_ID" =~ ^[0-9]+$ ]]
-          [[ "$EIS_PROBE_MODE" = size || "$EIS_PROBE_MODE" = rate ]]
+          [[ "$EIS_PROBE_MODE" = size || "$EIS_PROBE_MODE" = rate || "$EIS_PROBE_MODE" = burst ]]
           if [ -n "$STOP_INTERRUPTED_JOB_ID" ]; then
             [[ "$INSPECT_EIS" != true && "$INSPECT_NATIONAL_REGIME" != true && -z "$SOURCE_DUPLICATE_REPAIR" && -z "$BINDING_PROBE_BUDGET_RUB" ]]
           fi
