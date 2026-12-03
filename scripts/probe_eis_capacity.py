@@ -192,7 +192,7 @@ def nsi_probe():
                         continue
                     xml = ET.fromstring(archive.read(info))
                     samples.append({'root_children': [name(child) for child in xml][:15],
-                                    'first_record': ET.tostring(next(iter(xml)), encoding='unicode')[:3000]})
+                                    'first_record': ET.tostring(xml[1] if is_223 else xml[0], encoding='unicode')[:3000]})
                     break
         report['samples'] = samples[:1]
     print(json.dumps(report, ensure_ascii=False), flush=True)
