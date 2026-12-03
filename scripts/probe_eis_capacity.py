@@ -183,7 +183,7 @@ def nsi_probe():
                         codes.add(node.text.strip())
     report['notification_codes'] = sorted(codes)
     report['catalog_counts'] = {'/'.join(key): count for key, count in sorted(catalog_counts.items())}
-    if os.environ.get('EIS_PROBE_MODE') == 'nsi_details':
+    if os.environ.get('EIS_PROBE_MODE') in ('nsi_details', 'nsi_223'):
         samples = []
         for url in urls:
             with zipfile.ZipFile(io.BytesIO(eis_docs.download_archive(url))) as archive:
