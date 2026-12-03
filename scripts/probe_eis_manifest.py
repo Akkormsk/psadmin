@@ -83,8 +83,41 @@ def call(method, payload):
             f'{payload}</w:{method}Request></s:Body></s:Envelope>').encode()
     start = time.monotonic()
     with paced_open(Request(ENDPOINT, data=body, headers={"Content-Type":"text/xml; charset=utf-8"}), "soap") as response:
-        root = parse(response.read())
-    node = one(one(root, "Body"), method + "Response")
+        raw = response.read()
+        status = response.status
+        content_type = response.headers.get_content_type()
+    emit(phase="transport", method=method, request_id=request_id,
+         http_status=status, content_type=content_type, response_bytes=len(raw),
+         elapsed=round(time.monotonic()-start,3))
+    root = parse(raw)
+    bodies = children(root,"Body")
+    body_nodes = list(bodies[0]) if len(bodies)==1 else []
+    expected = [n for n in body_nodes if name(n)==method+"Response"]
+    if len(expected)!=1:
+        # Log only XML element names and enumerated fault categories, never raw
+        # response text, URLs, arbitrary headers or token-bearing error details.
+        faults = [n for n in body_nodes if name(n)=="Fault"]
+        fault_text = " ".join((n.text or "") for f in faults for n in f.iter()).lower()
+        categories = {
+            "access": ("access denied","forbidden","unauthorized","доступ","авторизац"),
+            "token": ("token","токен"),
+            "quota": ("quota","limit","лимит","квот"),
+            "blocked": ("blocked","блокир"),
+            "validation": ("schema","validation","валидац"),
+            "internal": ("internal","внутренн","непредвиденн"),
+        }
+        matches = [k for k,words in categories.items() if any(w in fault_text for w in words)]
+        error_codes = [(n.text or "").strip() for n in root.iter() if name(n)=="code" and re.fullmatch(r"[0-9]{1,3}",(n.text or "").strip())]
+        def safe_name(n):
+            tag = name(n)
+            return tag if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,79}", tag) and TOKEN not in tag else "[redacted]"
+        emit(phase="unexpected_response", method=method, request_id=request_id,
+             root=safe_name(root), root_children=[safe_name(n) for n in root][:20],
+             body_children=[safe_name(n) for n in body_nodes][:20],
+             fault_children=[safe_name(n) for f in faults for n in f][:20],
+             fault_categories=matches, error_codes=error_codes[:20])
+        raise SafeError("SOAP Fault" if faults else "unexpected response structure")
+    node = expected[0]
     if uid(val(one(node, "index"), "refId")) != uid(request_id):
         raise SafeError("response refId mismatch")
     info = one(node, "dataInfo")
