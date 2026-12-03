@@ -45,6 +45,8 @@ class CoverageTests(unittest.TestCase):
         limiter=c.Limiter(80,3600,self.db)
         limiter.acquire("soap")
         self.assertEqual(c.summary(self.db)["requests"],{"soap":1})
+        self.assertEqual(c.summary(self.db)["requests_last_minute"],1)
+        self.assertEqual(c.summary(self.db)["requests_last_hour"],1)
         again=c.Limiter(80,3600,self.db)
         self.assertEqual(len(again.events),1)
     def test_region_directory_is_complete_and_normalized(self):
@@ -73,7 +75,7 @@ class CoverageTests(unittest.TestCase):
         request_id=str(uuid.uuid4())
         response=f"""<s:Envelope xmlns:s="{c.p.SOAP}" xmlns:w="{c.p.WS}"><s:Body>
         <w:getNsiResponse><index><refId>{request_id}</refId></index>
-        <dataInfo><archiveUrl>https://int.zakupki.gov.ru/archive.zip</archiveUrl></dataInfo>
+        <dataInfo><archiveUrl>https://int.zakupki.gov.ru/archive.zip</archiveUrl><nsiVersion>current</nsiVersion></dataInfo>
         </w:getNsiResponse></s:Body></s:Envelope>""".encode()
         urls,error=c.decode_nsi_response(response,request_id)
         self.assertEqual(urls,["https://int.zakupki.gov.ru/archive.zip"])

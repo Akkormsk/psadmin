@@ -363,6 +363,7 @@ def plan(db, config, now):
     db.commit()
 
 def summary(db):
+    now=time.time()
     states=dict(db.execute("SELECT status,count(*) FROM cells GROUP BY status"))
     total=sum(states.values())
     first=db.execute("SELECT value FROM meta WHERE key='started'").fetchone()
@@ -380,7 +381,9 @@ def summary(db):
         archives=archives.get("archives",0),archive_bytes=archives.get("bytes",0),
         xml_files=archives.get("xml",0),archive_notice_occurrences=archives.get("notices",0),
         requests=dict(db.execute("SELECT kind,count(*) FROM requests GROUP BY kind")),
-        elapsed_seconds=round(time.time()-float(first[0]),1) if first else 0,
+        requests_last_minute=db.execute("SELECT count(*) FROM requests WHERE ts>?",(now-60,)).fetchone()[0],
+        requests_last_hour=db.execute("SELECT count(*) FROM requests WHERE ts>?",(now-3600,)).fetchone()[0],
+        elapsed_seconds=round(now-float(first[0]),1) if first else 0,
         initial_daily=dict(db.execute("SELECT status,count(*) FROM cells WHERE hour='day' AND day < date((SELECT value FROM meta WHERE key='started'),'unixepoch') GROUP BY status")),
         errors=dict(db.execute("SELECT error,count(*) FROM cells WHERE status='retry' GROUP BY error")),
         worker_seconds=round(db.execute("SELECT coalesce(sum(elapsed),0) FROM cells").fetchone()[0],1))
