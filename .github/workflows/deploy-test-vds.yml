@@ -154,6 +154,8 @@ jobs:
       PILOT: ${{ inputs.eis_probe_mode }}
     steps:
       - uses: actions/checkout@v4
+      - name: Run offline SOAP regression tests before contacting EIS
+        run: python3 scripts/test_probe_eis_manifest.py
       - name: Configure strict SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
