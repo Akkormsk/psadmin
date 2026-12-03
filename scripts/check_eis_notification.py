@@ -19,6 +19,7 @@ from tender_selection import eis_docs, eis_source
 from tender_selection.models import Tender
 from tender_selection.notification import parse_notification
 from tender_selection import protocols
+from tender_selection.documents import DocumentError, fetch_document
 
 
 def local_name(node):
@@ -123,6 +124,11 @@ with transaction.atomic():
                                            'files_in_archive': len(files),
                                            'matched': len(matches),
                                            'nonempty_matches': sum(size > 0 for size in matches)}
+                try:
+                    direct_data = fetch_document(card['documents'][0]['url'], timeout=12)
+                    report['document_read']['public_file_bytes'] = len(direct_data)
+                except DocumentError as exc:
+                    report['document_read']['public_file_error'] = str(exc)
             except eis_docs.EisDocsError as exc:
                 report['document_read'] = {'error': eis_docs._redact(str(exc))}
         try:
@@ -149,6 +155,22 @@ with transaction.atomic():
             try:
                 result_records = eis_source.records_for(candidate.purchase_number)
                 report['results']['xml_types'] = sorted({r['doc_type'] for r in result_records})
+                result_docs = [r for r in result_records if 'protocol' in r['doc_type'].lower()]
+                if result_docs:
+                    protocol_source = result_docs[-1]['source']
+                    paths = []
+                    def walk(value, path=''):
+                        if isinstance(value, dict):
+                            for key, child in value.items():
+                                child_path = f'{path}.{key}' if path else key
+                                if any(word in key.lower() for word in
+                                       ('application', 'participant', 'price', 'rank', 'winner', 'supplier', 'place')):
+                                    paths.append(child_path)
+                                walk(child, child_path)
+                        elif isinstance(value, list) and value:
+                            walk(value[0], path + '[]')
+                    walk(protocol_source)
+                    report['results']['xml_result_fields'] = paths[:70]
             except eis_docs.EisDocsError as exc:
                 report['results']['xml_error'] = eis_docs._redact(str(exc))
         else:
