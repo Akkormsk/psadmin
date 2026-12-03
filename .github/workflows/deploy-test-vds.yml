@@ -90,7 +90,7 @@ on:
         type: boolean
 
       eis_probe_mode:
-        description: "config, nsi, nsi_223, nsi_details, schema, size, rate, burst or parallel; used only with inspect_eis_capacity"
+        description: "EIS pilot: manifest:06:2026-12-01:day:44:PRIZ:epNotificationEF2020 (or replace day with compare or UTC hour). Requires inspect_eis_capacity."
         required: false
         default: "size"
         type: string
@@ -145,8 +145,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  eis_manifest:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/tender-intake-manual' && inputs.inspect_eis_capacity && startsWith(inputs.eis_probe_mode, 'manifest:') && inputs.inspect_tender_number == '' && !inputs.inspect_eis_full_week && inputs.refresh_estimates == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      PILOT: ${{ inputs.eis_probe_mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+      - name: Read-only EIS manifest diagnostic
+        run: |
+          set -euo pipefail
+          [[ "$PILOT" =~ ^manifest:[0-9]{2}:[0-9]{4}-[0-9]{2}-[0-9]{2}:(day|compare|[0-9]{1,2}):(44|223):[a-zA-Z0-9]+:[a-zA-Z0-9_]+$ ]]
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -u - '$PILOT'" \
+            < scripts/probe_eis_manifest.py | tee "$RUNNER_TEMP/eis-manifest.jsonl"
+      - name: Save diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eis-manifest-${{ github.run_id }}
+          path: ${{ runner.temp }}/eis-manifest.jsonl
+          if-no-files-found: ignore
+
   eis_full_week:
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_eis_full_week && github.ref == 'refs/heads/feature/tender-intake-manual'
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_eis_full_week && !startsWith(inputs.eis_probe_mode, 'manifest:') && github.ref == 'refs/heads/feature/tender-intake-manual'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -182,7 +218,7 @@ jobs:
           if-no-files-found: ignore
 
   deploy:
-    if: github.ref == 'refs/heads/test-server' && !inputs.inspect_tender_number && !inputs.refresh_estimates && !inputs.inspect_eis_full_week
+    if: github.ref == 'refs/heads/test-server' && !inputs.inspect_tender_number && !inputs.refresh_estimates && !inputs.inspect_eis_full_week && !startsWith(inputs.eis_probe_mode, 'manifest:')
     runs-on: ubuntu-22.04
     env:
       TEST_URL: https://test.admin.psodin.ru
@@ -560,7 +596,7 @@ jobs:
           python scripts/issue_memory.py review --data "$results" --sha "$(git rev-parse HEAD)" --evidence-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   inspect:
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_tender_number != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_tender_number != '' && !startsWith(inputs.eis_probe_mode, 'manifest:')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -617,7 +653,7 @@ jobs:
             "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T -e INSPECT_TENDER_NUMBER=$INSPECT_NUMBER -e INSPECT_ORIGINAL_DOCUMENT_B64=$original_document -e ROUTE_AUDIT_CODE=$route_audit_code -e BINDING_PROBE_BUDGET_RUB=$BINDING_PROBE_BUDGET_RUB -e SOURCE_DUPLICATE_REPAIR=$SOURCE_DUPLICATE_REPAIR -e STOP_INTERRUPTED_JOB_ID=$STOP_INTERRUPTED_JOB_ID -e STOP_RUN_ID=${{ github.run_id }} -e EIS_PROBE_MODE=$EIS_PROBE_MODE test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null
 
   refresh_estimates:
-    if: github.event_name == 'workflow_dispatch' && inputs.refresh_estimates != '' && github.ref == 'refs/heads/feature/m3-agent-simple'
+    if: github.event_name == 'workflow_dispatch' && inputs.refresh_estimates != '' && !startsWith(inputs.eis_probe_mode, 'manifest:') && github.ref == 'refs/heads/feature/m3-agent-simple'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
