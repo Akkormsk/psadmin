@@ -34,7 +34,7 @@ def inspect_regional_archive(tender, document_type):
       <soapenv:Header><individualPerson_token>{eis_docs.token()}</individualPerson_token></soapenv:Header>
       <soapenv:Body><ws:getDocsByOrgRegionRequest>
         <index><id>{uuid.uuid4()}</id><createDateTime>{datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}</createDateTime><mode>PROD</mode></index>
-        <selectionParams><orgRegion>{tender.region}</orgRegion><subsystemType>PRIZ</subsystemType>
+        <selectionParams><orgRegion>{tender.region:02d}</orgRegion><subsystemType>PRIZ</subsystemType>
           <documentType44>{document_type}</documentType44><periodInfo><exactDate>{published_day}</exactDate></periodInfo>
         </selectionParams>
       </ws:getDocsByOrgRegionRequest></soapenv:Body>
@@ -111,10 +111,18 @@ with transaction.atomic():
               }.items()})
         if card.get('documents'):
             try:
-                doc = card['documents'][0]
-                data = eis_docs.fetch_document_via_eis(number, doc['name'])
-                report['document_read'] = {'bytes': len(data),
-                                           'nonempty': bool(data)}
+                packages = [eis_docs.download_archive(url) for url in eis_docs.fetch_archive_urls(number)]
+                files = {}
+                for package in packages:
+                    files.update(eis_docs.list_archive_files(package))
+                normalized = {eis_docs._normalize(path.rsplit('/', 1)[-1]): len(data)
+                              for path, data in files.items()}
+                matches = [normalized[eis_docs._normalize(doc['name'])]
+                           for doc in card['documents'] if eis_docs._normalize(doc['name']) in normalized]
+                report['document_read'] = {'declared': len(card['documents']),
+                                           'files_in_archive': len(files),
+                                           'matched': len(matches),
+                                           'nonempty_matches': sum(size > 0 for size in matches)}
             except eis_docs.EisDocsError as exc:
                 report['document_read'] = {'error': eis_docs._redact(str(exc))}
         try:
@@ -138,6 +146,11 @@ with transaction.atomic():
                                  'saved_participants': len((candidate.protocol or {}).get('participants') or []),
                                  'live_participants': len((current or {}).get('participants') or []),
                                  'live_protocol_found': bool(current)}
+            try:
+                result_records = eis_source.records_for(candidate.purchase_number)
+                report['results']['xml_types'] = sorted({r['doc_type'] for r in result_records})
+            except eis_docs.EisDocsError as exc:
+                report['results']['xml_error'] = eis_docs._redact(str(exc))
         else:
             report['results'] = {'error': 'На TEST нет сохранённого итогового протокола 44-ФЗ'}
     except protocols.ProtocolError as exc:
