@@ -14,6 +14,32 @@ from tender_selection.models import PullRun, FilterSettings, Tender
 
 with connection.cursor() as cursor:
     cursor.execute("SET default_transaction_read_only = on")
+
+# Inspect saved EAT outcomes only: never start an import or contact a provider.
+if os.getenv("GOSPLAN_CLIENT_ID") == "test":
+    selection = FilterSettings.objects.filter(pk=1).values(
+        "sources", "laws", "min_price", "window_days",
+    ).first()
+    eat_runs = PullRun.objects.filter(params__source="eat")
+    latest_eat = eat_runs.order_by("-started_at", "-pk").values(
+        "pk", "started_at", "finished_at", "ok", "error", "records_received",
+        "created_count", "updated_count", "duration_seconds", "params",
+    ).first()
+    latest_finished_eat = eat_runs.filter(finished_at__isnull=False).order_by(
+        "-started_at", "-pk",
+    ).values("pk", "started_at", "finished_at", "ok", "error", "params").first()
+    print(json.dumps({"eat_saved_state": {
+        "enabled": os.getenv("EAT_PULL_ENABLED"),
+        "token_present": bool(os.getenv("EAT_API_TOKEN")),
+        "organization_present": bool(os.getenv("EAT_EXT_SYSTEM")),
+        "selection": selection,
+        "latest": latest_eat,
+        "latest_finished": latest_finished_eat,
+        "saved_by_status": list(Tender.objects.filter(source="eat").values(
+            "status", "review",
+        ).annotate(count=Count("pk"))),
+        "unfinished_count": eat_runs.filter(finished_at__isnull=True).count(),
+    }}, ensure_ascii=False, default=str))
 try:
     History = apps.get_model("tender_selection", "TenderHistory")
     installed = True
