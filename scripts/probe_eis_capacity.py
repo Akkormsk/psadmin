@@ -131,12 +131,15 @@ def schema_probe():
 
 
 def nsi_probe():
+    is_223 = os.environ.get('EIS_PROBE_MODE') == 'nsi_223'
+    nsi_selector = ('<nsiCode223>nsiDocumentTypes223</nsiCode223>' if is_223
+                    else '<nsiCode44>nsiDocumentTypes</nsiCode44>')
     body = f'''<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
         xmlns:ws="http://zakupki.gov.ru/fz44/get-docs-ip/ws">
       <soapenv:Header><individualPerson_token>{eis_docs.token()}</individualPerson_token></soapenv:Header>
       <soapenv:Body><ws:getNsiRequest>
         <index><id>{uuid.uuid4()}</id><createDateTime>{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}</createDateTime><mode>PROD</mode></index>
-        <selectionParams><nsiCode44>nsiDocumentTypes</nsiCode44><nsiKind>all</nsiKind></selectionParams>
+        <selectionParams>{nsi_selector}<nsiKind>all</nsiKind></selectionParams>
       </ws:getNsiRequest></soapenv:Body>
     </soapenv:Envelope>'''.encode()
     with urlopen(Request(eis_docs.SOAP_URL, data=body,
@@ -148,7 +151,8 @@ def nsi_probe():
     urls = [node.text.strip() for node in root.iter()
             if name(node) == 'archiveUrl' and node.text and node.text.strip()]
     report = {'stage': 'nsi', 'errors': errors, 'archives': len(urls), 'xml_roots': [],
-              'notification_codes': [], 'catalog_counts': {}, 'public_priz_types': []}
+              'notification_codes': [], 'catalog_counts': {}, 'public_priz_types': [],
+              'public_ri223_types': []}
     codes = set()
     catalog_counts = Counter()
     for url in urls:
@@ -162,15 +166,18 @@ def nsi_probe():
                 xml = ET.fromstring(archive.read(info))
                 report['xml_roots'].append(name(xml))
                 for entry in xml.iter():
-                    if name(entry) != 'nsiDocumentTypes':
+                    if name(entry) not in ('nsiDocumentTypes', 'nsiDocumentTypes223'):
                         continue
                     fields = {name(child): (child.text or '').strip() for child in entry}
-                    catalog_counts[(fields.get('subsystemType', ''), fields.get('isDistributedPublicly', ''),
+                    public = fields.get('isDistributedPublicly', fields.get('distributedPublicly', ''))
+                    catalog_counts[(fields.get('subsystemType', ''), public,
                                     fields.get('isActual', ''))] += 1
                     if (fields.get('subsystemType') == 'PRIZ'
-                            and fields.get('isDistributedPublicly') == 'true'
+                            and public == 'true'
                             and fields.get('isActual') == 'true'):
                         report['public_priz_types'].append({key: fields.get(key) for key in ('documentType', 'documentName')})
+                    if fields.get('subsystemType') == 'RI223' and public == 'true':
+                        report['public_ri223_types'].append(fields)
                 for node in xml.iter():
                     if node.text and 'notification' in node.text.lower() and len(node.text) < 100:
                         codes.add(node.text.strip())
@@ -278,7 +285,7 @@ with transaction.atomic():
         size_probe()
     elif mode == 'schema':
         schema_probe()
-    elif mode in ('nsi', 'nsi_details'):
+    elif mode in ('nsi', 'nsi_details', 'nsi_223'):
         nsi_probe()
     elif mode == 'rate':
         rate_probe(((1.0, 30), (0.5, 30), (0.25, 20)))
