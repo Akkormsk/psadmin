@@ -167,6 +167,15 @@ with transaction.atomic():
                 result_docs = [r for r in result_records if 'protocol' in r['doc_type'].lower()]
                 if result_docs:
                     protocol_source = result_docs[-1]['source']
+                    applications = ((protocol_source.get('protocolInfo') or {})
+                                    .get('applicationsInfo') or {}).get('applicationInfo') or []
+                    if isinstance(applications, dict):
+                        applications = [applications]
+                    report['results']['xml_applications'] = len(applications)
+                    report['results']['xml_prices_present'] = sum(
+                        bool(row.get('finalPrice')) for row in applications if isinstance(row, dict))
+                    report['results']['xml_application_fields'] = sorted(
+                        applications[0].keys()) if applications and isinstance(applications[0], dict) else []
                     paths = []
                     def walk(value, path=''):
                         if isinstance(value, dict):
