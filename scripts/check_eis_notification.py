@@ -197,6 +197,17 @@ with transaction.atomic():
                             walk(value[0], path + '[]')
                     walk(protocol_source)
                     report['results']['xml_result_fields'] = paths[:70]
+                placements = [r['source'] for r in result_records if r['doc_type'] == 'fcsPlacementResult']
+                if placements:
+                    placement = placements[-1]
+                    report['results']['placement_applications_type'] = type(placement.get('applications')).__name__
+                    report['results']['placement_applications_keys'] = (
+                        sorted(placement['applications'].keys())
+                        if isinstance(placement.get('applications'), dict) else [])
+                    report['results']['placement_result_type'] = type(placement.get('result')).__name__
+                    report['results']['placement_result_keys'] = (
+                        sorted(placement['result'].keys())
+                        if isinstance(placement.get('result'), dict) else [])
             except eis_docs.EisDocsError as exc:
                 report['results']['xml_error'] = eis_docs._redact(str(exc))
         else:
