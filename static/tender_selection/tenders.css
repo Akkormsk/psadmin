@@ -375,7 +375,6 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
 .ts-tab-badge--warning { color:var(--warning-ink); }
 .ts-tab-badge--negative { color:var(--negative-ink); }
 .ts-tab-badge--positive { color:var(--positive-ink); }
-.ts-tab-panel .ts-notice-links { margin:0 0 16px; }
 
 /* Saved product finances: the same cells in the list and selected product. */
 .ts-product-select,.ts-products-columns { display:grid; grid-template-columns:minmax(0,2fr) minmax(70px,.65fr) minmax(78px,.35fr) minmax(0,4fr) auto; gap:12px; }
