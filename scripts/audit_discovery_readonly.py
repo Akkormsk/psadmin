@@ -17,6 +17,7 @@ with connection.cursor() as cursor:
 
 # Inspect saved EAT outcomes only: never start an import or contact a provider.
 if os.getenv("GOSPLAN_CLIENT_ID") == "test":
+    from tender_selection.services import visible_incoming_tender_queryset
     selection = FilterSettings.objects.filter(pk=1).values(
         "sources", "laws", "min_price", "window_days",
     ).first()
@@ -39,6 +40,13 @@ if os.getenv("GOSPLAN_CLIENT_ID") == "test":
             "status", "review",
         ).annotate(count=Count("pk"))),
         "unfinished_count": eat_runs.filter(finished_at__isnull=True).count(),
+        "unfinished": list(eat_runs.filter(finished_at__isnull=True).values(
+            "pk", "started_at", "records_received", "created_count",
+        )),
+        "visible_incoming": visible_incoming_tender_queryset().filter(source="eat").count(),
+        "saved_deadlines": list(Tender.objects.filter(source="eat", status="new").values(
+            "collecting_finished_at", "review",
+        )),
     }}, ensure_ascii=False, default=str))
 try:
     History = apps.get_model("tender_selection", "TenderHistory")
