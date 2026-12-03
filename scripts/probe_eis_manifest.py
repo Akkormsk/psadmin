@@ -73,7 +73,7 @@ def parse(data):
         raise SafeError("unsafe XML declaration")
     return ET.fromstring(data)
 
-def call(method, payload):
+def call(method, payload, original_uid=None):
     request_id = str(uuid.uuid4())
     created = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     body = (f'<s:Envelope xmlns:s="{SOAP}" xmlns:w="{WS}">'
@@ -89,11 +89,17 @@ def call(method, payload):
     emit(phase="transport", method=method, request_id=request_id,
          http_status=status, content_type=content_type, response_bytes=len(raw),
          elapsed=round(time.monotonic()-start,3))
+    info, error = decode_response(raw, method, request_id, original_uid)
+    emit(phase="soap", method=method, request_id=request_id,
+         elapsed=round(time.monotonic()-start, 3), error_code=error)
+    return request_id, info, error
+
+def decode_response(raw, method, request_id, original_uid=None):
     root = parse(raw)
     bodies = children(root,"Body")
     body_nodes = list(bodies[0]) if len(bodies)==1 else []
     expected = [n for n in body_nodes if name(n)==method+"Response"]
-    if len(expected)!=1:
+    if root.tag != "{"+SOAP+"}Envelope" or len(bodies)!=1 or len(body_nodes)!=1 or len(expected)!=1 or expected[0].tag != "{"+WS+"}"+method+"Response":
         # Log only XML element names and enumerated fault categories, never raw
         # response text, URLs, arbitrary headers or token-bearing error details.
         faults = [n for n in body_nodes if name(n)=="Fault"]
@@ -110,7 +116,7 @@ def call(method, payload):
         error_codes = [(n.text or "").strip() for n in root.iter() if name(n)=="code" and re.fullmatch(r"[0-9]{1,3}",(n.text or "").strip())]
         def safe_name(n):
             tag = name(n)
-            return tag if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,79}", tag) and TOKEN not in tag else "[redacted]"
+            return tag if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,79}", tag) and (not TOKEN or TOKEN not in tag) else "[redacted]"
         emit(phase="unexpected_response", method=method, request_id=request_id,
              root=safe_name(root), root_children=[safe_name(n) for n in root][:20],
              body_children=[safe_name(n) for n in body_nodes][:20],
@@ -120,18 +126,48 @@ def call(method, payload):
     node = expected[0]
     if uid(val(one(node, "index"), "refId")) != uid(request_id):
         raise SafeError("response refId mismatch")
-    info = one(node, "dataInfo")
-    errors = children(info, "errorInfo")
-    error = val(errors[0], "code") if errors else None
-    emit(phase="soap", method=method, request_id=request_id,
-         elapsed=round(time.monotonic()-start, 3), error_code=error)
-    return request_id, info, error
+    if method == "getPreparedPart":
+        if not original_uid or uid(val(node,"docRequestUid")) != uid(original_uid):
+            raise SafeError("response docRequestUid mismatch")
+        choices = [n for n in node if name(n) in ("dataInfo","errorInfo")]
+        if len(choices)!=1:
+            raise SafeError("invalid prepared response choice")
+        if name(choices[0])=="errorInfo":
+            return None, error_code(choices[0])
+        info = choices[0]
+        ready = val(info,"isPreparationCompleted")
+        if ready not in ("true","false","1","0"):
+            raise SafeError("invalid preparation flag")
+        if any(name(n) not in ("isPreparationCompleted","preparedPartInfo","preparedNotDownloadPartInfo") for n in info):
+            raise SafeError("unexpected prepared data element")
+        return info,None
+    info = one(node,"dataInfo")
+    tags = {name(n) for n in info}
+    if tags == {"errorInfo"}:
+        return None,error_code(one(info,"errorInfo"))
+    if tags == {"noData"}:
+        if val(info,"noData") not in ("true","1"):
+            raise SafeError("invalid noData")
+        return info,None
+    if tags == {"archiveUrl"} and all((n.text or "").strip() for n in info):
+        return info,None
+    raise SafeError("invalid regional response choice")
+
+def error_code(node):
+    code = val(node,"code")
+    if not re.fullmatch(r"[+-]?[0-9]{1,10}",code):
+        raise SafeError("invalid EIS error code")
+    val(node,"message")  # required by XSD; never print potentially sensitive message
+    return str(int(code))
+
 
 def archive_url(url, request_id):
     p = urlsplit(url)
     if p.scheme != "https" or p.hostname != HOST or p.username or p.password or p.port not in (None,443):
         raise SafeError("archive host not approved")
     q = parse_qs(p.query)
+    if len(q.get("docRequestUid",[]))!=1 or len(q.get("compoundUid",[]))!=1:
+        raise SafeError("missing or ambiguous archive URL identifiers")
     if request_id and uid(q.get("docRequestUid", [""])[0]) != uid(request_id):
         raise SafeError("archive request id mismatch")
     return uid(q.get("compoundUid", [""])[0])
@@ -212,7 +248,7 @@ def cell(region, day, hour, law, subsystem, target):
     params = (f"<selectionParams><orgRegion>{region}</orgRegion><subsystemType>{subsystem}</subsystemType>"
               f"<documentType{law}>{target}</documentType{law}><periodInfo>{period}</periodInfo></selectionParams>")
     request_id, info, error = call("getDocsByOrgRegion", params)
-    if error:
+    if error is not None:
         raise SafeError("EIS code " + error)
     nodata = children(info,"noData")
     initial = children(info,"archiveUrl")
@@ -229,10 +265,10 @@ def cell(region, day, hour, law, subsystem, target):
     known_ids = set(initial_ids)
     while True:
         time.sleep(10)
-        _, info, error = call("getPreparedPart",f"<docRequestUid>{request_id}</docRequestUid>")
+        _, info, error = call("getPreparedPart",f"<docRequestUid>{request_id}</docRequestUid>",original_uid=request_id)
         if error == "39":
             continue
-        if error:
+        if error is not None:
             raise SafeError("EIS code " + error)
         ready = val(info,"isPreparationCompleted")
         if ready not in ("true","false","1","0"):
@@ -255,6 +291,8 @@ def cell(region, day, hour, law, subsystem, target):
         raise SafeError("final manifest missing initial archive identifiers")
     for url in manifest.values():
         stats.update(fetch(url,request_id,target,records))
+    if not records:
+        raise SafeError("nonempty manifest produced no requested notices")
     emit(phase="cell", hour=hour, status="complete", archives=len(manifest),
          unique_notices=len(records), unique_tenders=len({n for n,_ in records}),
          elapsed=round(time.monotonic()-begin,3), **stats)
