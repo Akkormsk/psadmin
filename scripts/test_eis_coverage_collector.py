@@ -2,6 +2,7 @@ import datetime as dt
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 import eis_coverage_collector as c
 
@@ -68,6 +69,23 @@ class CoverageTests(unittest.TestCase):
         <nsiDocumentTypes><documentType>otherLaw</documentType><documentName>Other</documentName><subsystemType>RI223</subsystemType><isActual>true</isActual><isDistributedPublicly>true</isDistributedPublicly></nsiDocumentTypes>
         </export>"""
         self.assertEqual(c.parse_public_priz_types(xml),{"notice44":"Notice"})
+    def test_nsi_response_correlation_and_error(self):
+        request_id=str(uuid.uuid4())
+        response=f"""<s:Envelope xmlns:s="{c.p.SOAP}" xmlns:w="{c.p.WS}"><s:Body>
+        <w:getNsiResponse><index><refId>{request_id}</refId></index>
+        <dataInfo><archiveUrl>https://int.zakupki.gov.ru/archive.zip</archiveUrl></dataInfo>
+        </w:getNsiResponse></s:Body></s:Envelope>""".encode()
+        urls,error=c.decode_nsi_response(response,request_id)
+        self.assertEqual(urls,["https://int.zakupki.gov.ru/archive.zip"])
+        self.assertIsNone(error)
+        mismatch=response.replace(request_id.encode(),str(uuid.uuid4()).encode())
+        with self.assertRaises(c.p.SafeError):
+            c.decode_nsi_response(mismatch,request_id)
+        failed=f"""<s:Envelope xmlns:s="{c.p.SOAP}" xmlns:w="{c.p.WS}"><s:Body>
+        <w:getNsiResponse><index><refId>{request_id}</refId></index>
+        <dataInfo><errorInfo><code>13</code><message>Quota</message></errorInfo></dataInfo>
+        </w:getNsiResponse></s:Body></s:Envelope>""".encode()
+        self.assertEqual(c.decode_nsi_response(failed,request_id),([], "13"))
     def test_oversized_daily_cell_splits_and_block_stops(self):
         c.plan(self.db,self.cfg,dt.datetime(2026,12,2,12,tzinfo=c.UTC))
         key=self.db.execute("SELECT day,hour,region,target FROM cells WHERE hour='day' LIMIT 1").fetchone()

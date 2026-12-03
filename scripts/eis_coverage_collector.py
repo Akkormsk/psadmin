@@ -12,11 +12,13 @@ import sqlite3
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request
 from urllib.error import HTTPError
 import zipfile
+from xml.sax.saxutils import escape
 import probe_eis_manifest as p
 
 UTC = dt.timezone.utc
@@ -136,10 +138,9 @@ def discover_types(limiter):
     p.emit = lambda **fields: None
     payload = ("<selectionParams><nsiCode44>" + NSI_TYPES_CODE +
                "</nsiCode44><nsiKind>all</nsiKind></selectionParams>")
-    _, info, error = p.call("getNsi", payload)
+    urls, error = call_nsi(payload, limiter)
     if error is not None:
         raise p.SafeError("EIS code " + error)
-    urls = [(node.text or "").strip() for node in p.children(info, "archiveUrl")]
     if not urls or any(not trusted_eis_url(url) for url in urls):
         raise p.SafeError("invalid EIS NSI archive manifest")
     result = {}
@@ -165,6 +166,44 @@ def discover_types(limiter):
     if not result:
         raise p.SafeError("EIS returned no current public PRIZ document types")
     return [{"code": code, "name": result[code]} for code in sorted(result)]
+
+
+def decode_nsi_response(raw, request_id):
+    root = p.parse(raw)
+    bodies = p.children(root, "Body")
+    body_nodes = list(bodies[0]) if len(bodies) == 1 else []
+    responses = [node for node in body_nodes if p.name(node) == "getNsiResponse"]
+    if (root.tag != "{" + p.SOAP + "}Envelope" or len(bodies) != 1 or
+            len(body_nodes) != 1 or len(responses) != 1 or
+            responses[0].tag != "{" + p.WS + "}getNsiResponse"):
+        raise p.SafeError("invalid EIS NSI response envelope")
+    response = responses[0]
+    if p.uid(p.val(p.one(response, "index"), "refId")) != p.uid(request_id):
+        raise p.SafeError("EIS NSI response refId mismatch")
+    info = p.one(response, "dataInfo")
+    errors = p.children(info, "errorInfo")
+    if len(errors) == 1 and len(info) == 1:
+        return [], p.error_code(errors[0])
+    urls = [(node.text or "").strip() for node in p.children(info, "archiveUrl")]
+    if not urls or len(urls) != len(info) or any(not url for url in urls):
+        raise p.SafeError("invalid EIS NSI archive response")
+    return urls, None
+
+
+def call_nsi(payload, limiter):
+    request_id = str(uuid.uuid4())
+    created = dt.datetime.now(UTC).isoformat(timespec="seconds")
+    body = (f'<s:Envelope xmlns:s="{p.SOAP}" xmlns:w="{p.WS}">'
+            f'<s:Header><individualPerson_token>{escape(p.TOKEN)}</individualPerson_token></s:Header>'
+            f'<s:Body><w:getNsiRequest><index><id>{request_id}</id>'
+            f'<createDateTime>{created}</createDateTime><mode>PROD</mode></index>'
+            f'{payload}</w:getNsiRequest></s:Body></s:Envelope>').encode()
+    request = Request(p.ENDPOINT, data=body, headers={"Content-Type": "text/xml; charset=utf-8"})
+    with limiter.open(request, "soap") as response:
+        raw = response.read(8 * 1024 * 1024 + 1)
+    if len(raw) > 8 * 1024 * 1024:
+        raise p.SafeError("EIS NSI response exceeds size limit")
+    return decode_nsi_response(raw, request_id)
 
 
 def parse_public_priz_types(raw):
