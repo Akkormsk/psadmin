@@ -54,6 +54,8 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(regions[0]["code"],"01")
         self.assertEqual(regions[1]["code"],"02")
         self.assertEqual(len(regions),80)
+        unclosed="<select>"+"".join(option.rsplit("</option>",1)[0] for option in options)+"</select>"
+        self.assertEqual(len(c.parse_regions(unclosed)),80)
         with self.assertRaises(ValueError):
             c.parse_regions("<select><option value='01'>Only one</option></select>")
     def test_dynamic_nsi_filters_actual_public_priz(self):

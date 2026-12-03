@@ -32,9 +32,17 @@ class RegionOptions(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.options = []
         self.current = None
+        self.tag_counts = collections.Counter()
+
+    def finish_option(self):
+        if self.current is not None:
+            self.options.append((self.current["value"], "".join(self.current["name"]).strip()))
+            self.current = None
 
     def handle_starttag(self, tag, attrs):
+        self.tag_counts[tag.lower()] += 1
         if tag.lower() == "option":
+            self.finish_option()
             self.current = {"value": dict(attrs).get("value", ""), "name": []}
 
     def handle_data(self, data):
@@ -42,9 +50,12 @@ class RegionOptions(HTMLParser):
             self.current["name"].append(data)
 
     def handle_endtag(self, tag):
-        if tag.lower() == "option" and self.current is not None:
-            self.options.append((self.current["value"], "".join(self.current["name"]).strip()))
-            self.current = None
+        if tag.lower() in ("option", "select"):
+            self.finish_option()
+
+    def close(self):
+        super().close()
+        self.finish_option()
 
 
 def region_code(value):
@@ -70,7 +81,7 @@ def parse_regions(html):
             raise ValueError("conflicting duplicate region codes")
         result[code] = name
     if len(result) < 80:
-        raise ValueError("incomplete EIS region directory")
+        raise ValueError(f"incomplete EIS region directory; parsed={len(result)} options={len(parser.options)} tags={dict(parser.tag_counts)}")
     return [{"code": code, "name": name} for code, name in sorted(result.items())]
 
 
