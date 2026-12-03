@@ -116,6 +116,43 @@ def size_probe():
     return results
 
 
+def nsi_probe():
+    body = f'''<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+        xmlns:ws="http://zakupki.gov.ru/fz44/get-docs-ip/ws">
+      <soapenv:Header><individualPerson_token>{eis_docs.token()}</individualPerson_token></soapenv:Header>
+      <soapenv:Body><ws:getNsiRequest>
+        <index><id>{uuid.uuid4()}</id><createDateTime>{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}</createDateTime><mode>PROD</mode></index>
+        <selectionParams><nsiCode44>nsiDocumentTypes</nsiCode44><nsiKind>all</nsiKind></selectionParams>
+      </ws:getNsiRequest></soapenv:Body>
+    </soapenv:Envelope>'''.encode()
+    with urlopen(Request(eis_docs.SOAP_URL, data=body,
+                         headers={'Content-Type': 'text/xml; charset=utf-8'}),
+                 timeout=eis_docs.REQUEST_TIMEOUT) as response:
+        root = ET.fromstring(response.read())
+    errors = [{name(child): eis_docs._redact((child.text or '')[:150]) for child in node}
+              for node in root.iter() if name(node) == 'errorInfo']
+    urls = [node.text.strip() for node in root.iter()
+            if name(node) == 'archiveUrl' and node.text and node.text.strip()]
+    report = {'stage': 'nsi', 'errors': errors, 'archives': len(urls), 'xml_roots': [],
+              'notification_codes': []}
+    codes = set()
+    for url in urls:
+        parts = urlsplit(url)
+        if parts.scheme != 'https' or not (parts.hostname or '').endswith('.zakupki.gov.ru'):
+            raise ValueError('untrusted archive host')
+        with zipfile.ZipFile(io.BytesIO(eis_docs.download_archive(url))) as archive:
+            for info in archive.infolist():
+                if not info.filename.lower().endswith('.xml'):
+                    continue
+                xml = ET.fromstring(archive.read(info))
+                report['xml_roots'].append(name(xml))
+                for node in xml.iter():
+                    if node.text and 'notification' in node.text.lower() and len(node.text) < 100:
+                        codes.add(node.text.strip())
+    report['notification_codes'] = sorted(codes)
+    print(json.dumps(report, ensure_ascii=False), flush=True)
+
+
 def rate_probe(stages):
     regions = (77, 50, 78, 6)
     counts = Counter()
@@ -201,6 +238,8 @@ with transaction.atomic():
                          ensure_ascii=False), flush=True)
     elif mode == 'size':
         size_probe()
+    elif mode == 'nsi':
+        nsi_probe()
     elif mode == 'rate':
         rate_probe(((1.0, 30), (0.5, 30), (0.25, 20)))
     elif mode == 'burst':
