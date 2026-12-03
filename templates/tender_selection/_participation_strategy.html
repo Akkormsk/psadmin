@@ -1,7 +1,7 @@
 {% load tender_selection_extras %}
 {% if strategy %}
 <section class="panel panel--separated ts-strategy" id="participation-strategy" data-participation-strategy>
-  <div class="panel-header"><h2 class="panel-title">Стратегия участия</h2><a class="ts-quiet" href="#tender-economy">К экономике ↗</a></div>
+  <div class="panel-header"><h2 class="panel-title">Стратегия участия</h2>{% include "tender_selection/_analytics_settings_link.html" %}</div>
   <div class="ts-strategy-workspace">
     <p data-strategy-stale class="ts-warn" hidden>Экономика изменилась. Обновляем стратегию… <button type="button" class="ts-doc-link" data-strategy-reload>Обновить</button></p>
     {% if is_archived or active_stage == "result" %}<p class="ts-sub">Ретроспективный сценарий. Фактическая цена и результат торгов не изменяются.</p>{% endif %}
@@ -59,10 +59,7 @@
         </table></div>
       </details>
     {% else %}
-      <div class="ts-strategy-unavailable">
-        <div><strong>Стратегия пока недоступна</strong><p>{{ strategy.reason }}{% if strategy.conditions_reason %} {{ strategy.conditions_reason }}{% endif %}</p>{% if strategy.input_issues %}<details class="disclosure ts-stats-details"><summary>Что проверить ({{ strategy.input_issues|length }})</summary>{% for line in strategy.input_issues %}<p>{{ line.name }} — {{ line.reason }}</p>{% endfor %}</details>{% endif %}{% if price_stats %}<p class="ts-sub">Рыночный прогноз доступен ниже.</p>{% endif %}</div>
-        <a class="button-secondary" href="#ts-panel-products">К товарам ↗</a>
-      </div>
+      {% include "tender_selection/_strategy_locked.html" %}
     {% endif %}
   </div>
 </section>

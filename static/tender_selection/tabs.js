@@ -25,6 +25,16 @@
         activate(target, true);
       });
     });
+    // The contextual blocker link must work even on repeat clicks with the same URL hash.
+    workspace.addEventListener('click', function (event) {
+      var link = event.target.closest('[data-strategy-products-link]');
+      if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      var tab = tabs.find(function (candidate) { return candidate.getAttribute('aria-controls') === 'ts-panel-products'; });
+      if (!tab) return;
+      event.preventDefault();
+      activate(tab, true);
+      document.getElementById('ts-panel-products').scrollIntoView({block:'start'});
+    });
     function revealAnchor() {
       var target = document.getElementById(window.location.hash.slice(1));
       var panel = target && target.closest('.ts-tab-panel');

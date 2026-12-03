@@ -907,6 +907,20 @@ def tender_detail(request, pk):
                                 input_status=(product_calculation or {}).get("input_status"))
         if tender.outcome_status == Tender.OUTCOME_WON:
             strategy["editable"] = False
+        if not strategy["complete"] and not economy.get("complete"):
+            # Count the same top-level positions the Products tab presents.
+            # A stale, partial or unavailable estimate is not a confirmed cost.
+            positions = [*ungrouped_display_items, *display_item_groups]
+            if positions:
+                finances = [position.get("finance") or {} for position in positions]
+                strategy["cost_progress"] = {
+                    "total": len(finances),
+                    "confirmed": sum(
+                        finance.get("state") == "current" and bool(finance.get("complete"))
+                        and finance.get("purchase_total") is not None
+                        for finance in finances
+                    ),
+                }
     if analysis_snapshot and request.GET.get("strategy_only") == "1":
         response = render(request, "tender_selection/_participation_strategy.html", {
             "strategy": strategy, "price_stats": stats, "tender": tender,

@@ -1,0 +1,35 @@
+<div class="ts-strategy-locked" data-strategy-locked>
+  {# Decorative skeleton matches the actual strategy scale. No computed values, controls, or financial data. #}
+  <div class="ts-strategy-ghost" aria-hidden="true" inert>
+    <div class="ts-strategy-headline">
+      <div><span class="ts-sub">Рыночное снижение</span><strong>—</strong></div>
+      <div><span class="ts-sub">Предел снижения · минимальный ROI</span><strong>—</strong></div>
+      <div><span class="ts-sub">Юридический риск</span><strong>—</strong></div>
+    </div>
+    <div class="ts-strategy-scenario">
+      <div class="ts-strategy-scenario-head"><strong>Проверить сценарий</strong><span class="ts-sub">Снижение · —%</span></div>
+      <div class="ts-strategy-scale">
+        <div class="ts-strategy-scale-label"><span>Рынок · центральный диапазон</span><span>Медиана —%</span></div>
+        <svg class="ts-strategy-market-track" viewBox="30 0 540 14" preserveAspectRatio="none"><rect class="ts-strategy-market" x="136" y="2" width="144" height="10" rx="1"/><line class="ts-forecast-median" x1="202" x2="202" y1="0" y2="14"/></svg>
+        <div class="ts-strategy-scale-label"><span>Допустимое снижение</span><span>План: —%</span></div>
+        <div class="ts-strategy-track">
+          <svg class="ts-strategy-financial-track" viewBox="30 0 540 24" preserveAspectRatio="none"><rect class="ts-strategy-zone--good" x="30" y="3" width="210" height="18"/><rect class="ts-strategy-zone--thin" x="240" y="3" width="64" height="18"/><rect class="ts-strategy-zone--below" x="304" y="3" width="66" height="18"/><rect class="ts-strategy-zone--loss" x="370" y="3" width="200" height="18"/><line class="ts-strategy-plan" x1="180" x2="180" y1="0" y2="24"/></svg>
+          <span class="ts-strategy-ghost-thumb"></span>
+        </div>
+        <div class="ts-strategy-ticks"><span>0%</span><span>20%</span><span>40%</span><span>60%</span><span>80%</span><span>100%</span></div>
+      </div>
+      <div class="ts-strategy-legend ts-sub"><span><i class="ts-strategy-zone--good"></i>Целевой ROI</span><span><i class="ts-strategy-zone--thin"></i>Минимальный ROI</span><span><i class="ts-strategy-zone--below"></i>Безубыточность</span><span><i class="ts-strategy-zone--loss"></i>Убыток</span></div>
+      <div class="ts-strategy-metrics"><div><span class="ts-sub">Цена предложения</span><strong>—</strong></div><div><span class="ts-sub">Чистая прибыль</span><strong>—</strong></div><div><span class="ts-sub">ROI</span><strong>—</strong></div></div>
+    </div>
+  </div>
+  <div class="ts-strategy-notice">
+    <div class="ts-strategy-notice-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg></div>
+    <h3>{% if strategy.cost_progress and strategy.cost_progress.confirmed < strategy.cost_progress.total and not strategy.input_issues %}Подтвердите себестоимость{% else %}Стратегия пока недоступна{% endif %}</h3>
+    <p>{{ strategy.reason }}{% if strategy.conditions_reason %} {{ strategy.conditions_reason }}{% endif %}</p>
+    {% if strategy.input_issues %}<details class="disclosure ts-stats-details"><summary>Что проверить ({{ strategy.input_issues|length }})</summary>{% for line in strategy.input_issues %}<p>{{ line.name }} — {{ line.reason }}</p>{% endfor %}</details>{% endif %}
+    <a class="button-success" href="#ts-panel-products" data-strategy-products-link>Перейти в товары <span aria-hidden="true">→</span></a>
+    {% if strategy.cost_progress and strategy.cost_progress.confirmed < strategy.cost_progress.total %}
+    <div class="ts-strategy-cost-progress"><span>{{ strategy.cost_progress.confirmed }} из {{ strategy.cost_progress.total }} позиций рассчитано</span><progress value="{{ strategy.cost_progress.confirmed }}" max="{{ strategy.cost_progress.total }}" aria-label="Подтверждённые себестоимости позиций"></progress></div>
+    {% endif %}
+  </div>
+</div>

@@ -313,7 +313,8 @@ body.workspace-embedded .ts-detail--document .ts-linkchip {
 .ts-detail > .ts-tabs-workspace { margin-top:14px; padding:0; overflow:hidden; }
 .ts-tabs { display:flex; overflow-x:auto; border-bottom:1px solid var(--separator); padding:0 16px; }
 .ts-tabs [role="tab"] { flex:1 0 auto; white-space:nowrap; padding:15px 18px 12px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--ink-2); font:inherit; cursor:pointer; }
-.ts-tabs [aria-selected="true"] { color:var(--ink); font-weight:650; border-bottom-color:var(--positive-ink); }
+.ts-tabs [aria-selected="true"] { color:var(--positive-ink); font-weight:650; background:var(--accent-tint); border-bottom-color:var(--accent); box-shadow:none; }
+.ts-tabs [role="tab"]:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
 .ts-tab-panel { padding:22px; min-width:0; }
 .ts-tab-panel[hidden] { display:none !important; }
 .ts-detail .ts-tab-panel > .panel { margin:0; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
