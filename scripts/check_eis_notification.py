@@ -3,6 +3,7 @@ import datetime
 import io
 import json
 import os
+import time
 import uuid
 import zipfile
 from urllib.request import Request, urlopen
@@ -19,7 +20,7 @@ from tender_selection import eis_docs, eis_source
 from tender_selection.models import Tender
 from tender_selection.notification import parse_notification
 from tender_selection import protocols
-from tender_selection.documents import DocumentError, fetch_document
+from tender_selection.documents import DocumentError, fetch_document, extract_preview
 
 
 def local_name(node):
@@ -27,6 +28,7 @@ def local_name(node):
 
 
 def inspect_regional_archive(tender, document_type):
+    started = time.monotonic()
     if not tender.region or not tender.published_at:
         return {'error': 'В сохранённой карточке нет региона или даты публикации'}
     published_day = tender.published_at.date().isoformat()
@@ -49,12 +51,13 @@ def inspect_regional_archive(tender, document_type):
             if local_name(node) == 'archiveUrl' and node.text and node.text.strip()]
     report = {'region': tender.region, 'date': published_day, 'type': document_type,
               'archive_count': len(urls), 'errors': errors, 'xml_files': 0,
-              'notices': 0, 'known_number_found': False, 'fields_present': {}}
+              'notices': 0, 'archive_bytes': 0, 'known_number_found': False, 'fields_present': {}}
     for url in urls:
         parsed = urlsplit(url)
         if parsed.scheme != 'https' or not (parsed.hostname or '').endswith('.zakupki.gov.ru'):
             raise ValueError('ЕИС вернул архив вне доверенного домена')
         data = eis_docs.download_archive(url)
+        report['archive_bytes'] += len(data)
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             for info in archive.infolist():
                 if not info.filename.lower().endswith('.xml'):
@@ -81,6 +84,7 @@ def inspect_regional_archive(tender, document_type):
                             'deadline': bool((mass_card.get('dates') or {}).get('collect_end')),
                             'customer': bool((mass_card.get('customer') or {}).get('name')),
                         }
+    report['elapsed_seconds'] = round(time.monotonic() - started, 2)
     return report
 
 number = os.environ['INSPECT_TENDER_NUMBER']
@@ -127,6 +131,11 @@ with transaction.atomic():
                 try:
                     direct_data = fetch_document(card['documents'][0]['url'], timeout=12)
                     report['document_read']['public_file_bytes'] = len(direct_data)
+                    preview = extract_preview(direct_data, card['documents'][0]['name'])
+                    report['document_read']['preview'] = {
+                        'kind': preview.get('kind'), 'html_chars': len(preview.get('html') or ''),
+                        'error': preview.get('error'),
+                    }
                 except DocumentError as exc:
                     report['document_read']['public_file_error'] = str(exc)
             except eis_docs.EisDocsError as exc:
