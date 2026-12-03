@@ -148,8 +148,9 @@ def nsi_probe():
     urls = [node.text.strip() for node in root.iter()
             if name(node) == 'archiveUrl' and node.text and node.text.strip()]
     report = {'stage': 'nsi', 'errors': errors, 'archives': len(urls), 'xml_roots': [],
-              'notification_codes': []}
+              'notification_codes': [], 'catalog_counts': {}, 'public_priz_types': []}
     codes = set()
+    catalog_counts = Counter()
     for url in urls:
         parts = urlsplit(url)
         if parts.scheme != 'https' or not (parts.hostname or '').endswith('.zakupki.gov.ru'):
@@ -160,10 +161,21 @@ def nsi_probe():
                     continue
                 xml = ET.fromstring(archive.read(info))
                 report['xml_roots'].append(name(xml))
+                for entry in xml.iter():
+                    if name(entry) != 'nsiDocumentTypes':
+                        continue
+                    fields = {name(child): (child.text or '').strip() for child in entry}
+                    catalog_counts[(fields.get('subsystemType', ''), fields.get('isDistributedPublicly', ''),
+                                    fields.get('isActual', ''))] += 1
+                    if (fields.get('subsystemType') == 'PRIZ'
+                            and fields.get('isDistributedPublicly') == 'true'
+                            and fields.get('isActual') == 'true'):
+                        report['public_priz_types'].append({key: fields.get(key) for key in ('documentType', 'documentName')})
                 for node in xml.iter():
                     if node.text and 'notification' in node.text.lower() and len(node.text) < 100:
                         codes.add(node.text.strip())
     report['notification_codes'] = sorted(codes)
+    report['catalog_counts'] = {'/'.join(key): count for key, count in sorted(catalog_counts.items())}
     if os.environ.get('EIS_PROBE_MODE') == 'nsi_details':
         samples = []
         for url in urls:
