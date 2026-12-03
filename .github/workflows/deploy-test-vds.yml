@@ -83,6 +83,12 @@ on:
         default: false
         type: boolean
 
+      inspect_eis_full_week:
+        description: "Read-only full seven-day 44-FZ EIS scan with one-minute checkpoint; no deployment or AI"
+        required: false
+        default: false
+        type: boolean
+
       eis_probe_mode:
         description: "config, nsi, size, rate, burst or parallel; used only with inspect_eis_capacity"
         required: false
@@ -139,8 +145,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  eis_full_week:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_eis_full_week && github.ref == 'refs/heads/feature/tender-intake-manual'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      SSH_USER: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+      - name: Read all selected EIS archives from TEST
+        run: |
+          set -euo pipefail
+          inspection_code="$(base64 -w 0 scripts/scan_eis_44_week.py)"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null \
+            | tee "$RUNNER_TEMP/eis-full-week.jsonl"
+      - name: Save scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eis-full-week-${{ github.run_id }}
+          path: ${{ runner.temp }}/eis-full-week.jsonl
+          if-no-files-found: ignore
+
   deploy:
-    if: github.ref == 'refs/heads/test-server' && !inputs.inspect_tender_number && !inputs.refresh_estimates
+    if: github.ref == 'refs/heads/test-server' && !inputs.inspect_tender_number && !inputs.refresh_estimates && !inputs.inspect_eis_full_week
     runs-on: ubuntu-22.04
     env:
       TEST_URL: https://test.admin.psodin.ru
