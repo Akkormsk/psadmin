@@ -82,8 +82,10 @@
 .ts-menu__list a:hover, .ts-menu__list button:hover { background: var(--tint-neutral); }
 .ts-menu__list .is-danger { color: var(--negative-ink); }
 .ts-menu__list small { display: block; color: var(--ink-3); font-size: 12px; }
-.ts-show-hidden { height: 42px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--tint-neutral); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.ts-show-hidden:hover { background: var(--surface); border-color: var(--ink-3); }
+.ts-show-hidden { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 7px; min-height: 42px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.ts-show-hidden svg { flex: none; }
+.ts-show-hidden:hover { background: var(--tint-neutral); color: var(--ink); text-decoration: none; }
+.ts-show-hidden:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- bulk bar ---------- */
 .ts-bulkbar { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 8px; border-bottom: 1px solid var(--separator); font-size: 14px; color: var(--ink-2); }
@@ -373,7 +375,6 @@ body.workspace-embedded .ts-detail--document .ts-tab-panel > details.panel { pad
 .ts-tab-badge--warning { color:var(--warning-ink); }
 .ts-tab-badge--negative { color:var(--negative-ink); }
 .ts-tab-badge--positive { color:var(--positive-ink); }
-.ts-tab-panel .ts-notice-links { margin:0 0 16px; }
 
 /* Saved product finances: the same cells in the list and selected product. */
 .ts-product-select,.ts-products-columns { display:grid; grid-template-columns:minmax(0,2fr) minmax(70px,.65fr) minmax(78px,.35fr) minmax(0,4fr) auto; gap:12px; }

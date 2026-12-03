@@ -9,7 +9,7 @@ services:
       dockerfile: deploy/vds/Dockerfile
     env_file: ../../../psadmin-test.env
     environment:
-      GOSPLAN_API_DISABLED: "1"
+      GOSPLAN_API_DISABLED: "0"
       TENDER_DISCOVERY_ROLE: standalone
       TENDER_DISCOVERY_FEED_DIR: /var/lib/psadmin-test-discovery
       GOSPLAN_QUOTA_DIR: /var/lib/psadmin-shared-quota
