@@ -11,6 +11,12 @@ on:
         required: false
         type: string
 
+      inspect_vds_resources:
+        description: "Read-only VDS RAM, disk, Docker and backup usage; skips deployment"
+        required: false
+        default: false
+        type: boolean
+
       restore_board_tender:
         description: "Explicitly return one selected TEST tender to kanban for 168 hours, preserving EIS deadline and calculations"
         required: false
@@ -128,7 +134,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/test-server' && !inputs.inspect_tender_number && !inputs.refresh_estimates
+    if: github.ref == 'refs/heads/test-server' && !inputs.inspect_vds_resources && !inputs.inspect_tender_number && !inputs.refresh_estimates
     runs-on: ubuntu-22.04
     env:
       TEST_URL: https://test.admin.psodin.ru
@@ -555,6 +561,44 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T -e INSPECT_TENDER_NUMBER=$INSPECT_NUMBER -e INSPECT_ORIGINAL_DOCUMENT_B64=$original_document -e ROUTE_AUDIT_CODE=$route_audit_code -e BINDING_PROBE_BUDGET_RUB=$BINDING_PROBE_BUDGET_RUB -e SOURCE_DUPLICATE_REPAIR=$SOURCE_DUPLICATE_REPAIR -e STOP_INTERRUPTED_JOB_ID=$STOP_INTERRUPTED_JOB_ID -e STOP_RUN_ID=${{ github.run_id }} test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null
+
+  inspect_vds_resources:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_vds_resources
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      SSH_USER: deploy
+    steps:
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+      - name: Read VDS resources without changing the server
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          printf '%s\n' '--- memory ---'
+          free -h
+          printf '%s\n' '--- disk ---'
+          df -h /
+          printf '%s\n' '--- containers ---'
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          printf '%s\n' '--- docker disk ---'
+          docker system df
+          printf '%s\n' '--- selected directories ---'
+          du -sh /home/deploy/backups /home/deploy/psadmin /home/deploy/psadmin-test /var/log 2>/dev/null || true
+          REMOTE
 
   refresh_estimates:
     if: github.event_name == 'workflow_dispatch' && inputs.refresh_estimates != '' && github.ref == 'refs/heads/feature/m3-agent-simple'
