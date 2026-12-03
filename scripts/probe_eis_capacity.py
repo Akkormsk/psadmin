@@ -19,6 +19,7 @@ django.setup()
 
 from django.db import connection, transaction
 from tender_selection import eis_docs
+from tender_selection.models import FilterSettings
 
 DOCUMENT_TYPE = 'epNotificationEF2020'
 DAY = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
@@ -189,7 +190,16 @@ with transaction.atomic():
     with connection.cursor() as cursor:
         cursor.execute('SET TRANSACTION READ ONLY')
     mode = os.environ.get('EIS_PROBE_MODE', 'size')
-    if mode == 'size':
+    if mode == 'config':
+        settings = FilterSettings.objects.filter(pk=1).first()
+        print(json.dumps({'stage': 'config',
+                          'regions': (settings.regions or []) if settings else [],
+                          'laws': (settings.laws or []) if settings else [],
+                          'sources': (settings.sources or []) if settings else [],
+                          'min_price': str(settings.min_price) if settings else None,
+                          'window_days': settings.window_days if settings else None},
+                         ensure_ascii=False), flush=True)
+    elif mode == 'size':
         size_probe()
     elif mode == 'rate':
         rate_probe(((1.0, 30), (0.5, 30), (0.25, 20)))
