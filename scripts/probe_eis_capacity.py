@@ -7,6 +7,7 @@ import time
 import uuid
 import zipfile
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
@@ -145,6 +146,41 @@ def rate_probe(stages):
                           'archives_total': counts['archives']}, ensure_ascii=False), flush=True)
 
 
+def parallel_probe():
+    regions = (77, 50, 78, 6)
+    serial = 0
+    for workers in (2, 4):
+        started = time.monotonic()
+        results = []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = []
+            for offset in range(20):
+                index = serial + offset
+                day = DAY - dt.timedelta(days=index // len(regions))
+                futures.append(pool.submit(request_region, regions[index % len(regions)], day))
+            for future in as_completed(futures):
+                result = future.result()
+                result.pop('urls', None)
+                results.append(result)
+                if result.get('error') or result.get('errors'):
+                    for pending in futures:
+                        pending.cancel()
+                    break
+        elapsed = time.monotonic()-started
+        report = {'stage': 'parallel', 'workers': workers, 'completed': len(results),
+                  'elapsed_seconds': round(elapsed, 2),
+                  'requests_per_minute': round(len(results)*60/elapsed, 1),
+                  'max_response_seconds': max((row['seconds'] for row in results), default=0),
+                  'archives': sum(row.get('archive_count', 0) for row in results)}
+        failures = [row for row in results if row.get('error') or row.get('errors')]
+        if failures:
+            report['failure'] = failures[0]
+        print(json.dumps(report, ensure_ascii=False), flush=True)
+        if failures:
+            break
+        serial += len(results)
+
+
 if not eis_docs.token():
     raise RuntimeError('EIS token is not configured on TEST')
 if connection.vendor != 'postgresql':
@@ -159,5 +195,7 @@ with transaction.atomic():
         rate_probe(((1.0, 30), (0.5, 30), (0.25, 20)))
     elif mode == 'burst':
         rate_probe(((0.25, 20),))
+    elif mode == 'parallel':
+        parallel_probe()
     else:
         raise ValueError('invalid probe mode')
