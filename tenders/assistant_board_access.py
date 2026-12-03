@@ -51,10 +51,10 @@ def board_snapshot(board):
 
 def _state(arguments):
     if "board_id" in arguments:
-        board = WorkBoard.objects.select_for_update().get(pk=arguments["board_id"])
+        board = WorkBoard.objects.select_for_update(no_key=True).get(pk=arguments["board_id"])
     elif "card_id" in arguments:
         board_id = WorkBoardCard.objects.values_list("board_id", flat=True).get(pk=arguments["card_id"])
-        board = WorkBoard.objects.select_for_update().get(pk=board_id)
+        board = WorkBoard.objects.select_for_update(no_key=True).get(pk=board_id)
     else:
         return None
     # Shared task edits and moves lock their card too. Hold these locks until
