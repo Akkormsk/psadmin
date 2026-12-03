@@ -108,9 +108,11 @@ register_resource(AssistantResource(
 WORKBOARD_TASK_ACTIONS = (
     ("edit_task", "Изменить задачу"), ("add_item", "Добавить подзадачу"),
     ("edit_item", "Изменить подзадачу"), ("move_item", "Переместить подзадачу"),
+    ("archive_item", "Убрать подзадачу в архив"), ("restore_item", "Вернуть подзадачу из архива"),
     ("delete_item", "Удалить подзадачу"), ("add_step", "Добавить этап"),
     ("move_step", "Переместить этап"), ("delete_step", "Удалить этап"),
-    ("add_check", "Добавить проверку"), ("move_check", "Переместить проверку"),
+    ("add_check", "Добавить проверку"), ("edit_check", "Переименовать проверку"),
+    ("move_check", "Переместить проверку"),
     ("delete_check", "Удалить проверку"), ("toggle_check", "Отметить проверку"),
 )
 

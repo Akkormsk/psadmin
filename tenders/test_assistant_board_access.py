@@ -4,9 +4,12 @@ import io
 import json
 import os
 import runpy
+import base64
+import gzip
 from unittest.mock import patch
 
 from django.conf import settings
+from django.http import Http404
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -78,6 +81,58 @@ class AssistantBoardAccessTests(TestCase):
         self.apply(preview)
         self.assertFalse(WorkBoardCard.objects.exists())
         self.assertTrue(self.apply(preview)["replayed"])
+
+    def test_board_plan_is_atomic_and_retry_does_not_repeat_changes(self):
+        card = create_task_card(self.board, name="Рабочая карточка")
+        commands = [{"action": "workboard.task_edit", "arguments": {
+            "card_id": card.pk, "action": "edit_task", "name": "Понятное название"}},
+            {"action": "workboard.card_move", "arguments": {
+                "card_id": card.pk, "column_id": self.board.columns.get(kind="done").pk}}]
+        preview = access(self.admin, {"mode": "batch_preview", "request_id": str(uuid4()), "commands": commands})
+        self.assertEqual(len(preview["changes"]), 2)
+        request = {"mode": "batch_apply", "request_id": preview["request_id"], "digest": preview["digest"]}
+        result = access(self.admin, request)
+        self.assertEqual(len(result["result"]), 2)
+        self.assertTrue(access(self.admin, request)["replayed"])
+        card.refresh_from_db()
+        self.assertEqual(card.column.kind, "done")
+        self.assertEqual(card.task.name, "Понятное название")
+
+    def test_board_plan_failure_rolls_back_earlier_changes(self):
+        card = create_task_card(self.board, name="Сохранить название")
+        commands = [{"action": "workboard.task_edit", "arguments": {
+            "card_id": card.pk, "action": "edit_task", "name": "Не должно сохраниться"}},
+            {"action": "workboard.task_edit", "arguments": {
+                "card_id": card.pk, "action": "add_step", "name": "Нет подзадачи", "criterion": "Проверено"}}]
+        preview = access(self.admin, {"mode": "batch_preview", "request_id": str(uuid4()), "commands": commands})
+        with self.assertRaises(Http404):
+            access(self.admin, {"mode": "batch_apply", "request_id": preview["request_id"], "digest": preview["digest"]})
+        card.task.refresh_from_db()
+        self.assertEqual(card.task.name, "Сохранить название")
+
+    def test_board_plan_rejects_stale_audit_snapshot(self):
+        card = create_task_card(self.board, name="Рабочая карточка")
+        with self.assertRaisesMessage(AssistantToolError, "подготовки списка"):
+            access(self.admin, {"mode": "batch_preview", "request_id": str(uuid4()),
+                               "expected_states": {str(self.board.pk): "old-state"},
+                               "commands": [{"action": "workboard.card_delete", "arguments": {"card_id": card.pk}}]})
+        self.assertTrue(WorkBoardCard.objects.filter(pk=card.pk).exists())
+
+    def test_operator_script_accepts_compressed_change_list(self):
+        card = create_task_card(self.board, name="Карточка")
+        commands = [{"action": "workboard.task_edit", "arguments": {
+            "card_id": card.pk, "action": "edit_task", "name": "Понятное название"}}]
+        request = {"mode": "batch_preview", "username": "admin", "request_id": str(uuid4()),
+                   "commands_gzip_base64": base64.b64encode(gzip.compress(json.dumps(commands).encode())).decode()}
+        output = io.StringIO()
+        with patch.dict(os.environ, {"ASSISTANT_TEST_REQUEST": json.dumps(request), "ASSISTANT_RUN_URL": "test-run"}):
+            with contextlib.redirect_stdout(output):
+                runpy.run_path(str(settings.BASE_DIR / "scripts" / "assistant_test_access.py"))
+        preview = json.loads(output.getvalue())
+        self.assertEqual(len(preview["changes"]), 1)
+        self.assertFalse(preview["executed"])
+        card.task.refresh_from_db()
+        self.assertEqual(card.task.name, "Карточка")
 
     def test_non_admin_and_unrelated_action_rejected(self):
         user = get_user_model().objects.create_user("employee")

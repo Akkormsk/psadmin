@@ -137,7 +137,8 @@ def _task_item(card, item_id):
 
 def _task_step(card, step_id):
     from django.shortcuts import get_object_or_404
-    return get_object_or_404(ComponentOperationStep, pk=step_id, route_plan__commercial_item__task_id=card.task_id)
+    return get_object_or_404(ComponentOperationStep, pk=step_id, route_plan__commercial_item__task_id=card.task_id,
+                             route_plan__commercial_item__status="active")
 
 
 def _task_check(card, checkpoint_id):
@@ -146,6 +147,7 @@ def _task_check(card, checkpoint_id):
         WorkCheckpoint,
         pk=checkpoint_id,
         step__route_plan__commercial_item__task_id=card.task_id,
+        step__route_plan__commercial_item__status="active",
     )
 
 
@@ -229,6 +231,13 @@ def edit_task_work(card, actor, action, data):
         item.display_name = name
         item.description = str(data.get("description") or "").strip()
         item.save(update_fields=["display_name", "description", "updated_at"])
+    elif action in ("archive_item", "restore_item"):
+        from django.shortcuts import get_object_or_404
+        item = get_object_or_404(TenderCommercialItem, pk=data.get("item_id"), task_id=card.task_id)
+        if item.status not in ("active", "archived"):
+            raise ValidationError("Эту подзадачу нельзя изменить через архив задач.")
+        item.status = "archived" if action == "archive_item" else "active"
+        item.save(update_fields=["status", "updated_at"])
     elif action == "add_step":
         item = _task_item(card, data.get("item_id"))
         first = _clean_name(data.get("criterion"), label="обязательный критерий", max_length=300)
@@ -237,6 +246,13 @@ def edit_task_work(card, actor, action, data):
         last = plan.steps.aggregate(value=Max("position"))["value"]
         step = ComponentOperationStep.objects.create(route_plan=plan, manual_name=name, position=0 if last is None else last + 1)
         WorkCheckpoint.objects.create(step=step, name=first, position=0)
+    elif action == "edit_check":
+        checkpoint = _task_check(card, data.get("checkpoint_id"))
+        checkpoint.name = _clean_name(
+            data.get("name"), label="критерий выполнения",
+            max_length=WorkCheckpoint._meta.get_field("name").max_length,
+        )
+        checkpoint.save(update_fields=["name"])
     elif action == "add_check":
         step = _task_step(card, data.get("step_id"))
         last = step.checkpoints.aggregate(value=Max("position"))["value"]

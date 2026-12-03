@@ -705,7 +705,7 @@ jobs:
           import json, os
           from pathlib import Path
           request = json.loads(os.environ['REQUEST_JSON'])
-          if request.get('mode') not in {'identity', 'catalog', 'read', 'boards', 'preview', 'apply', 'verify'}:
+          if request.get('mode') not in {'identity', 'catalog', 'read', 'boards', 'preview', 'apply', 'verify', 'batch_preview', 'batch_apply'}:
               raise ValueError('Unsupported mode')
           print('import os')
           print('os.environ["ASSISTANT_TEST_REQUEST"] = ' + repr(json.dumps(request)))

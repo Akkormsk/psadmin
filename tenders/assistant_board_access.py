@@ -45,6 +45,16 @@ def board_snapshot(board):
                     "steps": [{"step": _row(step["step"]), "checks": [_row(check) for check in step["checks"]]}
                               for step in item["steps"]],
                 })
+            archived_items = []
+            for item in card.task.commercial_items.exclude(status="active").order_by("position", "pk"):
+                archived_items.append({
+                    "item": _row(item),
+                    "plans": [_row(plan) for plan in item.route_plans.order_by("pk")],
+                    "steps": [{"step": _row(step), "checks": [_row(check) for check in step.checkpoints.all()]}
+                              for plan in item.route_plans.order_by("pk") for step in plan.steps.all()],
+                })
+            if archived_items:
+                data["archived_items"] = archived_items
         cards.append(data)
     return {"board": _row(board), "columns": [_row(column) for column in board.columns.order_by("pk")], "cards": cards}
 
@@ -61,6 +71,17 @@ def _state(arguments):
     # execution and the receipt commit, preventing changes after the snapshot.
     list(board.cards.select_for_update().order_by("pk").values_list("pk", flat=True))
     return _digest(board_snapshot(board))
+
+
+def _commands(context):
+    return context["commands"] if "commands" in context else [context["command"]]
+
+
+def _states(commands):
+    card_ids = {command["arguments"]["card_id"] for command in commands if "card_id" in command["arguments"]}
+    board_ids = {command["arguments"]["board_id"] for command in commands if "board_id" in command["arguments"]}
+    board_ids.update(WorkBoardCard.objects.filter(pk__in=card_ids).values_list("board_id", flat=True))
+    return {str(pk): _state({"board_id": pk}) for pk in sorted(board_ids)}
 
 
 def administrator(username=None):
@@ -92,7 +113,7 @@ def access(user, request, *, run_url=""):
         if request.get("board_id") is not None:
             boards = boards.filter(pk=request["board_id"])
         return {"actor": user.get_username(), "boards": [_json(board_snapshot(board)) for board in boards]}
-    if mode not in {"preview", "apply"}:
+    if mode not in {"preview", "apply", "batch_preview", "batch_apply"}:
         raise AssistantToolError("Неизвестный режим доступа")
 
     request_id = str(UUID(request["request_id"]))
@@ -104,24 +125,36 @@ def access(user, request, *, run_url=""):
         receipt = OwnerInteraction.objects.filter(
             context__kind=AUDIT_KIND, context__owner_id=user.pk, context__request_id=request_id,
         ).first()
-        if mode == "preview":
-            tool = tools.get(request["action"])
-            if tool is None:
-                raise AssistantToolError("Действие не относится к опубликованным операциям досок")
-            arguments = request["arguments"]
-            validate_tool_call(tool["id"], actor, arguments)
-            command = {"action": tool["id"], "arguments": arguments}
+        if mode in {"preview", "batch_preview"}:
+            commands = request.get("commands") if mode == "batch_preview" else [
+                {"action": request["action"], "arguments": request["arguments"]}]
+            if not isinstance(commands, list) or not commands:
+                raise AssistantToolError("Нужен непустой список изменений")
+            changes = []
+            for command in commands:
+                tool = tools.get(command["action"])
+                if tool is None:
+                    raise AssistantToolError("Действие не относится к опубликованным операциям досок")
+                validate_tool_call(tool["id"], actor, command["arguments"])
+                changes.append({"action": tool["id"], "name": tool["name"],
+                                "arguments": confirmation_arguments(tool, command["arguments"])})
             if receipt:
-                if receipt.context["command"] != command:
+                if _commands(receipt.context) != commands:
                     raise AssistantToolError("Ключ запроса уже использован для другого изменения")
                 return receipt.context["preview"]
-            preview = {"request_id": request_id, "action": tool["id"], "name": tool["name"],
-                       "arguments": confirmation_arguments(tool, arguments), "executed": False}
+            states = _states(commands)
+            if "expected_states" in request and request["expected_states"] != states:
+                raise AssistantToolError("Доска изменилась после подготовки списка изменений")
+            preview = {"request_id": request_id, "executed": False}
+            if mode == "preview":
+                preview.update(changes[0])
+            else:
+                preview["changes"] = changes
             context = {"kind": AUDIT_KIND, "owner_id": user.pk, "request_id": request_id,
-                       "command": command, "state": _state(arguments), "run_url": run_url}
+                       "commands": commands, "states": states, "run_url": run_url}
             preview["digest"] = _digest(context)
             context["preview"] = preview
-            receipt = OwnerInteraction.objects.create(question=tool["name"], context=_json(context))
+            receipt = OwnerInteraction.objects.create(question="; ".join(sorted({change["name"] for change in changes})), context=_json(context))
             OwnerFeedbackEvent.objects.create(interaction=receipt, actor=actor, scope=AUDIT_KIND,
                                               payload={"kind": "preview", "run_url": run_url, "data": preview})
             return preview
@@ -130,12 +163,18 @@ def access(user, request, *, run_url=""):
             raise AssistantToolError("Нет соответствующего подтверждённого просмотра изменения")
         if receipt.status == "answered":
             return {**receipt.context["result"], "replayed": True}
-        command = receipt.context["command"]
-        if command["action"] not in tools:
+        commands = _commands(receipt.context)
+        if any(command["action"] not in tools for command in commands):
             raise AssistantToolError("Действие больше не опубликовано")
-        if _state(command["arguments"]) != receipt.context["state"]:
+        if "states" in receipt.context:
+            unchanged = _states(commands) == receipt.context["states"]
+        else:  # Keep pre-existing saved single-action requests resumable.
+            unchanged = _state(commands[0]["arguments"]) == receipt.context["state"]
+        if not unchanged:
             raise AssistantToolError("Доска изменилась после просмотра; подготовьте новый просмотр")
-        result = _json(execute_tool(command["action"], actor, command["arguments"], confirmed=True))
+        results = [_json(execute_tool(command["action"], actor, command["arguments"], confirmed=True))
+                   for command in commands]
+        result = results if "changes" in receipt.context["preview"] else results[0]
         response = {"request_id": request_id, "result": result, "replayed": False}
         receipt.context["result"] = response
         receipt.status = "answered"

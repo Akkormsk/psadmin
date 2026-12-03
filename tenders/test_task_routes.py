@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.http import Http404
 from django.urls import reverse
 
 from .models import (
@@ -28,6 +29,58 @@ class TaskRouteTests(TestCase):
 
     def toggle(self, check, value):
         edit_task_work(self.card, self.owner, "toggle_check", {"checkpoint_id": check.pk, "completed": value})
+
+    def test_rename_check_keeps_completion_identity_and_history(self):
+        from .assistant_tools import execute_tool
+        checkpoint = self.checks[0]
+        self.toggle(checkpoint, True)
+        checkpoint.refresh_from_db()
+        completed_at, actor_id = checkpoint.completed_at, checkpoint.completed_by_id
+        events = list(checkpoint.events.values_list("pk", flat=True))
+        execute_tool("workboard.task_edit", self.owner, {
+            "card_id": self.card.pk, "action": "edit_check", "checkpoint_id": checkpoint.pk,
+            "name": "На выбранном тендере сравнить таблицу с документом",
+        }, confirmed=True)
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.name, "На выбранном тендере сравнить таблицу с документом")
+        self.assertEqual((checkpoint.completed_at, checkpoint.completed_by_id), (completed_at, actor_id))
+        self.assertEqual(list(checkpoint.events.values_list("pk", flat=True)), events)
+
+    def test_rename_rejects_other_cards_check_and_blank_name(self):
+        other = create_task_from_plan(self.board, self.owner, {"name": "Другая", "items": [
+            {"name": "Подзадача", "steps": [{"name": "Шаг", "checks": ["Чужой критерий"]}]}]})
+        check = WorkCheckpoint.objects.get(step__route_plan__commercial_item__task=other.task)
+        with self.assertRaises(Http404):
+            edit_task_work(self.card, self.owner, "edit_check", {"checkpoint_id": check.pk, "name": "Новое"})
+        with self.assertRaises(ValidationError):
+            edit_task_work(self.card, self.owner, "edit_check", {"checkpoint_id": self.checks[0].pk, "name": " "})
+
+    def test_archive_and_restore_keep_route_checks_and_completion_history(self):
+        from .assistant_board_access import board_snapshot
+        from .assistant_tools import execute_tool
+        checkpoint = self.checks[0]
+        self.toggle(checkpoint, True)
+        checkpoint.refresh_from_db()
+        completed_at = checkpoint.completed_at
+        events = list(checkpoint.events.values_list("pk", flat=True))
+        item = self.card.task.commercial_items.get()
+        payload = {"card_id": self.card.pk, "action": "archive_item", "item_id": item.pk}
+        execute_tool("workboard.task_edit", self.owner, payload, confirmed=True)
+        execute_tool("workboard.task_edit", self.owner, payload, confirmed=True)
+        self.assertEqual(task_progress(self.card.task)["total"], 0)
+        self.assertEqual(board_snapshot(self.board)["cards"][0]["archived_items"][0]["item"]["id"], item.pk)
+        with self.assertRaises(Http404):
+            self.toggle(checkpoint, False)
+        execute_tool("workboard.task_edit", self.owner, {**payload, "action": "restore_item"}, confirmed=True)
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.completed_at, completed_at)
+        self.assertEqual(list(checkpoint.events.values_list("pk", flat=True)), events)
+        self.assertEqual(task_progress(self.card.task)["total"], 1)
+
+    def test_archive_rejects_another_tasks_item(self):
+        other = create_task_from_plan(self.board, self.owner, {"name": "Другая", "items": [{"name": "Чужая"}]})
+        with self.assertRaises(Http404):
+            edit_task_work(self.card, self.owner, "archive_item", {"item_id": other.task.commercial_items.get().pk})
 
     def test_sequential_completion_audit_and_done(self):
         with self.assertRaises(ValidationError):

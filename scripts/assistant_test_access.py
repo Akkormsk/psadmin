@@ -1,6 +1,8 @@
 """Run inside the TEST Django container; no external API or model calls."""
 import json
 import os
+import base64
+import gzip
 from uuid import UUID, uuid5
 from django.db import connection, transaction
 from django.contrib.auth import get_user_model
@@ -60,6 +62,10 @@ def verify_connection(user, request):
     return result
 
 request = json.loads(os.environ["ASSISTANT_TEST_REQUEST"])
+if "commands_gzip_base64" in request:
+    if "commands" in request:
+        raise ValueError("Specify one form of the change list")
+    request["commands"] = json.loads(gzip.decompress(base64.b64decode(request.pop("commands_gzip_base64"), validate=True)))
 with transaction.atomic():
     if request["mode"] in {"identity", "catalog", "read", "boards"}:
         with connection.cursor() as cursor:
