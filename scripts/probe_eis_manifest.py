@@ -103,6 +103,16 @@ def archive_url(url, request_id):
         raise SafeError("archive request id mismatch")
     return uid(q.get("compoundUid", [""])[0])
 
+def manifest_entries(info, tag, request_id):
+    result = {}
+    for item in children(info, tag):
+        ident = uid(val(item, "dsUid"))
+        url = val(item, "url")
+        if archive_url(url, request_id) != ident or ident in result:
+            raise SafeError("manifest identity mismatch or duplicate within " + tag)
+        result[ident] = url
+    return result
+
 def scan_zip(f, target, stats, records):
     with zipfile.ZipFile(f) as z:
         for item in z.infolist():
@@ -183,6 +193,7 @@ def cell(region, day, hour, law, subsystem, target):
     if not initial:
         raise SafeError("no initial archive URLs and no explicit noData")
     initial_ids = {archive_url((x.text or "").strip(),request_id) for x in initial}
+    known_ids = set(initial_ids)
     while True:
         time.sleep(10)
         _, info, error = call("getPreparedPart",f"<docRequestUid>{request_id}</docRequestUid>")
@@ -193,19 +204,21 @@ def cell(region, day, hour, law, subsystem, target):
         ready = val(info,"isPreparationCompleted")
         if ready not in ("true","false","1","0"):
             raise SafeError("invalid preparation flag")
-        manifest = {}
-        for item in children(info,"preparedPartInfo"):
-            ident = uid(val(item,"dsUid"))
-            url = val(item,"url")
-            if archive_url(url,request_id) != ident or ident in manifest:
-                raise SafeError("manifest identity mismatch or duplicate")
-            manifest[ident] = url
+        prepared = manifest_entries(info, "preparedPartInfo", request_id)
+        pending = manifest_entries(info, "preparedNotDownloadPartInfo", request_id)
+        # Live run 47182048212: ready=true, prepared empty, pending nonempty.
+        # Both lists are allowed to be absent by XSD; consume their union.
+        # This differs from the documented all-prepared-list recipe.
+        manifest = {**prepared, **pending}
+        known_ids.update(manifest)
         emit(phase="manifest", hour=hour, complete=ready in ("true","1"),
-             initial_count=len(initial_ids), prepared_count=len(manifest),
-             not_downloaded=len(children(info,"preparedNotDownloadPartInfo")))
+             initial_count=len(initial_ids), prepared_count=len(prepared),
+             not_downloaded=len(pending), union_count=len(manifest),
+             previously_seen_count=len(known_ids),
+             pending_missing_from_prepared=len(pending.keys()-prepared.keys()))
         if ready in ("true","1"):
             break
-    if not initial_ids.issubset(manifest) or not manifest:
+    if not known_ids.issubset(manifest) or not manifest:
         raise SafeError("final manifest missing initial archive identifiers")
     for url in manifest.values():
         stats.update(fetch(url,request_id,target,records))
