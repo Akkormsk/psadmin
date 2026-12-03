@@ -166,18 +166,19 @@ def nsi_probe():
                 xml = ET.fromstring(archive.read(info))
                 report['xml_roots'].append(name(xml))
                 for entry in xml.iter():
-                    if name(entry) not in ('nsiDocumentTypes', 'nsiDocumentTypes223'):
+                    if name(entry) not in ('nsiDocumentTypes', 'item'):
                         continue
                     fields = {name(child): (child.text or '').strip() for child in entry}
+                    subsystem = fields.get('subsystemType', fields.get('subsystem', ''))
                     public = fields.get('isDistributedPublicly', fields.get('distributedPublicly', ''))
-                    catalog_counts[(fields.get('subsystemType', ''), public,
-                                    fields.get('isActual', ''))] += 1
-                    if (fields.get('subsystemType') == 'PRIZ'
+                    actual = fields.get('isActual', fields.get('actual', ''))
+                    catalog_counts[(subsystem, public, actual)] += 1
+                    if (subsystem == 'PRIZ'
                             and public == 'true'
-                            and fields.get('isActual') == 'true'):
+                            and actual == 'true'):
                         report['public_priz_types'].append({key: fields.get(key) for key in ('documentType', 'documentName')})
-                    if fields.get('subsystemType') == 'RI223' and public == 'true':
-                        report['public_ri223_types'].append(fields)
+                    if subsystem == 'RI223' and public == 'true' and actual == 'true':
+                        report['public_ri223_types'].append({key: fields.get(key) for key in ('documentType', 'documentName')})
                 for node in xml.iter():
                     if node.text and 'notification' in node.text.lower() and len(node.text) < 100:
                         codes.add(node.text.strip())
