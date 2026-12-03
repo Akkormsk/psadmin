@@ -60,7 +60,7 @@ def request_region(region):
 def inspect_size(region):
     result = request_region(region)
     urls = result.pop('urls', [])
-    result.update(archive_bytes=0, xml_files=0, unique_numbers=0)
+    result.update(archive_bytes=0, xml_files=0, notices=0, unique_numbers=0)
     numbers = set()
     for url in urls:
         parts = urlsplit(url)
@@ -77,8 +77,16 @@ def inspect_size(region):
                     result['xml_files'] += 1
                     root = ET.fromstring(archive.read(info))
                     for node in root.iter():
-                        if name(node) == 'purchaseNumber' and node.text:
-                            numbers.add(node.text.strip())
+                        if name(node) != DOCUMENT_TYPE:
+                            continue
+                        common = next((child for child in node if name(child) == 'commonInfo'), None)
+                        if common is None:
+                            continue
+                        number = next((child.text for child in common
+                                       if name(child) == 'purchaseNumber' and child.text), None)
+                        if number:
+                            result['notices'] += 1
+                            numbers.add(number.strip())
         except Exception as exc:
             result['error'] = type(exc).__name__
             break
