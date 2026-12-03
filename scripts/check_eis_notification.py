@@ -204,6 +204,13 @@ with transaction.atomic():
                     report['results']['placement_applications_keys'] = (
                         sorted(placement['applications'].keys())
                         if isinstance(placement.get('applications'), dict) else [])
+                    placement_apps = ((placement.get('applications') or {}).get('application') or [])
+                    if isinstance(placement_apps, dict):
+                        placement_apps = [placement_apps]
+                    report['results']['placement_application_count'] = len(placement_apps)
+                    report['results']['placement_application_fields'] = (
+                        sorted(placement_apps[0].keys())
+                        if placement_apps and isinstance(placement_apps[0], dict) else [])
                     report['results']['placement_result_type'] = type(placement.get('result')).__name__
                     report['results']['placement_result_keys'] = (
                         sorted(placement['result'].keys())
