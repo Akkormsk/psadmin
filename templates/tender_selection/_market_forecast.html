@@ -1,6 +1,6 @@
 {% load tender_selection_extras %}
 <details class="disclosure ts-forecast-panel">
-  <summary><span>Рыночный прогноз</span><span class="ts-sub">{{ price_stats.median }}% · {{ price_stats.count }} аналогов</span></summary>
+  <summary><span class="ts-analysis-section-title"><svg class="ts-analysis-section-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16M7 14l5-5 4 4 4-6"/></svg>Рыночный прогноз</span><span class="ts-sub ts-analysis-market-value">{{ price_stats.count }} аналогов <strong>{{ price_stats.median }}%</strong></span></summary>
   <div class="ts-forecast-workspace">
     <div class="ts-forecast-metrics">
       <div><span class="ts-sub">Медианное снижение</span><strong>{{ price_stats.median }}%</strong></div>

@@ -52,7 +52,8 @@
   /* ---- accent: fresh green; solid fill preserves white-text contrast ---- */
   --accent:        light-dark(#218b4b, #66c689);
   --accent-fill:   #21864b;
-  --accent-strong: #16763d;
+  --accent-strong: light-dark(#16763d, #a2e3b4);
+  --accent-fill-hover: #16763d;
   --accent-tint:   light-dark(#eaf6ee, rgba(102, 198, 137, 0.16));
   --accent-ring:   light-dark(rgba(33, 139, 75, 0.25), rgba(102, 198, 137, 0.36));
   --positive-chart: light-dark(#4bb577, #66c689);
@@ -449,7 +450,7 @@ h1 {
 }
 
 .button-success {
-  border: 1px solid var(--accent-strong);
+  border: 1px solid var(--accent-fill-hover);
   background: var(--accent-fill);
   color: #fff;
   box-shadow: 0 6px 16px -4px var(--accent-ring);

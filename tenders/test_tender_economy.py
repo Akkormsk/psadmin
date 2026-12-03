@@ -92,6 +92,24 @@ class TenderEconomyTests(TestCase):
         result = self.snapshot(full_card="1")
         self.assertFalse(result.context["strategy"]["complete"])
         self.assertNotContains(result, 'type="range" data-strategy-slider')
+        self.assertEqual(result.context["strategy"]["cost_progress"], {"total": 1, "confirmed": 0})
+        locked = self.snapshot(strategy_only="1")
+        self.assertContains(locked, 'data-strategy-locked', count=1)
+        self.assertContains(locked, 'aria-hidden="true" inert')
+        self.assertContains(locked, 'data-strategy-products-link', count=1)
+        self.assertContains(locked, 'value="0" max="1"')
+        self.assertContains(locked, 'aria-label="Настройки аналитики (новая вкладка)"', count=1)
+        self.assertNotContains(locked, 'К экономике')
+        self.assertNotContains(locked, 'data-strategy-preview')
+        self.assertNotContains(locked, 'type="range"')
+        requirements["card_edit"]["known"] = True
+        line.requirements = requirements
+        line.save(update_fields=["requirements"])
+        ready = self.snapshot(strategy_only="1")
+        self.assertNotContains(ready, 'data-strategy-locked')
+        self.assertNotContains(ready, 'data-strategy-products-link')
+        self.assertContains(ready, 'type="range" data-strategy-slider')
+        self.assertContains(ready, 'Сохранить как план')
 
     def test_changed_conditions_warn_without_blocking_working_economy(self):
         from .input_freshness import estimate_input_status

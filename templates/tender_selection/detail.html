@@ -226,14 +226,14 @@
   </section>
   {% endif %}    </div>
     <div class="ts-tab-panel" id="ts-panel-analysis" role="tabpanel" aria-labelledby="ts-tab-analysis" tabindex="0" hidden>
-      {% if not strategy %}<div class="ts-analysis-toolbar">{% include "tender_selection/_analytics_settings_link.html" %}</div>{% endif %}
+      {% if not strategy and request.user.is_superuser %}<div class="ts-analysis-toolbar">{% include "tender_selection/_analytics_settings_link.html" %}</div>{% endif %}
       <div class="ts-analysis-strategy-group">
         {% include "tender_selection/_participation_strategy.html" %}
   {% if price_stats %}
     {% include "tender_selection/_market_forecast.html" %}
   {% elif price_stats_diag %}
   <details class="disclosure ts-market-empty">
-    <summary><span>Рыночный прогноз</span><span class="ts-sub ts-analysis-market-value">{{ price_stats_diag.count }} / {{ price_stats_diag.min_samples }} аналогов</span></summary>
+    <summary><span class="ts-analysis-section-title"><svg class="ts-analysis-section-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16M7 14l5-5 4 4 4-6"/></svg>Рыночный прогноз</span><span class="ts-sub ts-analysis-market-value">{{ price_stats_diag.count }} / {{ price_stats_diag.min_samples }} аналогов</span></summary>
     <p class="ts-sub">Недостаточно похожих закупок для прогноза.</p>
   </details>
   {% endif %}
@@ -242,7 +242,7 @@
       </div>
   {% if not is_fz223 %}
   <details class="disclosure ts-risk-panel">
-    <summary class="panel-header"><span>Оценка рисков</span><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
+    <summary class="panel-header"><span class="ts-analysis-section-title"><svg class="ts-analysis-section-icon ts-analysis-section-icon--risk" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg>Оценка рисков</span><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
     {% if not card %}
     <p class="ts-warn">Нет данных извещения — оценить риски пока нечем.</p>
     {% else %}
@@ -486,7 +486,6 @@
   .ts-strategy-notice h3 { margin:0; font-size:19px; font-weight:650; line-height:1.3; }
   .ts-strategy-notice p { margin:0; font-size:13px; color:var(--ink-2); line-height:1.55; }
   .ts-strategy-notice .button-success { gap:8px; box-shadow:none; }
-  .ts-strategy-notice .button-success:hover { background:var(--accent-strong); }
   .ts-strategy-notice .button-success:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .ts-strategy-notice .ts-stats-details { align-self:stretch; text-align:left; margin:0; }
   .ts-strategy-cost-progress { display:grid; justify-items:center; gap:6px; color:var(--ink-2); font-size:11px; }
@@ -494,8 +493,13 @@
   .ts-strategy-cost-progress progress::-webkit-progress-bar { background:var(--border-positive); }
   .ts-strategy-cost-progress progress::-webkit-progress-value { background:var(--accent); }
   .ts-strategy-cost-progress progress::-moz-progress-bar { background:var(--accent); }
+  .ts-analysis-section-title { display:inline-flex; align-items:center; gap:8px; min-width:0; }
+  .ts-analysis-section-icon { flex:none; color:var(--info-ink); }
+  .ts-analysis-section-icon--risk { color:var(--ink-2); }
   .ts-analysis-market-value { color:var(--info-ink); font-weight:600; }
-  #ts-panel-analysis .ts-forecast-panel > summary > .ts-sub { color:var(--info-ink); font-weight:600; }
+  .ts-analysis-market-value strong { font-size:17px; color:var(--info-ink); margin-inline-start:7px; }
+  .ts-strategy-notice .button-success:hover { background:var(--accent-fill-hover); }
+  #ts-panel-analysis .ts-forecast-panel > summary > .ts-sub { color:var(--ink-2); }
   #ts-panel-analysis .ts-forecast-panel .ts-forecast-metrics > div:first-child strong { color:var(--info-ink); }
   #ts-panel-analysis .ts-risk-panel .ts-tab-badge--warning { background:var(--tint-warning); }
   #ts-panel-analysis .ts-risk-panel .ts-tab-badge--positive { background:var(--tint-positive); }
