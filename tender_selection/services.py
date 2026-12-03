@@ -1807,7 +1807,7 @@ def pull_tenders_now(user):
     eat_status = start_eat_pull()
     if os.getenv("GOSPLAN_API_DISABLED") == "1":
         return {"ok": False, "requests_made": 0, "records_received": 0, "created_count": 0,
-                "duration_seconds": 0, "error": "Поиск ГосПлана приостановлен: текущие условия требуют нескольких запросов.",
+                "duration_seconds": 0, "error": "Поиск ГосПлана отключён на этом сервере.",
                 "eat_status": eat_status}
     if os.getenv("TENDER_DISCOVERY_ROLE") != "mirror":
         from .discovery_feed import start_discovery_pull
