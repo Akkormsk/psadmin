@@ -18,8 +18,6 @@ django.setup()
 
 from django.db import connection, transaction
 from tender_selection import eis_docs
-from tender_selection.models import FilterSettings
-from tender_selection.regions import REGION_NAMES
 
 DOCUMENT_TYPE = 'epNotificationEF2020'
 DAY = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
@@ -29,14 +27,14 @@ def name(node):
     return node.tag.rsplit('}', 1)[-1]
 
 
-def request_region(region):
+def request_region(region, day=DAY):
     body = f'''<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
         xmlns:ws="http://zakupki.gov.ru/fz44/get-docs-ip/ws">
       <soapenv:Header><individualPerson_token>{eis_docs.token()}</individualPerson_token></soapenv:Header>
       <soapenv:Body><ws:getDocsByOrgRegionRequest>
         <index><id>{uuid.uuid4()}</id><createDateTime>{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}</createDateTime><mode>PROD</mode></index>
         <selectionParams><orgRegion>{region:02d}</orgRegion><subsystemType>PRIZ</subsystemType>
-          <documentType44>{DOCUMENT_TYPE}</documentType44><periodInfo><exactDate>{DAY.isoformat()}</exactDate></periodInfo>
+          <documentType44>{DOCUMENT_TYPE}</documentType44><periodInfo><exactDate>{day.isoformat()}</exactDate></periodInfo>
         </selectionParams>
       </ws:getDocsByOrgRegionRequest></soapenv:Body>
     </soapenv:Envelope>'''.encode()
@@ -117,10 +115,7 @@ def size_probe():
 
 
 def rate_probe():
-    settings = FilterSettings.objects.filter(pk=1).first()
-    selected = sorted({int(value) for value in (settings.regions or [])
-                       if str(value).isdigit() and int(value) in REGION_NAMES}) if settings else []
-    regions = selected or sorted(REGION_NAMES)
+    regions = (77, 50, 78, 6)
     counts = Counter()
     for interval, attempts in ((1.0, 30), (0.5, 30), (0.25, 20)):
         started = time.monotonic()
@@ -128,14 +123,17 @@ def rate_probe():
         for index in range(attempts):
             due = started + index * interval
             time.sleep(max(0, due-time.monotonic()))
-            result = request_region(regions[counts['attempts'] % len(regions)])
+            target = counts['attempts']
+            day = DAY - dt.timedelta(days=target // len(regions))
+            result = request_region(regions[target % len(regions)], day)
             result.pop('urls', None)
             latencies.append(result['seconds'])
             counts['attempts'] += 1
             counts['archives'] += result['archive_count']
             if result.get('error') or result.get('errors'):
                 print(json.dumps({'stage': 'rate_stopped', 'interval_seconds': interval,
-                                  'attempts_total': counts['attempts'], 'result': result},
+                                  'attempts_total': counts['attempts'],
+                                  'date': day.isoformat(), 'result': result},
                                  ensure_ascii=False), flush=True)
                 return
         elapsed = time.monotonic()-started
