@@ -176,6 +176,14 @@ with transaction.atomic():
                         bool(row.get('finalPrice')) for row in applications if isinstance(row, dict))
                     report['results']['xml_application_fields'] = sorted(
                         applications[0].keys()) if applications and isinstance(applications[0], dict) else []
+                    if applications and isinstance(applications[0], dict):
+                        report['results']['xml_application_subfields'] = {
+                            name: sorted((applications[0].get(name) or {}).keys())
+                            for name in ('commonInfo', 'admittedInfo')
+                            if isinstance(applications[0].get(name), dict)}
+                    report['results']['placement_fields'] = sorted({key
+                        for record in result_records if record['doc_type'] == 'fcsPlacementResult'
+                        for key in record['source']})
                     paths = []
                     def walk(value, path=''):
                         if isinstance(value, dict):
