@@ -33,6 +33,8 @@ class RegionOptions(HTMLParser):
         self.options = []
         self.current = None
         self.tag_counts = collections.Counter()
+        self.list_items = []
+        self.current_item = None
 
     def finish_option(self):
         if self.current is not None:
@@ -41,6 +43,9 @@ class RegionOptions(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         self.tag_counts[tag.lower()] += 1
+        if tag.lower() == "li":
+            self.finish_list_item()
+            self.current_item = {"attrs": dict(attrs), "text": []}
         if tag.lower() == "option":
             self.finish_option()
             self.current = {"value": dict(attrs).get("value", ""), "name": []}
@@ -48,14 +53,25 @@ class RegionOptions(HTMLParser):
     def handle_data(self, data):
         if self.current is not None:
             self.current["name"].append(data)
+        if self.current_item is not None:
+            self.current_item["text"].append(data)
+
+    def finish_list_item(self):
+        if self.current_item is not None:
+            self.list_items.append((self.current_item["attrs"],
+                                    " ".join("".join(self.current_item["text"]).split())))
+            self.current_item = None
 
     def handle_endtag(self, tag):
         if tag.lower() in ("option", "select"):
             self.finish_option()
+        if tag.lower() == "li":
+            self.finish_list_item()
 
     def close(self):
         super().close()
         self.finish_option()
+        self.finish_list_item()
 
 
 def region_code(value):
@@ -81,7 +97,9 @@ def parse_regions(html):
             raise ValueError("conflicting duplicate region codes")
         result[code] = name
     if len(result) < 80:
-        raise ValueError(f"incomplete EIS region directory; parsed={len(result)} options={len(parser.options)} tags={dict(parser.tag_counts)}")
+        raise ValueError(f"incomplete EIS region directory; parsed={len(result)} options={len(parser.options)} "
+                         f"list_items={len(parser.list_items)} tags={dict(parser.tag_counts)} "
+                         f"sample={parser.list_items[:8]}")
     return [{"code": code, "name": name} for code, name in sorted(result.items())]
 
 
