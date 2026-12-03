@@ -276,11 +276,25 @@ class ProtocolCardTests(TestCase):
 
         response = self._card()
 
-        self.assertContains(response, "Наша заявка отклонена")
+        self.assertContains(response, "Заявка отклонена")
+        self.assertContains(response, 'class="ts-result-rejection"', count=1)
         self.assertContains(response, "Причина из протокола")
-        self.assertContains(response, "Несоответствие требованиям ст. 14 Закона № 44-ФЗ")
+        self.assertContains(response, "<h3>Несоответствие требованиям ст. 14 Закона № 44-ФЗ</h3>", html=True)
+        self.assertContains(response, '<details class="disclosure ts-result-rejection__details" open>')
+        self.assertContains(response, "Что это значит")
         self.assertContains(response, "национального режима")
-        self.assertContains(response, "Постановление Правительства № 1875")
+        self.assertContains(response, "<p>На практике для таких закупок обычно применяют Постановление Правительства № 1875:")
+        self.assertContains(response, "<p>Протокол не уточняет, какого именно подтверждения не хватило")
+        self.assertContains(response, 'class="ts-results-source__refresh"')
+        self.assertContains(response, reverse("tender_selection:enter_outcome", args=[self.estimate.pk]))
+        rendered = response.content.decode()
+        self.assertLess(rendered.index('class="ts-result-rejection"'), rendered.index('class="table ts-protocol"'))
+
+        self.tender.protocol["participants"][0]["reject_reason"] = "Иная причина отклонения"
+        self.tender.save(update_fields=["protocol"])
+        other_reason = self._card()
+        self.assertContains(other_reason, "<h3>Иная причина отклонения</h3>", html=True)
+        self.assertNotContains(other_reason, '<details class="disclosure ts-result-rejection__details"')
 
     def test_result_compares_fact_with_saved_market_forecast(self):
         self.tender.outcome_status = Tender.OUTCOME_LOST

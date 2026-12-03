@@ -11,14 +11,28 @@
       <div><span class="ts-sub">Фактическое снижение</span><strong>{% if tender.contract_reduction_percent is not None %}{{ tender.contract_reduction_percent|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
       <div><span class="ts-sub">{% if results.our_rank %}Наше место{% else %}Заявок{% endif %}</span><strong>{% if results.our_rank %}{{ results.our_rank }}{% if results.participants %} из {{ results.participants }}{% endif %}{% else %}{{ results.participants|default_if_none:"—" }}{% endif %}</strong></div>
     </div>
-    {% if protocol.ours.rejected %}<div class="ts-warn"><strong>Наша заявка отклонена</strong><span class="ts-sub"> · Причина из протокола</span><p>{{ protocol.ours.reject_reason|default:"Причина в протоколе не расшифрована." }}</p>{% if rejection_explanation %}<p>{{ rejection_explanation }}</p>{% endif %}</div>{% endif %}
+    {% if protocol.ours.rejected %}
+    <section class="ts-result-rejection" aria-label="Причина отклонения нашей заявки">
+      <div class="ts-result-rejection__head">
+        <span class="ts-result-rejection__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5m0 4h.01"/></svg></span>
+        <div><div class="ts-result-rejection__label">Причина из протокола</div><h3>{{ protocol.ours.reject_reason|default:"Причина в протоколе не расшифрована." }}</h3></div>
+      </div>
+      {% if rejection_explanation %}
+      <details class="disclosure ts-result-rejection__details" open>
+        <summary>Что это значит</summary>
+        <div class="ts-result-rejection__body">{{ rejection_explanation|linebreaks }}</div>
+      </details>
+      {% endif %}
+    </section>
+    {% endif %}
     {% if protocol.failed_reason %}<p class="ts-warn">Торги не состоялись: {{ protocol.failed_reason }}</p>{% endif %}
   {% endif %}
-  {% if tender.protocol_checked_at %}<p class="ts-sub">ЕИС · проверено {{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }} МСК</p>{% endif %}
-  {% if estimate and not is_archived %}<div class="tender-outcome__actions">
+  {% if tender.protocol_checked_at or estimate and not is_archived %}<div class="ts-results-source">
+    {% if tender.protocol_checked_at %}<span class="ts-sub">ЕИС · проверено {{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }} МСК</span>{% endif %}
+    {% if estimate and not is_archived %}<div class="tender-outcome__actions">
       <form method="post" action="{% url 'tender_selection:enter_outcome' estimate.pk %}" data-tender-transition>
         {% csrf_token %}
-        <button type="submit" class="{% if tender.outcome_status == 'pending' %}button-success{% else %}button-secondary{% endif %}">{% if protocol %}Обновить из ЕИС{% else %}Проверить протокол в ЕИС{% endif %}</button>
+        <button type="submit" class="{% if protocol %}ts-results-source__refresh{% elif tender.outcome_status == 'pending' %}button-success{% else %}button-secondary{% endif %}">{% if protocol %}<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>Обновить из ЕИС{% else %}Проверить протокол в ЕИС{% endif %}</button>
       </form>
       {% if tender.outcome_status == "pending" or tender.outcome_status == "published" %}
       <details class="tender-outcome__manual">
@@ -32,6 +46,7 @@
       </details>
       {% endif %}
     </div>{% endif %}
+  </div>{% endif %}
 </section>
 {% if tender.outcome_status == "won" %}
 <section class="ts-results-section">
