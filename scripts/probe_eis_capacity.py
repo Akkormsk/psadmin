@@ -116,6 +116,20 @@ def size_probe():
     return results
 
 
+def schema_probe():
+    with urlopen(eis_docs.SOAP_URL + '?xsd=getDocsIP-ws-api.xsd', timeout=20) as response:
+        schema = response.read(2_000_000).decode('utf-8', errors='replace')
+    root = ET.fromstring(schema)
+    terms = ('getDocsByOrgRegionRequest', 'orgRegion', 'documentType44', 'periodInfo', 'status')
+    for term in terms:
+        nodes = [node for node in root.iter()
+                 if term.lower() in (node.attrib.get('name', '') + node.attrib.get('type', '')).lower()]
+        print(json.dumps({'stage': 'schema_field', 'term': term,
+                          'matches': [ET.tostring(node, encoding='unicode')[:6000] for node in nodes[:5]],
+                          'count': len(nodes)}, ensure_ascii=False), flush=True)
+    print(json.dumps({'stage': 'schema_size', 'bytes': len(schema)}), flush=True)
+
+
 def nsi_probe():
     body = f'''<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
         xmlns:ws="http://zakupki.gov.ru/fz44/get-docs-ip/ws">
@@ -238,6 +252,8 @@ with transaction.atomic():
                          ensure_ascii=False), flush=True)
     elif mode == 'size':
         size_probe()
+    elif mode == 'schema':
+        schema_probe()
     elif mode == 'nsi':
         nsi_probe()
     elif mode == 'rate':
