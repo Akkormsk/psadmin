@@ -97,7 +97,8 @@ class InputDependenciesSmokeTests(TestCase):
         self.tender.conditions = {'conditions': [{'document': {'name': 'ТЗ'},
             'section': 'Срок исполнения', 'facts': [{'quote': quote}]}]}
         self.tender.save(update_fields=['conditions'])
-        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}})
+        job = TenderComputeJob.objects.create(tender=self.tender, status='ready',
+            diagnostics={'source_reading': {'complete': True}})
         enricher = Mock()
 
         def answer(job_arg, stage, instruction, task, **kwargs):
