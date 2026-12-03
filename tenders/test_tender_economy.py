@@ -70,7 +70,7 @@ class TenderEconomyTests(TestCase):
         strategy = response.context["strategy"]
         self.assertTrue(strategy["complete"])
         self.assertContains(response, "Стратегия участия")
-        self.assertContains(response, "data-strategy-slider")
+        self.assertContains(response, 'type="range" data-strategy-slider')
         self.assertContains(response, "Сохранить как план")
         self.assertContains(response, 'class="ts-strategy-track"')
         self.assertNotContains(response, "Рынок · центральные 50%")
@@ -91,7 +91,7 @@ class TenderEconomyTests(TestCase):
         line.save(update_fields=["requirements"])
         result = self.snapshot(full_card="1")
         self.assertFalse(result.context["strategy"]["complete"])
-        self.assertNotContains(result, "data-strategy-slider")
+        self.assertNotContains(result, 'type="range" data-strategy-slider')
 
     def test_changed_conditions_warn_without_blocking_working_economy(self):
         from .input_freshness import estimate_input_status
@@ -103,7 +103,7 @@ class TenderEconomyTests(TestCase):
         result = self.snapshot(full_card="1")
         self.assertNotContains(result, "Цены сохранены; изменения требований")
         self.assertNotContains(result, "Проверка товаров")
-        self.assertContains(result, "data-strategy-slider")
+        self.assertContains(result, 'type="range" data-strategy-slider')
         self.assertTrue(result.context["strategy"]["complete"])
         self.assertEqual(self.estimate.display_status(), "Готово")
         self.assertIsNotNone(result.context["navigation_result"].get("roi"))
@@ -143,7 +143,7 @@ class TenderEconomyTests(TestCase):
         self.estimate.save(update_fields=["summary_snapshot"])
         result = self.snapshot(full_card="1")
         self.assertTrue(result.context["strategy"]["complete"])
-        self.assertContains(result, "data-strategy-slider")
+        self.assertContains(result, 'type="range" data-strategy-slider')
 
     def test_changed_batch_quantity_still_blocks_working_economy(self):
         from .input_freshness import estimate_input_status
@@ -155,7 +155,7 @@ class TenderEconomyTests(TestCase):
         self.assertEqual(status["financial_state"], "stale")
         result = self.snapshot(full_card="1")
         self.assertFalse(result.context["strategy"]["complete"])
-        self.assertNotContains(result, "data-strategy-slider")
+        self.assertNotContains(result, 'type="range" data-strategy-slider')
 
     def test_market_strategy_maps_official_price_to_working_base(self):
         from tender_selection.participation_strategy import strategy_for

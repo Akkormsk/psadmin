@@ -115,9 +115,12 @@ class ProductFinancialsTests(SimpleTestCase):
         self.assertIn('50,00', html)
         from pathlib import Path
         columns = (Path(__file__).resolve().parents[1] / 'templates/tender_selection/_analysis_result.html').read_text()
-        self.assertLess(columns.index('<span>НМЦК, ₽'), columns.index('<span>РРЦ</span>'))
-        self.assertLess(columns.index('<span>РРЦ</span>'), columns.index('<span>Себестоимость</span>'))
-        self.assertLess(columns.index('<span>Себестоимость</span>'), columns.index('<span>Прибыль*</span>'))
+        # Headers may contain explanatory icons; verify column order rather
+        # than the absence of markup inside a header.
+        header = columns.split('class="ts-products-columns"', 1)[1].split('</div>', 1)[0]
+        headings = ['<span>НМЦК, ₽', '<span>РРЦ', '<span>Себестоимость', '<span>Прибыль']
+        positions = [header.index(label) for label in headings]
+        self.assertEqual(positions, sorted(positions))
         empty_html = render_to_string('tender_selection/_product_financials.html', {
             'finance': {'cells': []}, 'finance_key': 'empty', 'finance_view': 'row'})
         self.assertEqual([empty_html.index(label) for label in labels],

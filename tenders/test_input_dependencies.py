@@ -52,8 +52,11 @@ class InputDependenciesSmokeTests(TestCase):
         self.assertEqual(self.estimate.is_active_task(), financial_state != 'current')
         self.assertEqual(self.estimate.input_status_label(), estimate_input_status(self.estimate)['label'])
         self.tender.refresh_from_db()
-        with patch('tender_selection.risk_assessment.assess', side_effect=AssertionError('Automatic paid assessment')):
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Automatic paid assessment')) as gateway, \
+                patch('tender_selection.services.documents_html', side_effect=AssertionError('Unexpected document read')) as reader:
             risk = risk_assessment_for(self.tender)
+        gateway.assert_not_called()
+        reader.assert_not_called()
         self.assertTrue(risk['stale'])
         self.assertEqual(risk['legal_risks'], 'Прежняя оценка')
         self.assertFalse(TenderAnalysis.objects.filter(tender=self.tender, kind='risk', is_current=True).exists())
@@ -86,19 +89,49 @@ class InputDependenciesSmokeTests(TestCase):
         self.prepare()
         self.stage([self.row(self.parents[0], relationship='enrich', quantity=100)])
         previous = TenderAnalysis.objects.get(tender=self.tender, kind='risk', is_current=True)
-        def answer(context):
+        from tender_selection.risk_assessment import refresh_risk_from_conditions
+        # Legacy saved excerpt without inline metadata follows the common
+        # interpretation path. Use the actual persisted conditions and writer.
+        quote = 'Срок исполнения — 30 календарных дней.'
+        self.tender.refresh_from_db()
+        self.tender.conditions = {'conditions': [{'document': {'name': 'ТЗ'},
+            'section': 'Срок исполнения', 'facts': [{'quote': quote}]}]}
+        self.tender.save(update_fields=['conditions'])
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}})
+        enricher = Mock()
+
+        def answer(job_arg, stage, instruction, task, **kwargs):
+            self.assertEqual(stage, 'risk')
+            self.assertEqual(task['excerpts'][0]['quote'], quote)
             decide_document_proposals(self.admin, self.tender.pk, self.parents[0].pk, 'accept', schedule_routes=False)
-            return {'data': {'risk_factors': [], 'risk_facts': {'documents_sufficient': True}, 'legal_risks': 'Ответ по старому ТЗ'}}
-        url = 'https://zakupki.gov.ru/components'
-        with patch('tender_selection.risk_assessment.select_documents', return_value=[{'url': url, 'name': 'ТЗ'}]), patch('tender_selection.services.documents_html', return_value={url: '<p>ТЗ</p>'}), patch('tender_selection.risk_assessment.assess', side_effect=answer) as ai:
-            result = risk_assessment_for(self.tender, force=True)
-        ai.assert_called_once()
+            return [{'facts': {'execution_days': 30}, 'basis': {'execution_days': ['1']}}], {'cost_rub': '0'}
+
+        enricher.ask_stage.side_effect = answer
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Unexpected paid call')), \
+                patch('tender_selection.services.documents_html', side_effect=AssertionError('Unexpected document read')):
+            refresh_risk_from_conditions(job, enricher)
+        enricher.ask_stage.assert_called_once()
+        self.assertEqual(job.diagnostics['stages']['risk']['state'], 'partial')
+        self.tender.refresh_from_db()
+        result = risk_assessment_for(self.tender)
         self.assertTrue(result['stale'])
         self.assertEqual(result['legal_risks'], 'Прежняя оценка')
         self.assertFalse(TenderAnalysis.objects.filter(tender=self.tender, kind='risk', is_current=True).exists())
-        _save_risk_result(self.tender, {'risk_factors': [], 'risk_facts': {'documents_sufficient': True}}, ['ТЗ'])
+        # The next current first-pass reading already contains typed evidence.
+        # Publication must succeed without a second semantic request.
+        self.tender.conditions = {'conditions': [{'document': {'name': 'ТЗ'},
+            'section': 'Срок исполнения', 'facts': [{'quote': quote}],
+            'risk_values': {'execution_days': {'value': 30, 'quote': quote}}}]}
+        self.tender.save(update_fields=['conditions'])
+        next_job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}})
+        no_ai = Mock()
+        no_ai.ask_stage.side_effect = AssertionError('First-pass evidence must not be interpreted again')
+        refresh_risk_from_conditions(next_job, no_ai)
+        no_ai.ask_stage.assert_not_called()
+        self.assertEqual(next_job.diagnostics['stages']['risk']['state'], 'complete')
         latest = TenderAnalysis.objects.get(tender=self.tender, kind='risk', is_current=True)
         self.assertEqual(latest.supersedes_id, previous.pk)
+        self.assertEqual(latest.result['risk_facts']['execution_days'], 30)
 
     def test_reading_freshness_is_read_only_and_preserves_archive(self):
         from django.db import connection

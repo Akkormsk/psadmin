@@ -626,6 +626,10 @@ class ItemBindingResumeTests(TestCase):
         with patch('tenders.services._ai_gateway_json', side_effect=answer):
             engine.bind_source_memory(job)
 
+    # This test verifies image transport, not rejection at the deliberately small
+    # 12k context used for the other batching tests. The shared risk instructions
+    # and conservative visual reservation must both fit.
+    @override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 20000, 'max_output_tokens': 4096}})
     def test_visual_fragment_is_sent_again_when_binding_it_to_a_product(self):
         import base64
         import io
