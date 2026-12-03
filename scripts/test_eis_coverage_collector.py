@@ -1,5 +1,6 @@
 import datetime as dt
 import tempfile
+import time
 import unittest
 from pathlib import Path
 import eis_coverage_collector as c
@@ -45,6 +46,53 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(c.summary(self.db)["requests"],{"soap":1})
         again=c.Limiter(80,3600,self.db)
         self.assertEqual(len(again.events),1)
+    def test_region_directory_is_complete_and_normalized(self):
+        options=["<option value='01'>Region 1</option>",
+                 "<option value='02000000000'>Region 2</option>"]
+        options.extend(f"<option value='{code:02d}'>Region {code}</option>" for code in range(3,81))
+        regions=c.parse_regions("<select>"+"".join(options)+"</select>")
+        self.assertEqual(regions[0]["code"],"01")
+        self.assertEqual(regions[1]["code"],"02")
+        self.assertEqual(len(regions),80)
+        with self.assertRaises(ValueError):
+            c.parse_regions("<select><option value='01'>Only one</option></select>")
+    def test_dynamic_nsi_filters_actual_public_priz(self):
+        xml=b"""<export>
+        <item><documentType>notice44</documentType><documentName>Notice</documentName><subsystem>PRIZ</subsystem><actual>true</actual><distributedPublicly>true</distributedPublicly></item>
+        <nsiDocumentTypes><documentType>privateNotice</documentType><documentName>Private</documentName><subsystemType>PRIZ</subsystemType><isActual>true</isActual><isDistributedPublicly>false</isDistributedPublicly></nsiDocumentTypes>
+        <nsiDocumentTypes><documentType>oldNotice</documentType><documentName>Old</documentName><subsystemType>PRIZ</subsystemType><isActual>false</isActual><isDistributedPublicly>true</isDistributedPublicly></nsiDocumentTypes>
+        <nsiDocumentTypes><documentType>otherLaw</documentType><documentName>Other</documentName><subsystemType>RI223</subsystemType><isActual>true</isActual><isDistributedPublicly>true</isDistributedPublicly></nsiDocumentTypes>
+        </export>"""
+        self.assertEqual(c.parse_public_priz_types(xml),{"notice44":"Notice"})
+    def test_oversized_daily_cell_splits_and_block_stops(self):
+        c.plan(self.db,self.cfg,dt.datetime(2026,12,2,12,tzinfo=c.UTC))
+        key=self.db.execute("SELECT day,hour,region,target FROM cells WHERE hour='day' LIMIT 1").fetchone()
+        c.finish(self.db,key,(None,"EIS code 33",1),now=100)
+        self.assertEqual(self.db.execute("SELECT status FROM cells WHERE day=? AND hour='day' AND region=? AND target=?",(key[0],key[2],key[3])).fetchone()[0],"split")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM cells WHERE day=? AND hour!='day' AND region=? AND target=?",(key[0],key[2],key[3])).fetchone()[0],24)
+        hourly=(key[0],"0",key[2],key[3])
+        c.finish(self.db,hourly,(None,"EIS code 24",1),now=100)
+        self.assertEqual(c.summary(self.db)["collector_status"],"blocked")
+        self.assertTrue(c.Limiter(80,3600,self.db).stopped)
+    def test_archive_stats_persist(self):
+        c.record_archive_stats(self.db,{"bytes":1024,"xml":2,"notices":3})
+        c.record_archive_stats(self.db,{"bytes":512,"xml":1,"notices":4})
+        status=c.summary(self.db)
+        self.assertEqual(status["archives"],2)
+        self.assertEqual(status["archive_bytes"],1536)
+        self.assertEqual(status["xml_files"],3)
+        self.assertEqual(status["archive_notice_occurrences"],7)
+    def test_http_rate_limit_pauses_global_limiter(self):
+        limiter=c.Limiter(80,3600,self.db)
+        original=c.p.cell
+        def rate_limited(*args):
+            raise c.p.SafeError("HTTP 429")
+        c.p.cell=rate_limited
+        try:
+            c.process(("2026-12-01","day","77","epNotificationEF2020"),limiter)
+        finally:
+            c.p.cell=original
+        self.assertGreaterEqual(limiter.pause-time.time(),3599)
 
 if __name__=="__main__":
     unittest.main()

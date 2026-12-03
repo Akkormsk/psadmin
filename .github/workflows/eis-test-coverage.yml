@@ -6,14 +6,6 @@ on:
         type: choice
         options: [start, status, stop]
         default: status
-      regions:
-        description: "Verified EIS region codes, comma separated; required on start"
-        type: string
-        default: ""
-      types:
-        description: "Verified public PRIZ notice codes, comma separated; required on start"
-        type: string
-        default: ""
 jobs:
   coverage:
     if: github.ref == 'refs/heads/feature/tender-intake-manual'
@@ -25,8 +17,6 @@ jobs:
     env:
       SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
       ACTION: ${{ inputs.action }}
-      REGIONS: ${{ inputs.regions }}
-      TYPES: ${{ inputs.types }}
     steps:
       - uses: actions/checkout@v4
       - name: Offline checks
@@ -51,7 +41,7 @@ jobs:
           set -euo pipefail
           ssh_cmd=(ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST")
           if [ "$ACTION" = status ]; then
-            "${ssh_cmd[@]}" 'docker inspect -f "{{.State.Status}} {{.State.StartedAt}}" psadmin-eis-coverage-test; docker stats --no-stream psadmin-eis-coverage-test || true; docker logs --tail 3 psadmin-eis-coverage-test 2>&1; docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'
+            "${ssh_cmd[@]}" 'docker inspect -f "{{.State.Status}} {{.State.StartedAt}}" psadmin-eis-coverage-test; docker stats --no-stream psadmin-eis-coverage-test; docker logs --tail 3 psadmin-eis-coverage-test 2>&1; docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'
             exit
           fi
           if [ "$ACTION" = stop ]; then
@@ -60,17 +50,34 @@ jobs:
           fi
           [ "$ACTION" = start ]
           [ -n "$EIS_TOKEN" ]
-          [[ "$REGIONS" =~ ^[0-9]{2}(,[0-9]{2})*$ ]]
-          [[ "$TYPES" =~ ^[a-zA-Z0-9_]+(,[a-zA-Z0-9_]+)*$ ]]
-          export REGIONS TYPES
-          python3 - <<'PY' > "$RUNNER_TEMP/config.json"
-          import datetime, json, os
-          now=datetime.datetime.now(datetime.timezone.utc)
-          start=(now-datetime.timedelta(hours=3)).date()-datetime.timedelta(days=14)
-          print(json.dumps(dict(start=str(start),regions=sorted(set(os.environ["REGIONS"].split(","))),types=sorted(set(os.environ["TYPES"].split(","))),minute=80,hour=3600,workers=16)))
-          PY
-          "${ssh_cmd[@]}" 'umask 077; mkdir -p /home/deploy/eis-coverage-test/code /home/deploy/eis-coverage-test/state; if docker inspect psadmin-eis-coverage-test >/dev/null 2>&1; then echo "Collector already exists; use status or explicit resume"; exit 1; fi'
-          tar -C scripts -cf - probe_eis_manifest.py eis_coverage_collector.py | "${ssh_cmd[@]}" 'tar -xf - -C /home/deploy/eis-coverage-test/code'
-          "${ssh_cmd[@]}" 'umask 077; cat > /home/deploy/eis-coverage-test/config.json' < "$RUNNER_TEMP/config.json"
-          printf '%s' "$EIS_TOKEN" | "${ssh_cmd[@]}" 'umask 077; { printf "EIS_TOKEN="; cat; printf "\n"; } > /home/deploy/eis-coverage-test/token.env'
-          "${ssh_cmd[@]}" 'set -eu; cd /home/deploy/psadmin-test/deploy/vds; cid=$(docker compose -f compose.test.yml ps -q test-web); test -n "$cid"; image=$(docker inspect -f "{{.Image}}" "$cid"); root=/home/deploy/eis-coverage-test; docker run -d --name psadmin-eis-coverage-test --restart on-failure:5 --memory 768m --cpus 1.5 --pids-limit 96 --log-opt max-size=10m --log-opt max-file=3 --env-file "$root/token.env" -e EIS_TEST_COLLECTOR=1 -v "$root/code:/collector:ro" -v "$root/config.json:/config.json:ro" -v "$root/state:/state" --entrypoint python "$image" -u /collector/eis_coverage_collector.py run --state /state --config /config.json; sleep 5; docker inspect -f "{{.State.Status}}" psadmin-eis-coverage-test; docker logs --tail 5 psadmin-eis-coverage-test'
+          existing=$("${ssh_cmd[@]}" 'docker inspect -f "{{.State.Status}}" psadmin-eis-coverage-test 2>/dev/null || true')
+          if [ "$existing" = running ]; then
+            "${ssh_cmd[@]}" 'docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'
+            exit
+          fi
+          tar -C scripts -cf - probe_eis_manifest.py eis_coverage_collector.py | \
+            "${ssh_cmd[@]}" 'umask 077; root=/home/deploy/eis-coverage-test; mkdir -p "$root/code" "$root/state"; chmod 700 "$root" "$root/code" "$root/state"; tar -xf - -C "$root/code"'
+          printf '%s' "$EIS_TOKEN" | "${ssh_cmd[@]}" 'set -euo pipefail
+            root=/home/deploy/eis-coverage-test
+            umask 077
+            if docker inspect psadmin-eis-coverage-test >/dev/null 2>&1; then docker rm -f psadmin-eis-coverage-test >/dev/null; fi
+            { printf "EIS_TOKEN="; cat; printf "\n"; } > "$root/token.env"
+            cd /home/deploy/psadmin-test/deploy/vds
+            app=$(docker compose -f compose.test.yml ps -q test-web)
+            test -n "$app"
+            image=$(docker inspect -f "{{.Image}}" "$app")
+            if [ ! -s "$root/state/config.json" ] || [ ! -s "$root/state/catalog.json" ]; then
+              docker run --rm --memory 768m --cpus 1.5 --pids-limit 96 \
+                --env-file "$root/token.env" -e EIS_TEST_COLLECTOR=1 \
+                -v "$root/code:/collector:ro" -v "$root/state:/state" \
+                --entrypoint python "$image" -u /collector/eis_coverage_collector.py prepare --state /state
+            fi
+            docker run -d --name psadmin-eis-coverage-test --restart unless-stopped \
+              --memory 768m --cpus 1.5 --pids-limit 96 \
+              --log-opt max-size=10m --log-opt max-file=3 \
+              --env-file "$root/token.env" -e EIS_TEST_COLLECTOR=1 \
+              -v "$root/code:/collector:ro" -v "$root/state:/state" \
+              --entrypoint python "$image" -u /collector/eis_coverage_collector.py run --state /state
+            sleep 65
+            test "$(docker inspect -f "{{.State.Status}}" psadmin-eis-coverage-test)" = running
+            docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'

@@ -4,17 +4,194 @@ import collections
 import concurrent.futures as cf
 import datetime as dt
 import fcntl
+from html.parser import HTMLParser
 import json
 import os
 import re
 import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import Request
 from urllib.error import HTTPError
+import zipfile
 import probe_eis_manifest as p
 
 UTC = dt.timezone.utc
+REGION_DIRECTORY_URL = "https://zakupki.gov.ru/epz/nsi/kladr/chooseRegion.html"
+NSI_TYPES_CODE = "nsiDocumentTypes"
+REQUESTS_PER_MINUTE = 80
+REQUESTS_PER_HOUR = 3600
+WORKERS = 16
+
+
+class RegionOptions(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.options = []
+        self.current = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "option":
+            self.current = {"value": dict(attrs).get("value", ""), "name": []}
+
+    def handle_data(self, data):
+        if self.current is not None:
+            self.current["name"].append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "option" and self.current is not None:
+            self.options.append((self.current["value"], "".join(self.current["name"]).strip()))
+            self.current = None
+
+
+def region_code(value):
+    value = value.strip()
+    if re.fullmatch(r"\d{1,2}", value):
+        return value.zfill(2)
+    if len(value) >= 4 and value.isdigit() and value[2:] == "0" * (len(value) - 2):
+        return value[:2]
+    raise ValueError("unrecognized region directory value")
+
+
+def parse_regions(html):
+    parser = RegionOptions()
+    parser.feed(html)
+    result = {}
+    for raw_code, name in parser.options:
+        if not raw_code or not name:
+            continue
+        code = region_code(raw_code)
+        if code == "00":
+            continue
+        if code in result and result[code] != name:
+            raise ValueError("conflicting duplicate region codes")
+        result[code] = name
+    if len(result) < 80:
+        raise ValueError("incomplete EIS region directory")
+    return [{"code": code, "name": name} for code, name in sorted(result.items())]
+
+
+def trusted_eis_url(url):
+    parts = urlsplit(url)
+    return (parts.scheme == "https" and parts.hostname and
+            (parts.hostname == "zakupki.gov.ru" or parts.hostname.endswith(".zakupki.gov.ru")) and
+            not parts.username and not parts.password and parts.port in (None, 443))
+
+
+def discover_regions(limiter):
+    request = Request(REGION_DIRECTORY_URL, headers={"User-Agent": "psadmin-eis-coverage/1.0"})
+    with limiter.open(request, "directory") as response:
+        if response.geturl() != REGION_DIRECTORY_URL:
+            raise p.SafeError("region directory redirect rejected")
+        raw = response.read(4 * 1024 * 1024 + 1)
+        if len(raw) > 4 * 1024 * 1024:
+            raise p.SafeError("region directory exceeds size limit")
+        charset = response.headers.get_content_charset() or "utf-8"
+    return parse_regions(raw.decode(charset, errors="replace"))
+
+
+def discover_types(limiter):
+    p.paced_open = limiter.open
+    p.emit = lambda **fields: None
+    payload = ("<selectionParams><nsiCode44>" + NSI_TYPES_CODE +
+               "</nsiCode44><nsiKind>all</nsiKind></selectionParams>")
+    _, info, error = p.call("getNsi", payload)
+    if error is not None:
+        raise p.SafeError("EIS code " + error)
+    urls = [(node.text or "").strip() for node in p.children(info, "archiveUrl")]
+    if not urls or any(not trusted_eis_url(url) for url in urls):
+        raise p.SafeError("invalid EIS NSI archive manifest")
+    result = {}
+    for url in urls:
+        request = Request(url, headers={"individualPerson_token": p.TOKEN})
+        with limiter.open(request, "download") as response:
+            if not trusted_eis_url(response.geturl()):
+                raise p.SafeError("NSI archive redirect rejected")
+            with tempfile.TemporaryFile() as archive:
+                while chunk := response.read(1024 * 1024):
+                    archive.write(chunk)
+                archive.seek(0)
+                with zipfile.ZipFile(archive) as source:
+                    for item in source.infolist():
+                        if item.is_dir() or not item.filename.lower().endswith(".xml"):
+                            continue
+                        with source.open(item) as xml_file:
+                            raw = xml_file.read()
+                        for code, title in parse_public_priz_types(raw).items():
+                            if code in result and result[code] != title:
+                                raise p.SafeError("conflicting public PRIZ NSI entries")
+                            result[code] = title
+    if not result:
+        raise p.SafeError("EIS returned no current public PRIZ document types")
+    return [{"code": code, "name": result[code]} for code in sorted(result)]
+
+
+def parse_public_priz_types(raw):
+    root = p.parse(raw)
+    result = {}
+    for node in root.iter():
+        if p.name(node) not in (NSI_TYPES_CODE, "item"):
+            continue
+        fields = {p.name(child): (child.text or "").strip() for child in node}
+        subsystem = fields.get("subsystemType", fields.get("subsystem", ""))
+        actual = fields.get("isActual", fields.get("actual", "")).lower()
+        public = fields.get("isDistributedPublicly", fields.get("distributedPublicly", "")).lower()
+        if (subsystem != "PRIZ" or actual not in ("true", "1") or
+                public not in ("true", "1")):
+            continue
+        code = fields.get("documentType", "")
+        title = fields.get("documentName", "")
+        if not re.fullmatch(r"[A-Za-z0-9_]+", code) or not title:
+            raise p.SafeError("invalid public PRIZ NSI entry")
+        if code in result and result[code] != title:
+            raise p.SafeError("conflicting public PRIZ NSI entries")
+        result[code] = title
+    return result
+
+
+def prepare(state, start=None):
+    state.mkdir(parents=True, exist_ok=True)
+    config_path = state / "config.json"
+    catalog_path = state / "catalog.json"
+    if config_path.exists() and catalog_path.exists():
+        config = json.loads(config_path.read_text())
+        validate(config)
+        return config, json.loads(catalog_path.read_text())
+    with open(state / "lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        db = connect(state / "coverage.sqlite")
+        init(db)
+        limiter = Limiter(REQUESTS_PER_MINUTE, REQUESTS_PER_HOUR, db)
+        p.paced_open = limiter.open
+        regions = discover_regions(limiter)
+        types = discover_types(limiter)
+        now = dt.datetime.now(UTC)
+        start_day = dt.date.fromisoformat(start) if start else (now - dt.timedelta(hours=3)).date() - dt.timedelta(days=14)
+        catalog = {
+            "fetched_at": now.isoformat(timespec="seconds"),
+            "region_source": REGION_DIRECTORY_URL,
+            "nsi_code": NSI_TYPES_CODE,
+            "nsi_kind": "all",
+            "regions": regions,
+            "types": types,
+        }
+        config = {
+            "start": str(start_day),
+            "regions": [region["code"] for region in regions],
+            "types": [item["code"] for item in types],
+            "minute": REQUESTS_PER_MINUTE,
+            "hour": REQUESTS_PER_HOUR,
+            "workers": WORKERS,
+        }
+        validate(config)
+        catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, sort_keys=True))
+        config_path.write_text(json.dumps(config, sort_keys=True))
+        os.chmod(catalog_path, 0o600)
+        os.chmod(config_path, 0o600)
+        return config, catalog
 
 class Limiter:
     def __init__(self, minute, hour, db):
@@ -25,7 +202,9 @@ class Limiter:
             "SELECT ts FROM requests WHERE ts>? ORDER BY ts", (time.time()-3600,)))
         self.last = 0
         self.pause = 0
-        self.stopped = False
+        stop = db.execute("SELECT value FROM meta WHERE key='stop_reason'").fetchone()
+        self.stop_reason = stop[0] if stop else None
+        self.stopped = self.stop_reason is not None
 
     def acquire(self, kind):
         while True:
@@ -76,6 +255,7 @@ def init(db):
       PRIMARY KEY(day,hour,region,target));
     CREATE TABLE IF NOT EXISTS notices(number TEXT,digest TEXT,PRIMARY KEY(number,digest));
     CREATE TABLE IF NOT EXISTS requests(ts REAL,kind TEXT);
+    CREATE TABLE IF NOT EXISTS archive_stats(key TEXT PRIMARY KEY,value INTEGER);
     CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
     """)
     db.commit()
@@ -105,10 +285,19 @@ def summary(db):
     states=dict(db.execute("SELECT status,count(*) FROM cells GROUP BY status"))
     total=sum(states.values())
     first=db.execute("SELECT value FROM meta WHERE key='started'").fetchone()
-    return dict(phase="coverage",states=states,total=total,
-        completed=states.get("done",0), percent=round(100*states.get("done",0)/max(total,1),2),
+    config_row=db.execute("SELECT value FROM meta WHERE key='config'").fetchone()
+    config=json.loads(config_row[0]) if config_row else {}
+    stop=db.execute("SELECT value FROM meta WHERE key='stop_reason'").fetchone()
+    archives=dict(db.execute("SELECT key,value FROM archive_stats"))
+    completed=states.get("done",0)+states.get("split",0)
+    return dict(phase="coverage",collector_status="blocked" if stop else "running",
+        blocked_reason=stop[0] if stop else None,regions=len(config.get("regions",[])),
+        types=len(config.get("types",[])),states=states,total=total,
+        completed=completed, percent=round(100*completed/max(total,1),2),
         unique_tenders=db.execute("SELECT count(DISTINCT number) FROM notices").fetchone()[0],
         unique_notices=db.execute("SELECT count(*) FROM notices").fetchone()[0],
+        archives=archives.get("archives",0),archive_bytes=archives.get("bytes",0),
+        xml_files=archives.get("xml",0),archive_notice_occurrences=archives.get("notices",0),
         requests=dict(db.execute("SELECT kind,count(*) FROM requests GROUP BY kind")),
         elapsed_seconds=round(time.time()-float(first[0]),1) if first else 0,
         initial_daily=dict(db.execute("SELECT status,count(*) FROM cells WHERE hour='day' AND day < date((SELECT value FROM meta WHERE key='started'),'unixepoch') GROUP BY status")),
@@ -124,13 +313,26 @@ def process(key, limiter):
     except Exception as e:
         reason=str(e) if isinstance(e,p.SafeError) else type(e).__name__
         # Never log arbitrary exception text; SafeError is controlled by the probe.
-        if reason in ("EIS code 5","EIS code 35","HTTP 401","HTTP 403"):
+        if reason in ("EIS code 24","EIS code 34","EIS code 35","EIS code 38","HTTP 401","HTTP 403"):
             limiter.backoff(0,stop=True)
-        elif reason in ("EIS code 13","EIS code 34","HTTP 429"):
-            limiter.backoff(600)
+        elif reason in ("EIS code 13","HTTP 429"):
+            limiter.backoff(3600)
+        elif reason in ("EIS code 27","EIS code 28","EIS code 30","EIS code 31"):
+            limiter.backoff(0)
         else:
             limiter.backoff(2)
         return None,reason,time.monotonic()-began
+
+def record_archive_stats(db, fields):
+    with db:
+        for key in ("bytes","xml","other_files","notices"):
+            value=int(fields.get(key,0))
+            if value:
+                db.execute("INSERT INTO archive_stats(key,value) VALUES (?,?) "
+                           "ON CONFLICT(key) DO UPDATE SET value=value+excluded.value",(key,value))
+        db.execute("INSERT INTO archive_stats(key,value) VALUES ('archives',1) "
+                   "ON CONFLICT(key) DO UPDATE SET value=value+1")
+
 
 def finish(db,key,result,now=None):
     records,error,elapsed=result
@@ -139,6 +341,18 @@ def finish(db,key,result,now=None):
         if error is None:
             db.executemany("INSERT OR IGNORE INTO notices VALUES (?,?)",records)
             db.execute("UPDATE cells SET status='done',attempts=attempts+1,error=NULL,elapsed=elapsed+? WHERE day=? AND hour=? AND region=? AND target=?",(elapsed,*key))
+        elif key[1]=="day" and error in ("EIS code 32","EIS code 33"):
+            db.execute("UPDATE cells SET status='split',attempts=attempts+1,error=?,elapsed=elapsed+? WHERE day=? AND hour=? AND region=? AND target=?",
+                       (error,elapsed,*key))
+            db.executemany("INSERT OR IGNORE INTO cells(day,hour,region,target) VALUES (?,?,?,?)",
+                           [(key[0],str(hour),key[2],key[3]) for hour in range(24)])
+        elif error in ("EIS code 24","EIS code 34","EIS code 35","EIS code 38","HTTP 401","HTTP 403"):
+            db.execute("UPDATE cells SET status='blocked',attempts=attempts+1,error=?,elapsed=elapsed+? WHERE day=? AND hour=? AND region=? AND target=?",
+                       (error,elapsed,*key))
+            db.execute("INSERT OR IGNORE INTO meta VALUES ('stop_reason',?)",(error,))
+        elif error in ("EIS code 27","EIS code 28","EIS code 30","EIS code 31"):
+            db.execute("UPDATE cells SET status='blocked',attempts=attempts+1,error=?,elapsed=elapsed+? WHERE day=? AND hour=? AND region=? AND target=?",
+                       (error,elapsed,*key))
         else:
             attempts=db.execute("SELECT attempts FROM cells WHERE day=? AND hour=? AND region=? AND target=?",key).fetchone()[0]
             db.execute("UPDATE cells SET status='retry',attempts=attempts+1,error=?,retry=?,elapsed=elapsed+? WHERE day=? AND hour=? AND region=? AND target=?",
@@ -159,9 +373,10 @@ def validate(config):
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("mode",choices=["run","status"])
+    ap.add_argument("mode",choices=["prepare","run","status"])
     ap.add_argument("--state",required=True,type=Path)
     ap.add_argument("--config",type=Path)
+    ap.add_argument("--start")
     args=ap.parse_args()
     os.umask(0o077)
     if args.mode=="status":
@@ -170,6 +385,15 @@ def main():
         return
     if os.environ.get("EIS_TEST_COLLECTOR")!="1" or not p.TOKEN:
         raise RuntimeError("explicit TEST flag and token required")
+    if args.mode=="prepare":
+        config,catalog=prepare(args.state,args.start)
+        db=sqlite3.connect(args.state/"coverage.sqlite")
+        print(json.dumps({"phase":"prepared","regions":len(catalog["regions"]),
+                          "types":len(catalog["types"]),"start":config["start"],
+                          "requests":summary(db)["requests"]},ensure_ascii=False))
+        return
+    if args.config is None:
+        args.config=args.state/"config.json"
     config=json.loads(args.config.read_text())
     validate(config)
     args.state.mkdir(parents=True,exist_ok=True)
@@ -189,7 +413,11 @@ def main():
         limiter=Limiter(config["minute"],config["hour"],quota)
         p.paced_open=limiter.open
         # Keep only aggregate progress in stdout; detailed errors are persisted.
-        p.emit=lambda **fields: None
+        def capture_archive(**fields):
+            if fields.get("phase")=="archive":
+                with limiter.lock:
+                    record_archive_stats(quota,fields)
+        p.emit=capture_archive
         original_call=p.call
         local=threading.local()
         def bounded_call(method,payload,original_uid=None):
@@ -199,6 +427,7 @@ def main():
         p.call=bounded_call
         last_plan=last_report=0
         pending={}
+        print(json.dumps(summary(db),ensure_ascii=False),flush=True)
         with cf.ThreadPoolExecutor(max_workers=config["workers"]) as pool:
             while not limiter.stopped:
                 now=time.time()
@@ -227,7 +456,9 @@ def main():
             for future,key in pending.items():
                 finish(db,key,future.result())
         print(json.dumps(summary(db),ensure_ascii=False),flush=True)
-        raise SystemExit(1)
+        while limiter.stopped:
+            time.sleep(60)
+            print(json.dumps(summary(db),ensure_ascii=False),flush=True)
 
 if __name__=="__main__":
     main()
