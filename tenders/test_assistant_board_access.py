@@ -1,5 +1,12 @@
 from uuid import uuid4
+import contextlib
+import io
+import json
+import os
+import runpy
+from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -83,3 +90,18 @@ class AssistantBoardAccessTests(TestCase):
         with self.assertRaises(AssistantToolError):
             administrator()
         self.assertEqual(administrator("admin"), self.admin)
+
+    def test_actual_operator_script_preserves_existing_cards_and_replays_smoke(self):
+        existing = create_task_card(self.board, name="Рабочая карточка")
+        request = {"mode": "verify", "username": "admin", "board_id": self.board.pk,
+                   "operation_id": str(uuid4())}
+        with patch.dict(os.environ, {"ASSISTANT_TEST_REQUEST": json.dumps(request), "ASSISTANT_RUN_URL": "test-run"}):
+            for replay in (False, True):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    runpy.run_path(str(settings.BASE_DIR / "scripts" / "assistant_test_access.py"))
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["replayed"], replay)
+                self.assertTrue(result["original_cards_unchanged"])
+                self.assertTrue(result["temporary_card_removed"])
+        self.assertEqual(list(WorkBoardCard.objects.values_list("pk", flat=True)), [existing.pk])
