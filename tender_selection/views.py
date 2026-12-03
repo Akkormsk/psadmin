@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import BooleanField, Case, Count, F, Q, Value, When
+from django.db.models import BooleanField, Case, Count, F, OuterRef, Q, Subquery, Value, When
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -73,6 +73,8 @@ def tender_viewer_required(view):
 
 def _risk_badge(tender) -> dict:
     """Светофор по итоговому уровню оценки, а пока её нет — её состояние."""
+    if (tender.risk_assessment or {}).get('stale'):
+        return {'state': 'warn', 'text': 'риск: нужна повторная проверка'}
     if tender.risk_error:
         return {"state": "error", "text": "риск: ошибка"}
     if not tender.risk_checked_at or "risk_factors" not in (tender.risk_assessment or {}):
@@ -323,6 +325,13 @@ def _kanban_toggle_qs(dirs, key):
     return urlencode({f"dir_{k}": v for k, v in flipped.items() if v == "asc"})
 
 
+def _latest_tender_estimates(queryset):
+    """One live working calculation per tender; older rows are legacy history, not board cards."""
+    from tenders.models import TenderEstimate
+    latest_pk = TenderEstimate.objects.filter(tender_id=OuterRef("tender_id")).order_by("-updated_at", "-pk").values("pk")[:1]
+    return queryset.filter(pk=Subquery(latest_pk))
+
+
 def kanban(request):
     """Единая доска жизненного цикла тендера — не новая сущность, а объединённое
     чтение Tender (ещё не в расчёте) и TenderEstimate (расчёт, из любого
@@ -344,7 +353,7 @@ def kanban(request):
 
     # «Входящие» больше не колонка канбана — это отдельный список (tender_list);
     # сюда тендер попадает только после «В работу» (review != unreviewed).
-    review_tenders = _visible(Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED), "review")
+    review_tenders = _visible(Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).exclude(estimates__isnull=False), "review")
     orgs = {o.inn: o for o in Organization.objects.filter(inn__in={t.customer_inn for t in review_tenders if t.customer_inn})}
     for t in review_tenders:
         t.org = orgs.get(t.customer_inn)
@@ -354,9 +363,9 @@ def kanban(request):
 
     from tenders.models import TenderEstimate
 
-    live_estimates = TenderEstimate.objects.filter(
+    live_estimates = _latest_tender_estimates(TenderEstimate.objects.filter(
         tender__isnull=False,
-    ).exclude(tender__status=Tender.DISMISSED).select_related("tender")
+    ).exclude(tender__status=Tender.DISMISSED)).select_related("tender")
     estimate_orgs = {
         org.inn: org for org in Organization.objects.filter(
             inn__in=live_estimates.values_list("tender__customer_inn", flat=True),
@@ -425,9 +434,9 @@ def _board_count(settings) -> int:
     from tenders.models import TenderEstimate
 
     review, _hidden, _expired = visible_found_tenders(
-        Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).only("title", "object_info", "collecting_finished_at", "kanban_visible_until"),  include_board_pins=True,
+        Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).exclude(estimates__isnull=False).only("title", "object_info", "collecting_finished_at", "kanban_visible_until"),  include_board_pins=True,
     )
-    estimates = TenderEstimate.objects.filter(tender__isnull=False).exclude(tender__status=Tender.DISMISSED).exclude(Q(tender__outcome_status=Tender.OUTCOME_DRAFT, tender__collecting_finished_at__lt=timezone.now()) & ~Q(tender__kanban_visible_until__gt=timezone.now())).count()
+    estimates = TenderEstimate.objects.filter(tender__isnull=False).exclude(tender__status=Tender.DISMISSED).exclude(Q(tender__outcome_status=Tender.OUTCOME_DRAFT, tender__collecting_finished_at__lt=timezone.now()) & ~Q(tender__kanban_visible_until__gt=timezone.now())).values("tender_id").distinct().count()
     return len(review) + estimates
 
 
@@ -538,6 +547,7 @@ def tender_detail(request, pk):
         else reverse("tender_selection:list")
     )
     analysis_snapshot = request.GET.get("analysis_snapshot") == "1"
+    preview = analysis_snapshot and request.GET.get("economy_preview") == "1"
     if tender.opened_at is None and not analysis_snapshot:  # для «жирного» непрочитанного в списке — только реальный заход, не фон
         tender.opened_at = timezone.now()
         tender.save(update_fields=["opened_at"])
@@ -546,14 +556,14 @@ def tender_detail(request, pk):
     card = parse_notification(payload) if payload else None
     estimate_id = tender.estimates.order_by("-updated_at").values_list("pk", flat=True).first()
     from tenders.models import OwnerInteraction, TenderComputeLine, TenderComputeJob, TenderSourceItem
-    from tenders.analysis_presentation import analysis_issues, resolve_tender_analysis_status
+    from tenders.analysis_presentation import analysis_issues, resolve_tender_analysis_status, specification_status
     analysis_status = resolve_tender_analysis_status(tender)
     v2_source_items = list(tender.v2_source_items.select_related("parent", "supersedes").order_by("source_type", "source_key", "pk"))
     from tenders.document_enrichment import characteristic_display, item_name_parts, effective_item_requirements, is_item_enrichment, merge_item_requirements, notification_origin, notification_quote_source
     notification_by_index = {index: item for index, item in enumerate((card or {}).get("items", []))}
     source_financials = []
-    from tenders.document_enrichment import document_proposal_changes
-    document_proposals = [item for item in v2_source_items if item.source_type == "document_proposal" and document_proposal_changes(item)]
+    from tenders.document_enrichment import document_proposal_changes, reviewable_document_proposals
+    document_proposals = [] if analysis_status.processing else reviewable_document_proposals(v2_source_items)
     document_proposal_groups = []
     proposal_documents = {doc.get("url"): doc for doc in (card or {}).get("documents", [])}
     proposals_by_parent = {}
@@ -608,7 +618,7 @@ def tender_detail(request, pk):
             "supply_kind": metadata.get("supply_kind", ""),
             "structure_reason": metadata.get("structure_reason", ""),
             "omitted_facts": requirements.get("omitted_facts", []),
-            "review_error": requirements.get("reconciliation_error", ""),
+            "review_error": changes.get("error") or requirements.get("reconciliation_error", ""),
             "provenance": proposal.provenance if isinstance(proposal.provenance, dict) else {},
             "document": proposal_documents.get((proposal.provenance or {}).get("document_url")),
         })
@@ -657,7 +667,7 @@ def tender_detail(request, pk):
                 details = [characteristic_display(row, documents=proposal_documents) for row in rows if isinstance(row, dict)]
                 components = [{"name": component.name, "quantity_per_parent": component.quantity_per_parent, "unit": component.unit} for component in commercial.components.filter(status="active").order_by("sort_order", "pk")]
                 changed = commercial.structure != TenderCommercialItem.Structure.SIMPLE or (source and source.source_type in {"document_enrichment", "document_extraction"})
-                display_items.append({"source_id": source.pk if source else None, "name": commercial.display_name, "quantity": commercial.quantity, "unit": commercial.unit, "code": notification_item.get("code", ""), "code_name": notification_item.get("code_name", ""), "price": notification_item.get("price") if quote_source else None, "sum": notification_item.get("sum") if quote_source else None,
+                display_items.append({"source_id": source.pk if source else None, "commercial_id": commercial.pk, "proposal_parent_ids": [linked.pk for linked in linked_sources], "name": commercial.display_name, "quantity": commercial.quantity, "unit": commercial.unit, "code": notification_item.get("code", ""), "code_name": notification_item.get("code_name", ""), "price": notification_item.get("price") if quote_source else None, "sum": notification_item.get("sum") if quote_source else None,
                     "characteristics": details, "components": components if commercial.structure == TenderCommercialItem.Structure.COMPOSITE else [],
                     "source_mark": "Уточнено по ТЗ" if changed else "", "source_mark_kind": "enriched", "source_details": "Документация" if changed else "", "source_evidence": "", "source_changes": [], "original_source_text": "",
                     "composition_question": "", "composition_question_id": None, "composition_options": []})
@@ -725,18 +735,19 @@ def tender_detail(request, pk):
                     item["composition_question"] = question.question
                     item["composition_question_id"] = question.pk
                     item["composition_options"] = list((question.possible_answers or {}).get("options", [])) if isinstance(question.possible_answers, dict) else []
-    from .national_regime import annotation, resolve_item
-    for item in display_items:
+    from .national_regime import annotation, source_item_status
+    for index, item in enumerate(display_items):
+        if not any(item.get(key) for key in ("commercial_id", "component_id", "source_id")):
+            item["product_edit_key"] = f"notice-{index}"
         if active_sources:
             source = next((source for source in active_sources if source.pk == item.get("source_id")), None)
-            origin = notification_origin(source) if source else None
-            position = (origin.metadata or {}).get("notification_index") if origin else None
-            original = notification_by_index.get(position, {})
-            item["national_regime"] = resolve_item(original.get("national_regime"), (source.metadata or {}).get("national_regime") if source else None, component=bool(source and source.metadata.get("relationship") == "component"))
+            item["national_regime"] = source_item_status(source, card) if source else annotation()
         else:
             item["national_regime"] = item.get("national_regime") or annotation()
     from tenders.calculation_v2_pipeline import source_route_snapshots
     item_routes = source_route_snapshots(tender)
+    from tenders.product_editing import apply_working_products
+    display_items = apply_working_products(tender, display_items, item_routes)
     current_questions = {question.source_item_id: question for question in v2_questions if question.source_item_id}
     for item in display_items:
         item["production_route"] = item_routes.get(item.get("source_id"))
@@ -751,6 +762,8 @@ def tender_detail(request, pk):
             item["completeness"] = [row for row in item.get("characteristics", []) if row.get("scope") == "completeness"]
             item["characteristics"] = [row for row in item.get("characteristics", []) if row.get("scope") != "completeness"]
         item["tz_rows"] = item.get("characteristics", []) + item.get("completeness", [])
+        parent_ids = item.get("proposal_parent_ids", [item.get("source_id")])
+        item["document_proposal_groups"] = [proposals_by_parent[pk] for pk in parent_ids if pk in proposals_by_parent and proposals_by_parent[pk]["parent"]]
         key = item.get("group_key")
         if not key:
             ungrouped_display_items.append(item)
@@ -761,11 +774,11 @@ def tender_detail(request, pk):
             display_item_groups.append(grouped[key])
         grouped[key]["items"].append(item)
     for group in display_item_groups:
+        group_proposals = proposals_by_parent.get(group["key"])
+        group["document_proposal_groups"] = [group_proposals] if group_proposals and group_proposals["parent"] else []
         group["national_regime"] = group["original"].get("national_regime") or annotation()
         group["name_parts"] = characteristic_display({"value": group["name"], "source": "combined", "source_facts": [{"value": group["original"].get("name", ""), "source": "notification"}]})["parts"]
     for group in document_proposal_groups:
-        for proposal in group["items"]:
-            proposal["production_route"] = item_routes.get(proposal["source_id"])
         group["can_keep_quote"] = len(group["items"]) == 1 and group["items"][0]["quote_eligible"]
         group["is_kit"] = bool(group["items"]) and all(item["relationship"] == "component" for item in group["items"])
         group["supply_kind"] = group["items"][0].get("supply_kind") if group["items"] else ""
@@ -783,8 +796,63 @@ def tender_detail(request, pk):
         from tenders.services import verdict_for
 
         estimate = TenderEstimate.objects.filter(pk=estimate_id).first()
-        if estimate:
+        if estimate and not preview:
             calc_verdict = verdict_for(estimate, tender)
+
+    from tenders.product_workspace import estimate_workspace
+    product_calculation = estimate_workspace(estimate, request.user)
+    if product_calculation and (is_archived or calc_verdict and calc_verdict.get("requires_review")):
+        product_calculation["editable"] = False
+
+    from tenders.product_financials import present_product_financials
+    notification_total = (card or {}).get("money", {}).get("max_price")
+    if notification_total is None:
+        notification_total = tender.max_price
+    from tenders.models import TenderSettings
+    from tenders.estimate_actions import economy_editable, economy_inputs
+    from tenders.tender_economy import tender_economy
+    settings = TenderSettings.objects.first() or TenderSettings()
+    display_estimate = estimate if product_calculation else None
+    planned_reduction = display_estimate.reduction_percent if display_estimate else settings.default_reduction_percent
+    delivery = display_estimate.russia_delivery if display_estimate else Decimal("0")
+    vat_rate = display_estimate.vat_rate_snapshot if display_estimate else settings.vat_rate
+    calculation_estimate = display_estimate
+    if preview:
+        if not economy_editable(request.user, tender, display_estimate):
+            return JsonResponse({"error": "Экономика недоступна для изменения."}, status=403)
+        try:
+            new_reduction, delivery = economy_inputs(request.GET.get("reduction"), request.GET.get("delivery"))
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        planned_reduction = new_reduction
+        if display_estimate:
+            from copy import copy
+            calculation_estimate = copy(display_estimate)
+            calculation_estimate.reduction_percent = planned_reduction
+            calculation_estimate.russia_delivery = delivery
+    from tenders.services import actual_sale_price
+    actual_price = actual_sale_price(tender) if not (preview and request.GET.get("strategy_preview") == "1") else None
+    product_finance_totals = present_product_financials(display_items, display_item_groups,
+        product_calculation, calculation_estimate, notification_total, default_reduction=planned_reduction, actual_price=actual_price)
+    economy = tender_economy(request.user, tender, display_estimate, product_finance_totals,
+                             notification_total, planned_reduction, delivery, vat_rate)
+    if preview:
+        if request.GET.get("strategy_preview") == "1":
+            response = JsonResponse({"economy": {key: economy.get(key) for key in
+                ("complete", "revision", "offer", "profit", "roi")}})
+            response["Cache-Control"] = "no-store"
+            return response
+        response = render(request, "tender_selection/_economy_preview.html", {
+            "tender": tender, "tender_economy": economy, "display_items": display_items,
+            "display_item_groups": display_item_groups, "planned_reduction": planned_reduction,
+            "product_finance_totals": product_finance_totals,
+        })
+        response["Cache-Control"] = "no-store"
+        return response
+    if product_calculation and product_calculation["input_status"]["financial_state"] == "unknown":
+        calc_verdict = None
+    if not economy["complete"]:
+        calc_verdict = None
 
     lifecycle = _tender_lifecycle(tender, estimate)
     active_stage = "review" if estimate is None else (
@@ -798,6 +866,8 @@ def tender_detail(request, pk):
 
     if is_manual:
         clar_raw, comp_raw = [], []
+    elif analysis_snapshot:
+        clar_raw, comp_raw = tender.clarifications_raw or [], tender.complaints_raw or []
     elif request.GET.get("workspace"):
         clar_raw, comp_raw = tender.clarifications_raw or [], tender.complaints_raw or []
         force_extras = request.GET.get("refresh") == "1"
@@ -810,72 +880,135 @@ def tender_detail(request, pk):
     # ещё не решили, что тендер вообще стоит смотреть; появляются вместе,
     # начиная с «Проверки» (review != unreviewed).
     stats_diag = {}
+    show_strategy = not analysis_snapshot or request.GET.get("full_card") == "1" or request.GET.get("strategy_only") == "1"
     stats = price_stats_for(
-        tender, card, diag=stats_diag,
+        tender, card, diag=stats_diag, include_charts=show_strategy,
         exclude_purchase_number=tender.purchase_number if tender.outcome_status not in (Tender.OUTCOME_DRAFT, Tender.OUTCOME_PENDING) else None,
     ) if (is_archived or tender.review != Tender.UNREVIEWED) else None
     if stats:
         for row in stats["examples"]:
             row["region_label"] = region_name(row["region"]) if row["region"] else ""
 
-    if is_manual:
-        risk_needs_fetch = False
-        risk = None
-        risk_error = ""
-    elif tender.review == Tender.UNREVIEWED and estimate is None:
-        # «Входящие» — ещё рано на настоящую (платную) оценку, но бесплатную
-        # предварительную сводку по уже разобранному извещению показываем
-        # всегда: та же форма таблицы, без документов и без ИИ (см.
-        # risk_assessment.preliminary_summary). Кнопки «Оценить риски» тут
-        # нет — оценка стартует автоматически по «В работу».
-        from .risk_assessment import preliminary_summary
-
-        risk_needs_fetch = False
-        risk = preliminary_summary(card) if card else None
-        risk_error = ""
-    else:
-        # Оценка рисков читает документы закупки — может занимать до ~30-40с
-        # (сеть до ЕИС). Чтобы это не блокировало открытие карточки, первый
-        # расчёт уходит в фон (см. risk_status ниже, дергается JS-ом со
-        # спиннером). Уже посчитанное (успех или ошибка — risk_checked_at не
-        # пуст) отдаём сразу, без лишнего похода в шлюз.
-        risk_needs_fetch = card is not None and (
-            tender.risk_checked_at is None or "risk_factors" not in (tender.risk_assessment or {})
-        )
-        risk = None if risk_needs_fetch else (tender.risk_assessment or None)
-        risk_error = "" if risk_needs_fetch else tender.risk_error
+    # Card rendering is read-only. The common refresh owns risk extraction.
+    risk_needs_fetch = False
+    from .risk_assessment import preliminary_summary
+    risk = None if is_manual else (tender.risk_assessment or (preliminary_summary(card) if card else None))
+    risk_error = "" if is_manual else tender.risk_error
 
     protocol = _protocol_view(tender)
     if analysis_snapshot and resolve_tender_analysis_status(tender).revision != analysis_status.revision:
         return HttpResponse(status=409)
     from .national_regime import risk_projection
     risk = risk_projection(tender, risk, card)
+    strategy = None
+    if show_strategy and (is_archived or tender.review != Tender.UNREVIEWED or estimate is not None):
+        from .participation_strategy import strategy_for
+        strategy = strategy_for(economy, stats, settings, risk=risk, risk_pending=risk_needs_fetch,
+                                input_status=(product_calculation or {}).get("input_status"))
+        if tender.outcome_status == Tender.OUTCOME_WON:
+            strategy["editable"] = False
+        if not strategy["complete"] and not economy.get("complete"):
+            # Count the same top-level positions the Products tab presents.
+            # A stale, partial or unavailable estimate is not a confirmed cost.
+            positions = [*ungrouped_display_items, *display_item_groups]
+            if positions:
+                finances = [position.get("finance") or {} for position in positions]
+                strategy["cost_progress"] = {
+                    "total": len(finances),
+                    "confirmed": sum(
+                        finance.get("state") == "current" and bool(finance.get("complete"))
+                        and finance.get("purchase_total") is not None
+                        for finance in finances
+                    ),
+                }
+    if analysis_snapshot and request.GET.get("strategy_only") == "1":
+        response = render(request, "tender_selection/_participation_strategy.html", {
+            "strategy": strategy, "price_stats": stats, "tender": tender,
+            "active_stage": active_stage, "is_archived": is_archived,
+        })
+        response["Cache-Control"] = "no-store"
+        return response
+    from tenders.document_evidence import condition_context
+    from .card_navigation import document_readiness, result_badge
+    route_blocked_reason = ""
+    if v2_job and v2_job.status in {"partial", "failed"}:
+        binding = ((v2_job.diagnostics or {}).get("stages") or {}).get("source_binding") or {}
+        if binding.get("state") == "failed":
+            route_blocked_reason = "Не все сведения из документов сопоставлены с товарами. Разбор ТЗ не завершён, построение маршрутов ещё не начиналось."
+    navigation_documents = document_readiness((card or {}).get("documents", []), v2_job.diagnostics if v2_job else {})
+    navigation_result = result_badge(estimate, calc_verdict)
+    if product_finance_totals and product_finance_totals["state"] == "partial":
+        navigation_result = {"label": "Частичный", "kind": "warning"}
+    navigation_nmck = notification_total
+    from tenders.product_editing import product_editor
+    editor_state, editor_error = None, ''
+    if request.user.is_superuser and not is_archived:
+        try:
+            editor_state = product_editor(tender)
+        except ValueError as exc:
+            editor_error = str(exc)
+    if editor_state:
+        edit_key_by_source = {}
+        for editor_item in editor_state["items"]:
+            for source_id in editor_item.get("source_ids", []):
+                edit_key_by_source[source_id] = editor_item["key"]
+            for component in editor_item.get("components", []):
+                for source_id in component.get("source_ids", []):
+                    edit_key_by_source[source_id] = component["key"]
+        for item in display_items:
+            if item.get("source_id") in edit_key_by_source:
+                item["product_edit_key"] = edit_key_by_source[item["source_id"]]
+    execution_card, execution_boards = None, []
+    if request.user.is_superuser and not is_archived and tender.outcome_status == Tender.OUTCOME_WON:
+        from tenders.models import WorkBoard, WorkBoardCard
+        execution_card = WorkBoardCard.objects.filter(tender=tender).select_related("board").first()
+        if execution_card is None:
+            execution_boards = list(WorkBoard.objects.order_by("name", "pk"))
+    from .results import result_context
+    forecast_stat = ContractStat.objects.filter(law=tender.law, purchase_number=tender.purchase_number, own_funnel=True).first()
+    results = result_context(tender, estimate, economy, settings, forecast_stat, protocol)
     response = render(request, "tender_selection/_analysis_result.html" if analysis_snapshot and request.GET.get("full_card") != "1" else "tender_selection/detail.html", {
         "tender": tender,
+        "execution_card": execution_card,
+        "execution_boards": execution_boards,
         "is_manual": is_manual,
         "display_purchase_number": (tender.raw or {}).get("display_number") or tender.purchase_number,
         "card": card,
+        "tender_conditions": condition_context(tender, v2_job),
         "org": org,
         "region_label": region_name(tender.region) if tender.region else "",
         "fetch_failed": payload is None and tender.law == "fz44",
         "is_fz223": tender.law != "fz44",
         "pushed_estimate_id": estimate_id,
         "pipeline_estimate_id": estimate_id,
+        "product_editor": editor_state,
+        "product_editor_error": editor_error,
+        "product_calculation": product_calculation,
+        "planned_reduction": planned_reduction,
+        "tender_economy": economy,
+        "product_finance_totals": product_finance_totals,
+        "route_blocked_reason": route_blocked_reason,
         "calc_verdict": calc_verdict,
+        "navigation_documents": navigation_documents,
+        "navigation_result": navigation_result,
+        "navigation_nmck": navigation_nmck,
         "lifecycle": lifecycle,
         "active_stage": active_stage,
         "is_archived": is_archived,
         "archive_stage_label": {key: label for key, label, _ in ARCHIVE_STAGES}.get(_archive_stage(tender, estimate), ""),
         "back_to_archive": is_archived or request.GET.get("from") == "archive",
         "return_url": return_url,
-        "forecast_stat": ContractStat.objects.filter(law=tender.law, purchase_number=tender.purchase_number, own_funnel=True).first(),
+        "forecast_stat": forecast_stat,
+        "results": results,
         "estimate": estimate,
         "v2_source_items": v2_source_items,
         "document_proposals": document_proposals,
         "document_proposal_ids": [item.pk for item in document_proposals],
         "document_proposal_groups": document_proposal_groups,
-        "document_proposals_incomplete": any(item.metadata.get("analysis_incomplete") for item in document_proposals),
+        "document_review_needs_refresh": any(document_proposal_changes(item).get("error") for item in document_proposals),
+        "document_proposals_incomplete": any(item.metadata.get("analysis_incomplete") or document_proposal_changes(item).get("error") for item in document_proposals),
         "analysis_status": analysis_status,
+        "specification_status": specification_status(tender, job=v2_job),
         "analysis_issues": analysis_issues(v2_job),
         "v2_lines": v2_lines,
         "v2_questions": v2_questions,
@@ -906,6 +1039,7 @@ def tender_detail(request, pk):
         "clarifications": parse_clarifications(clar_raw),
         "complaints": parse_complaints(comp_raw),
         "price_stats": stats,
+        "strategy": strategy,
         "price_stats_diag": stats_diag or None,
         "risk_needs_fetch": risk_needs_fetch,
         "risk": risk,
@@ -1008,15 +1142,14 @@ def document_proposal_action(request, pk, parent_pk):
 
 @tender_viewer_required
 def risk_status(request, pk):
-    """AJAX-эндпоинт для блока «Оценка рисков» на карточке — считает (или берёт из
-    кэша) и отдаёт готовый HTML-фрагмент. Чтение документов и запрос к ИИ-шлюзу могут
-    занять десятки секунд, поэтому вызывается из JS отдельно от рендера страницы."""
+    """Read-only compatibility endpoint for saved risk projection."""
     tender = get_object_or_404(Tender, pk=pk)
-    risk = risk_assessment_for(tender, force=request.GET.get("refresh") == "1")
+    risk = risk_assessment_for(tender)
     html = render_to_string("tender_selection/_risk_block.html", {
         "risk": risk, "risk_error": tender.risk_error, "risk_docs": tender.risk_assessment_docs,
     }, request=request)
-    return JsonResponse({"html": html})
+    badge = render_to_string("tender_selection/_risk_tab_badge.html", {"risk": risk}, request=request)
+    return JsonResponse({"html": html, "tab_badge": badge})
 
 
 def _doc_by_idx(tender, idx):
@@ -1252,7 +1385,7 @@ def evaluation_settings(request):
     снижение по умолчанию для расчёта, прогноз снижения, срок хранения «Входящих»."""
     from tenders.models import TenderSettings
 
-    from .risk_policy import DEFAULT_FACTOR_LEVELS
+    from .risk_policy import DEFAULT_FACTOR_LEVELS, risk_thresholds
 
     filters = FilterSettings.load()
     tender_settings = TenderSettings.objects.get_or_create(pk=1)[0]
@@ -1261,11 +1394,12 @@ def evaluation_settings(request):
         for name, *_ in EVALUATION_NUMBERS
     }
     levels = {**DEFAULT_FACTOR_LEVELS, **(filters.risk_factor_levels or {})}
+    form.update({"risk_" + key: value for key, value in risk_thresholds(levels).items()})
     if request.method == "POST":
         values, errors = evaluation_settings_form(request.POST)
         if not errors:
             save_evaluation_settings(request.POST)
-            messages.success(request, "Настройки оценки сохранены.")
+            messages.success(request, "Настройки аналитики сохранены.")
             return redirect("tender_selection:evaluation_settings")
         for error in errors:
             messages.error(request, error)
@@ -1405,6 +1539,38 @@ def enter_outcome(request, pk):
             return JsonResponse({"lifecycle_changed": True, "tender_id": result["tender_id"]})
         return JsonResponse({"lifecycle_changed": False, "refresh_detail": True})
     return redirect(request.META.get("HTTP_REFERER") or "tender_selection:list")
+
+
+@superuser_required
+@require_POST
+def save_result_comment(request, pk):
+    from .results import save_result_comment as execute
+    try:
+        execute(request.user, pk, request.POST.get("comment", ""))
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, "Комментарий сохранён")
+    return redirect(reverse("tender_selection:detail", args=[pk]) + ("?workspace=1" if request.GET.get("workspace") else "") + "#ts-panel-results")
+
+
+@superuser_required
+@require_POST
+def complete_tender_result(request, pk):
+    from .results import complete_tender_result as execute
+    try:
+        if request.POST.get("confirmed") != "1":
+            raise ValueError("Подтвердите окончательные расходы и завершение контракта")
+        execute(request.user, pk)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JsonResponse({"error": str(exc)}, status=400)
+    else:
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JsonResponse({"lifecycle_changed": True, "tender_id": pk})
+        messages.success(request, "Контракт завершён, фактическая экономика сохранена")
+    return redirect(reverse("tender_selection:detail", args=[pk]) + ("?workspace=1" if request.GET.get("workspace") else "") + "#ts-panel-results")
 
 
 @superuser_required
@@ -1659,7 +1825,7 @@ def analysis_status(request):
     statuses = resolve_tender_analysis_statuses(tenders)
     from tenders.calculation_v2_pipeline import source_route_snapshots
     return JsonResponse({'statuses': [{
-        **tender_refresh_status_for(request.user, tender.pk, status=status),
+        **tender_refresh_status_for(request.user, tender.pk, status=status, include_specification=request.GET.get('details') == str(tender.pk)),
         'result_url': reverse('tender_selection:detail', args=[tender.pk]) + '?analysis_snapshot=1&full_card=1',
         **({'item_routes': source_route_snapshots(tender)} if request.GET.get('details') == str(tender.pk) else {}),
     } for tender in tenders for status in [statuses[tender.pk]]]})
@@ -1672,3 +1838,62 @@ def item_route(request, pk, source_pk):
         return JsonResponse(source_route_for(request.user, pk, source_pk))
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=404)
+
+
+@superuser_required
+@require_POST
+def save_products_action(request, pk):
+    import json
+    from tenders.product_editing import save_products
+    try:
+        state = json.loads(request.body)
+        result = save_products(request.user, pk, state, route_only=True)
+    except (ValueError, TypeError) as exc:
+        return JsonResponse({'error': str(exc)}, status=400)
+    return JsonResponse(result)
+
+
+@superuser_required
+@require_POST
+def save_manual_step_action(request, pk):
+    import json
+    from tenders.product_editing import save_manual_step
+    try:
+        data = json.loads(request.body)
+        editor = save_manual_step(request.user, pk, int(data['source_id']), int(data['plan_id']),
+                                  int(data['step_id']), data.get('mode', 'unit'), data.get('amount'),
+                                  action=data.get('action', 'set'))
+    except (ValueError, TypeError, KeyError) as exc:
+        return JsonResponse({'error': str(exc)}, status=400)
+    if isinstance(editor, dict) and 'summary' in editor:
+        return JsonResponse({'saved': True, 'economy': editor})
+    return JsonResponse({'saved': True, 'economy': None, 'editor': editor})
+
+
+@superuser_required
+@require_GET
+def preview_tender_economy_action(request, pk):
+    from tenders.estimate_actions import preview_tender_economy
+    try:
+        result = preview_tender_economy(request.user, pk,
+                                        request.GET["reduction_percent"],
+                                        request.GET["russia_delivery"],
+                                        scenario_only=request.GET.get("scenario_only") == "1",
+                                        revision=request.GET.get("revision"))
+    except (ValueError, TypeError, KeyError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result)
+
+
+@superuser_required
+@require_POST
+def save_tender_economy_action(request, pk):
+    import json
+    from tenders.estimate_actions import save_tender_economy
+    try:
+        data = json.loads(request.body)
+        result = save_tender_economy(request.user, pk, data["reduction_percent"], data["russia_delivery"],
+                                     revision=data["revision"], include_display=data.get("include_display") is True)
+    except (ValueError, TypeError, KeyError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result)

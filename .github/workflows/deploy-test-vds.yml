@@ -59,6 +59,54 @@ on:
         default: ""
         type: string
 
+      inspect_route_history:
+        description: "Read saved TEST route and binding histories across tenders; no writes or AI"
+        required: false
+        default: false
+        type: boolean
+
+      inspect_route_replay:
+        description: "Export saved TEST intake inputs for local offline replay; SELECT only, no deployment or AI"
+        required: false
+        default: false
+        type: boolean
+
+      inspect_eis:
+        description: "Check direct EIS notice access for the selected tender, without writes or AI"
+        required: false
+        default: false
+        type: boolean
+
+      inspect_national_regime:
+        description: "Read saved national-regime and document coverage without AI or source requests"
+        required: false
+        default: false
+        type: boolean
+
+      inspect_original_document:
+        description: "Exact saved attachment filename to fetch once and inspect without persistence or model calls"
+        required: false
+        default: ""
+        type: string
+
+      source_duplicate_repair:
+        description: "Selected TEST tender only: preview or apply retirement of identical source groups; no deletion or AI"
+        required: false
+        default: ""
+        type: string
+
+      binding_probe_budget_rub:
+        description: "Explicit isolated binding probe budget; DB changes rolled back, no deploy"
+        required: false
+        default: ""
+        type: string
+
+      stop_interrupted_job_id:
+        description: "Explicitly stop one stale TEST intake job for inspect_tender_number; preserves evidence, no deploy or AI"
+        required: false
+        default: ""
+        type: string
+
       refresh_estimates:
         description: "TEST maintenance: preview or apply accepted requirements to untouched legacy lines; no deployment"
         required: false
@@ -72,6 +120,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 concurrency:
   group: psadmin-test-vds-deploy
@@ -103,6 +152,30 @@ jobs:
           git merge-base --is-ancestor "$deploy_sha" origin/test-server
           printf 'sha=%s\n' "$deploy_sha" >> "$GITHUB_OUTPUT"
           git archive --format=tar "$deploy_sha" | gzip -9 > psadmin-test.tar.gz
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install audit dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Block uncovered assistant operations
+        shell: bash
+        env:
+          DJANGO_SECRET_KEY: ci-only
+          DB_ENGINE: sqlite
+          PUSH_BASE_SHA: ${{ github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          base_ref="$PUSH_BASE_SHA"
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
+            base_ref="HEAD^"
+          fi
+          python manage.py audit_assistant_capabilities --coverage --base-ref "$base_ref" --strict
+          python manage.py audit_assistant_capabilities --coverage --strict
 
       - name: Configure strict SSH
         shell: bash
@@ -242,8 +315,32 @@ jobs:
           # Focused, offline regressions. Django creates a separate test database;
           # these tests never call a paid AI provider.
           docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test \
+            tender_selection.test_product_workspace \
+            tenders.test_product_financials \
+            tenders.test_tender_economy \
+            tender_selection.test_card_navigation \
+            tender_selection.test_results \
+            tender_selection.test_protocols \
             tenders.test_source_memory \
+            tenders.test_document_evidence \
+            tenders.test_document_acceptance.DocumentRepeatSmokeTests \
+            tenders.test_document_acceptance.AcceptedRoutingFlowTests \
+            tenders.test_document_acceptance.DocumentAcceptanceSmokeTests \
+            tenders.test_source_routes.SourceRouteTests \
+            tenders.test_product_editing.ProductEditingTests.test_saved_price_batch_does_not_depend_on_route_hash \
+            tenders.test_product_editing.ProductEditingTests.test_route_price_survives_rename_in_one_working_calculation \
+            tenders.test_product_editing.ProductEditingTests.test_first_manual_batch_price_on_unpriced_tender_via_endpoint \
+            tenders.test_product_editing.ProductEditingTests.test_manual_step_price_preserves_other_steps_and_latest_automatic_result \
+            tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_interrupted_manual_refresh_is_terminal_without_writes_or_paid_retry \
+            tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_recent_heartbeat_keeps_manual_refresh_running \
+            tenders.test_analysis_presentation.ActionableAnalysisMessagesTests \
+            tenders.test_specification_status \
+            tenders.test_input_dependencies \
+            tenders.test_tender_data_operations \
+            tenders.test_document_semantic_review.SemanticReviewTests \
+            tender_selection.test_national_regime.ItemRiskTests \
             tenders.test_document_reading_input.InlineDocumentVisionTests.test_gateway_sends_identical_images_once_without_losing_original_reference_numbers \
+            tenders.test_document_components.DocumentComponentAcceptanceTests.test_review_actions_appear_for_verified_groups_after_partial_analysis \
             tenders.test_document_components.StagedCanonicalAcceptanceTests \
             tenders.test_document_components.IntakeProposalHistoryTests \
             tenders.test_intake_worker --noinput -v 1 </dev/null
@@ -317,6 +414,55 @@ jobs:
             'import os,sys; from pathlib import Path; os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings"); from django.conf import settings; assert "sha="+sys.argv[1] in Path("/app/.twin-version").read_text().splitlines(); assert settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED; print("Verified container SHA: "+sys.argv[1]+"; addressed source facts enabled")' "$1" </dev/null
           VERIFY
 
+      - name: Review open confirmed issues against verified TEST release
+        if: ${{ success() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_SHA: ${{ steps.source.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/issue_memory.py plan > "$RUNNER_TEMP/issue-review-plan.json"
+          python - "$RUNNER_TEMP/issue-review-plan.json" <<'PY' > "$RUNNER_TEMP/issue-review-targets.txt"
+          import json, sys
+          for row in json.load(open(sys.argv[1])):
+              print(f"{row['number']} {row['test'] or 'manual'}")
+          PY
+          : > "$RUNNER_TEMP/issue-review-results.jsonl"
+          while read -r number regression; do
+            if [ "$regression" = manual ]; then
+              echo "Issue #$number: remains open; no approved executable regression"
+              continue
+            fi
+            [[ "$number" =~ ^[0-9]+$ && "$regression" =~ ^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*){2,}$ ]]
+            logfile="$RUNNER_TEMP/issue-$number.log"
+            status=fail
+            if ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+              "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python manage.py test '$regression' --noinput -v 2" </dev/null > "$logfile" 2>&1; then
+              if grep -Eq '^Ran 1 test in ' "$logfile" && grep -Eq '^OK[[:space:]]*$' "$logfile"; then status=pass; fi
+            fi
+            python -c 'import json,sys; row=next(r for r in json.load(open(sys.argv[1])) if r["number"]==int(sys.argv[2])); print(json.dumps(dict(row,status=sys.argv[3])))' "$RUNNER_TEMP/issue-review-plan.json" "$number" "$status" >> "$RUNNER_TEMP/issue-review-results.jsonl"
+            echo "Issue #$number: $status"
+          done < "$RUNNER_TEMP/issue-review-targets.txt"
+          python - "$RUNNER_TEMP/issue-review-results.jsonl" <<'PY' > "$RUNNER_TEMP/issue-review-results.json"
+          import json, sys
+          print(json.dumps([json.loads(line) for line in open(sys.argv[1])]))
+          PY
+
+      - name: Publish issue review evidence
+        if: ${{ success() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: confirmed-issue-review
+          path: |
+            ${{ runner.temp }}/issue-review-plan.json
+            ${{ runner.temp }}/issue-review-results.json
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Collect diagnostics after failure
         if: ${{ failure() }}
         shell: bash
@@ -324,6 +470,38 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "$SSH_USER@$SSH_HOST" 'docker compose -f /home/deploy/psadmin-test/deploy/vds/compose.test.yml ps; docker compose -f /home/deploy/psadmin-test/deploy/vds/compose.test.yml logs --tail 100 test-web' || true
+
+  close_verified_issues:
+    needs: deploy
+    if: ${{ needs.deploy.result == 'success' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    concurrency:
+      group: psadmin-issue-memory-writer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        id: evidence
+        continue-on-error: true
+        with:
+          name: confirmed-issue-review
+          path: ${{ runner.temp }}/confirmed-issue-review
+      - name: Close only verified regressions
+        if: ${{ steps.evidence.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PSADMIN_ISSUE_MEMORY_WRITER: '1'
+        run: |
+          set -euo pipefail
+          results="$RUNNER_TEMP/confirmed-issue-review/issue-review-results.json"
+          if [ ! -f "$results" ]; then exit 0; fi
+          python scripts/issue_memory.py review --data "$results" --sha "$(git rev-parse HEAD)" --evidence-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   inspect:
     if: github.event_name == 'workflow_dispatch' && inputs.inspect_tender_number != ''
@@ -333,6 +511,12 @@ jobs:
       SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
       SSH_USER: deploy
       INSPECT_NUMBER: ${{ inputs.inspect_tender_number }}
+      INSPECT_EIS: ${{ inputs.inspect_eis }}
+      INSPECT_NATIONAL_REGIME: ${{ inputs.inspect_national_regime }}
+      SOURCE_DUPLICATE_REPAIR: ${{ inputs.source_duplicate_repair }}
+      BINDING_PROBE_BUDGET_RUB: ${{ inputs.binding_probe_budget_rub }}
+      STOP_INTERRUPTED_JOB_ID: ${{ inputs.stop_interrupted_job_id }}
+      INSPECT_ORIGINAL_DOCUMENT: ${{ inputs.inspect_original_document }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure strict SSH
@@ -346,14 +530,31 @@ jobs:
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
-      - name: Inspect deployed TEST data without writes
+      - name: Inspect TEST data or reconcile explicitly selected duplicate sources
         run: |
           set -euo pipefail
           [[ "$INSPECT_NUMBER" =~ ^[0-9]{19}$ ]]
-          inspection_code="$(base64 -w 0 scripts/inspect_tender_analysis.py)"
+          [[ -z "$BINDING_PROBE_BUDGET_RUB" || "$BINDING_PROBE_BUDGET_RUB" =~ ^[0-9]+([.][0-9]+)?$ ]]
+          [[ -z "$SOURCE_DUPLICATE_REPAIR" || "$SOURCE_DUPLICATE_REPAIR" = preview || "$SOURCE_DUPLICATE_REPAIR" = apply ]]
+          [[ -z "$STOP_INTERRUPTED_JOB_ID" || "$STOP_INTERRUPTED_JOB_ID" =~ ^[0-9]+$ ]]
+          if [ -n "$STOP_INTERRUPTED_JOB_ID" ]; then
+            [[ "$INSPECT_EIS" != true && "$INSPECT_NATIONAL_REGIME" != true && -z "$SOURCE_DUPLICATE_REPAIR" && -z "$BINDING_PROBE_BUDGET_RUB" ]]
+          fi
+          inspection_script=scripts/inspect_tender_analysis.py
+          if [ "${{ inputs.inspect_route_replay && '1' || '0' }}" = 1 ]; then inspection_script=scripts/export_route_replay_readonly.py; fi
+          if [ "$INSPECT_EIS" = true ]; then inspection_script=scripts/check_eis_notification.py; fi
+          if [ "$INSPECT_NATIONAL_REGIME" = true ]; then inspection_script=scripts/inspect_national_regime.py; fi
+          if [ -n "$SOURCE_DUPLICATE_REPAIR" ]; then inspection_script=scripts/reconcile_tender_duplicates.py; fi
+          if [ -n "$STOP_INTERRUPTED_JOB_ID" ]; then inspection_script=scripts/stop_interrupted_intake.py; fi
+          inspection_code="$(base64 -w 0 "$inspection_script")"
+          route_audit_code=""
+          if [ "${{ inputs.inspect_route_history && '1' || '0' }}" = 1 ]; then
+            route_audit_code="$(base64 -w 0 scripts/audit_route_failures_readonly.py)"
+          fi
+          original_document="$(printf '%s' "$INSPECT_ORIGINAL_DOCUMENT" | base64 -w 0)"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T -e INSPECT_TENDER_NUMBER=$INSPECT_NUMBER test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null
+            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T -e INSPECT_TENDER_NUMBER=$INSPECT_NUMBER -e INSPECT_ORIGINAL_DOCUMENT_B64=$original_document -e ROUTE_AUDIT_CODE=$route_audit_code -e BINDING_PROBE_BUDGET_RUB=$BINDING_PROBE_BUDGET_RUB -e SOURCE_DUPLICATE_REPAIR=$SOURCE_DUPLICATE_REPAIR -e STOP_INTERRUPTED_JOB_ID=$STOP_INTERRUPTED_JOB_ID -e STOP_RUN_ID=${{ github.run_id }} test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null
 
   refresh_estimates:
     if: github.event_name == 'workflow_dispatch' && inputs.refresh_estimates != '' && github.ref == 'refs/heads/feature/m3-agent-simple'

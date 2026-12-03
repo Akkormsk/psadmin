@@ -58,7 +58,8 @@ class DocumentComponentAcceptanceTests(TestCase):
         self.assertTrue(all(not item.is_active for item in result["created"]))
         response = self.client.get(reverse("tender_selection:detail", args=[self.tender.pk]), {"workspace": 1})
         self.assertContains(response, "товар в составе Состав 1")
-        self.assertContains(response, "200 шт")
+        from django.utils.html import strip_tags
+        self.assertIn("200 шт", strip_tags(response.content.decode()))
         self.assertContains(response, "Состав 1")
         self.assertContains(response, "data-doc-preview=\"0\"")
 
@@ -90,39 +91,31 @@ class DocumentComponentAcceptanceTests(TestCase):
         old.refresh_from_db()
         self.assertEqual(old.display_name, "Старое представление")
 
-    def test_review_actions_appear_only_after_generic_document_analysis_completes(self):
+    def test_review_actions_appear_for_verified_groups_after_partial_analysis(self):
         from tender_selection.services import decide_all_document_proposals
         from .models import TenderComputeJob
-        proposal = self.stage([self.row(self.parents[0])])["created"][0]
+        proposal, provisional = self.stage([self.row(self.parents[0]), self.row(self.parents[1])])["created"]
+        provisional.metadata = {**provisional.metadata, "analysis_incomplete": True}
+        provisional.save(update_fields=["metadata"])
         job = TenderComputeJob.objects.create(tender=self.tender, version="v2-review-controls", status="running")
         url = reverse("tender_selection:detail", args=[self.tender.pk])
-
         processing = self.client.get(url)
-        self.assertContains(processing, "Предварительные изменения ТЗ")
         self.assertNotContains(processing, "Принять все правки")
-        self.assertNotContains(processing, "Отклонить все")
         with self.assertRaisesRegex(ValueError, "выполняется"):
             decide_all_document_proposals(self.admin, self.tender.pk, "accept", [proposal.pk])
-        with self.assertRaisesRegex(ValueError, "выполняется"):
-            decide_document_proposals(self.admin, self.tender.pk, self.parents[0].pk, "reject")
-        self.assertFalse(TenderSourceItem.objects.get(pk=proposal.pk).is_active)
-
         job.status = "partial"
         job.save(update_fields=["status"])
-        incomplete = self.client.get(url)
-        self.assertNotContains(incomplete, "Принять все правки")
-        self.assertNotContains(incomplete, "Отклонить все")
-        with self.assertRaisesRegex(ValueError, "не завершена"):
-            decide_all_document_proposals(self.admin, self.tender.pk, "reject", [proposal.pk])
-
-        job.status = "needs_review"
-        job.save(update_fields=["status"])
-        ready = self.client.get(url)
-        self.assertContains(ready, "Принять все правки")
-        self.assertContains(ready, "Отклонить все")
+        card = self.client.get(url)
+        self.assertContains(card, "Принять все правки")
+        self.assertContains(card, "Отклонить все")
+        self.assertEqual(card.context["document_proposal_ids"], [proposal.pk])
+        with self.assertRaises(ValueError):
+            decide_all_document_proposals(self.admin, self.tender.pk, "accept", [proposal.pk, provisional.pk])
         changed = decide_all_document_proposals(self.admin, self.tender.pk, "accept", [proposal.pk])
         self.assertEqual(changed["changed"], 1)
         self.assertTrue(TenderSourceItem.objects.get(pk=proposal.pk).is_active)
+        self.assertFalse(TenderSourceItem.objects.get(pk=provisional.pk).is_active)
+        self.assertNotContains(self.client.get(url), "Принять все правки")
 
     def test_missing_component_amount_is_not_assumed_to_be_one(self):
         result = self.stage([self.row(self.parents[0], None)])
@@ -145,7 +138,9 @@ class DocumentComponentAcceptanceTests(TestCase):
     def test_reject_does_not_change_notification_or_other_parents(self):
         proposal = self.stage([self.row(self.parents[0])])["created"][0]
         decide_document_proposals(self.admin, self.tender.pk, self.parents[0].pk, "reject")
-        self.assertFalse(TenderSourceItem.objects.filter(pk=proposal.pk).exists())
+        proposal.refresh_from_db()
+        self.assertEqual(proposal.source_type, 'document_rejected')
+        self.assertFalse(proposal.is_active)
         self.parents[0].refresh_from_db()
         self.assertTrue(self.parents[0].is_active)
 
@@ -269,13 +264,18 @@ class IntakeProposalHistoryTests(TestCase):
         from tender_selection.services import _save_intake_proposals
         tender = Tender.objects.create(purchase_number="history-refresh", title="History")
         job = TenderComputeJob.objects.create(tender=tender)
-        old = TenderSourceItem.objects.create(tender=tender, source_key="old", source_type="document_proposal", is_active=False)
+        old_requirements = {'characteristics': [{'name': 'Материал', 'value': 'Бумага'}]}
+        old = TenderSourceItem.objects.create(tender=tender, source_key="old", source_type="document_proposal",
+            is_active=False, requirements=old_requirements)
         line = TenderComputeLine.objects.create(job=job, source_item=old)
         new = TenderSourceItem.objects.create(tender=tender, source_key="new", source_type="document_proposal", is_active=False)
         _save_intake_proposals(job, {"created": [new]}, incomplete=True)
         old.refresh_from_db()
         line.refresh_from_db()
-        self.assertEqual(old.source_type, "document_superseded")
+        self.assertEqual(old.source_type, "document_proposal")
+        self.assertFalse(old.is_active)
+        self.assertEqual(old.requirements, old_requirements)
         self.assertEqual(line.source_item_id, old.pk)
-        self.assertEqual(old.metadata["superseded_by_job_id"], job.pk)
-        self.assertEqual(list(tender.v2_source_items.filter(source_type="document_proposal").values_list("pk", flat=True)), [new.pk])
+        self.assertFalse(tender.v2_source_items.filter(source_type="document_proposal", is_active=True).exists())
+        self.assertCountEqual(tender.v2_source_items.filter(source_type="document_proposal")
+                              .values_list("pk", flat=True), [old.pk, new.pk])

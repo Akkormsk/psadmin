@@ -22,7 +22,7 @@ import os
 from . import gosplan
 from .discovery_feed import discovery_run, publish
 from .discovery_cursor import prepare as prepare_discovery, advance as advance_discovery
-from .documents import MAX_BYTES, DocumentError, extract_preview, fetch_document
+from .documents import MAX_BYTES, DocumentError, document_extension, extract_preview, fetch_document, preview_parser_version
 from .eis_docs import EisDocsError, fetch_document_via_eis
 from .models import ContractStat, DocumentPreview, FilterSettings, Organization, PullRun, Tender
 
@@ -34,6 +34,12 @@ RISK_FACTOR_LABELS = (
     ("national_blocked", "Нацрежим: подтверждение недоступно"),
     ("delivery_requests", "Поставка по заявкам заказчика"),
     ("delivery_open_ended", "Поставка по заявкам без ясного срока или объёма"),
+    ("samples_none", "Образцы не требуются"),
+    ("national_none", "Нацрежим: специальных требований нет"),
+    ("national_advantage", "Нацрежим: преимущество"),
+    ("delivery_one_time", "Разовая поставка"),
+    ("penalties_standard", "Стандартная ответственность"),
+    ("penalties_enhanced", "Дополнительная / повышенная ответственность"),
 )
 RISK_LEVEL_CHOICES = (("low", "низкий"), ("medium", "средний"), ("high", "высокий"))
 EVALUATION_NUMBERS = (
@@ -437,21 +443,19 @@ def _fetch_doc_bytes(tender, url, name, *, timeout=None, archive_timeout=None, d
             raise DocumentError(f"{eis_exc} Прямая ссылка тоже не сработала: {direct_exc}") from direct_exc
 
 
-def store_document_preview(url, name, data: bytes) -> dict:
+def store_document_preview(url, name, data: bytes, *, tender) -> dict:
     """Run the site's document parser and persist its preview cache once."""
-    return _save_document_preview(url, name, extract_preview(data, name, read_archive=True))
-
-
-def _save_document_preview(url, name, result):
-    DocumentPreview.objects.update_or_create(url=url, defaults={
-        "filename": name, "kind": result.get("kind", ""),
-        "html": result.get("html", ""), "error": str(result.get("error", ""))[:DocumentPreview._meta.get_field("error").max_length],
-    })
+    from hashlib import sha256
+    from tenders.tender_data import publish_document_preview
+    content_hash = sha256(data).hexdigest()
+    parser_version = preview_parser_version(name)
+    cached = DocumentPreview.objects.filter(url=url, content_hash=content_hash, parser_version=parser_version).first()
+    if cached and _preview_needs_upgrade(cached.kind, cached.html, name):
+        cached = None
+    result = ({'kind': cached.kind, 'html': cached.html, 'error': cached.error} if cached else
+              extract_preview(data, name, read_archive=True))
+    publish_document_preview(tender, url, name, result, content_hash=content_hash, parser_version=parser_version)
     return result
-
-
-def _store_preview(url, name, data: bytes) -> str:
-    return store_document_preview(url, name, data).get("html", "")
 
 
 def _tender_documents(user, tender_id):
@@ -507,11 +511,14 @@ def preview_tender_document(user, tender_id, document_index, *, refresh=False, b
             return _document_result(name, extract_preview(_fetch_doc_bytes(tender, url, name), name, browse_archive=True))
         except DocumentError as exc:
             return _document_result(name, {"error": str(exc)})
-    cached = DocumentPreview.objects.filter(url=url).first()
-    if cached and not refresh:
+    from tenders.tender_data import document_preview_map
+    cached = document_preview_map(tender, [url]).get(url)
+    if cached and not refresh and not _preview_needs_upgrade(cached.kind, cached.html, name):
         return _document_result(name, {"kind": cached.kind, "html": cached.html, "error": cached.error})
+    if tender.status == Tender.DISMISSED:
+        return _document_result(name, {'error': 'Содержимое не сохранено. Для обновления верните тендер в работу.'})
     try:
-        result = store_document_preview(url, name, _fetch_doc_bytes(tender, url, name))
+        result = store_document_preview(url, name, _fetch_doc_bytes(tender, url, name), tender=tender)
     except DocumentError as exc:
         return _document_result(name, {"error": str(exc)})
     return _document_result(name, result)
@@ -519,12 +526,12 @@ def preview_tender_document(user, tender_id, document_index, *, refresh=False, b
 
 def upload_tender_document_preview(user, tender_id, document_index, content):
     """Parse a manually supplied replacement file for an existing tender attachment."""
-    _tender, url, name = _tender_document(user, tender_id, document_index)
+    tender, url, name = _tender_document(user, tender_id, document_index)
     if not isinstance(content, bytes) or not content:
         raise ValueError("Файл не выбран")
     if len(content) > MAX_BYTES:
         raise ValueError("Файл слишком большой для предпросмотра")
-    return _document_result(name, store_document_preview(url, name, content))
+    return _document_result(name, store_document_preview(url, name, content, tender=tender))
 
 
 def document_html(tender, url, name, **fetch_kwargs) -> str:
@@ -532,29 +539,37 @@ def document_html(tender, url, name, **fetch_kwargs) -> str:
     чтобы следующий просмотр или оценка рисков не ходили в ЕИС повторно.
     Скачанный, но нечитаемый файл (архив, битый .doc) тоже в кэше — с пустым HTML,
     повторно за ним не ходим. DocumentError — документ сейчас не получить."""
-    cached = DocumentPreview.objects.filter(url=url).first()
+    from tenders.tender_data import document_preview_map
+    cached = document_preview_map(tender, [url]).get(url)
     if cached:
-        if not _preview_needs_upgrade(cached.kind, cached.html):
+        if tender.status == Tender.DISMISSED or not _preview_needs_upgrade(cached.kind, cached.html, name):
             return cached.html
         return documents_html(tender, [{"url": url, "name": name}], **fetch_kwargs).get(url, cached.html)
-    return _store_preview(url, name, _fetch_doc_bytes(tender, url, name, **fetch_kwargs))
+    if tender.status == Tender.DISMISSED:
+        return ''
+    return store_document_preview(url, name, _fetch_doc_bytes(tender, url, name, **fetch_kwargs), tender=tender).get('html', '')
 
 
-def _preview_needs_upgrade(kind, html):
-    return (kind in {"jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"} and not html) or (kind == "pdf" and ('unreadable-page' in html or "Страница без текстового слоя" in html)) or kind == "zip" or (kind == "zip-content" and 'data-document-archive-version="3"' not in html) or (kind == "doc" and bool(html) and "ts-doc-page" not in html)
+def _preview_needs_upgrade(kind, html, name=''):
+    odt_as_archive = kind in {'zip', 'zip-content'} and document_extension(name) == 'odt'
+    return odt_as_archive or (kind in {"jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"} and not html) or (kind == "pdf" and ('unreadable-page' in html or "Страница без текстового слоя" in html)) or kind == "zip" or (kind == "zip-content" and 'data-document-archive-version="3"' not in html) or (kind == "doc" and bool(html) and "ts-doc-page" not in html)
 
 
 def documents_html(tender, documents: list[dict], **fetch_kwargs) -> dict[str, str]:
     """{url: HTML} для нескольких документов: кэш, остальное с ЕИС параллельно.
     В потоках только сеть — база читается и пишется в вызывающем потоке."""
     from concurrent.futures import ThreadPoolExecutor
+    from tenders.tender_data import document_preview_map, record_document_error
 
+    previews = document_preview_map(tender, [doc['url'] for doc in documents])
+    names = {doc['url']: doc.get('name', '') for doc in documents}
     htmls = {
-        url: html
-        for url, kind, html in DocumentPreview.objects.filter(url__in=[doc["url"] for doc in documents]).values_list("url", "kind", "html")
-        if not _preview_needs_upgrade(kind, html)
+        url: preview.html for url, preview in previews.items()
+        if tender.status == Tender.DISMISSED or not _preview_needs_upgrade(preview.kind, preview.html, names.get(url, ''))
     }
-    existing = set(DocumentPreview.objects.filter(url__in=[doc["url"] for doc in documents]).values_list("url", flat=True))
+    if tender.status == Tender.DISMISSED:
+        return htmls
+    existing = set(previews)
     missing = [doc for doc in documents if doc["url"] not in htmls]
 
     def fetch_one(doc):
@@ -568,13 +583,13 @@ def documents_html(tender, documents: list[dict], **fetch_kwargs) -> dict[str, s
             fetched = list(pool.map(fetch_one, missing))
         for doc, data, error in fetched:
             if error and doc["url"] in existing:
-                DocumentPreview.objects.filter(url=doc["url"]).update(error=error[:DocumentPreview._meta.get_field("error").max_length])
+                record_document_error(tender, doc['url'], error)
             if data is not None:
-                result = extract_preview(data, doc["name"], read_archive=True)
+                result = store_document_preview(doc['url'], doc['name'], data, tender=tender)
                 if doc["url"] in existing and not result.get("html"):
-                    DocumentPreview.objects.filter(url=doc["url"]).update(error=str(result.get("error") or "Не удалось обновить документ")[:DocumentPreview._meta.get_field("error").max_length])
+                    record_document_error(tender, doc['url'], result.get('error') or 'Не удалось обновить документ')
                     continue  # Keep usable legacy evidence when conversion/download fails.
-                htmls[doc["url"]] = _save_document_preview(doc["url"], doc["name"], result).get("html", "")
+                htmls[doc["url"]] = result.get('html', '')
     return htmls
 
 
@@ -584,6 +599,8 @@ def notification_for(tender, *, force: bool = False) -> dict | None:
     Побочно кладёт имя/город заказчика в кэш Organization — список это подхватит без
     отдельных запросов.
     """
+    if tender.status == Tender.DISMISSED:
+        return tender.notification_raw or None
     if tender.source == Tender.EAT:
         return tender.notification_raw or None
     if tender.law != "fz44":
@@ -613,9 +630,14 @@ def notification_for(tender, *, force: bool = False) -> dict | None:
     if changed_profile_input:
         tender.profile_assessment = {}
         tender.profile_checked_at = None
+        from tenders.tender_data import invalidate_analysis
+        invalidate_analysis(tender, kind='profile')
     tender.notification_checked_at = timezone.now()
     tender.notification_error = ""
     tender.save(update_fields=["notification_raw", "notification_checked_at", "notification_error", "profile_assessment", "profile_checked_at"])
+    if changed_profile_input:
+        from tenders.tender_data import mark_tender_inputs_changed
+        mark_tender_inputs_changed(tender)
     from tenders.calculation_v2_pipeline import trigger_visible_tender
     trigger_visible_tender(tender)
 
@@ -634,7 +656,7 @@ DOCUMENT_PREFETCH_PAUSE_SECONDS = 10
 
 
 def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_PAUSE_SECONDS) -> tuple[int, int]:
-    """Фоновая докачка документов, нужных оценке рисков (проект контракта, ТЗ/описание),
+    """Фоновая докачка документов для общего кэша,
     у тендеров с ещё открытым приёмом заявок — ближайший срок подачи первым. К моменту
     перевода в «Оценку» документы уже в кэше, и оценка не зависит от того, отвечает ли
     ЕИС прямо сейчас. Пауза между документами — ЕИС сбрасывает соединения при частых
@@ -642,7 +664,6 @@ def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_
 
     Возвращает (сколько документов пробовали, сколько удалось)."""
     from .notification import parse_notification
-    from .risk_assessment import select_documents
 
     tenders = (
         Tender.objects.filter(law="fz44", source=Tender.EIS, collecting_finished_at__gte=timezone.now())
@@ -652,7 +673,7 @@ def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_
     attempted = succeeded = 0
     for tender in tenders.iterator():
         docs = [
-            doc for doc in select_documents(parse_notification(tender.notification_raw).get("documents", []))
+            doc for doc in parse_notification(tender.notification_raw).get("documents", [])
             if doc.get("url") and not DocumentPreview.objects.filter(url=doc["url"]).exists()
         ]
         for doc in docs:
@@ -700,37 +721,6 @@ def retry_pending_notifications(*, limit: int = 10, recent: int = 300) -> tuple[
         attempted += 1
         if notification_for(tender):
             succeeded += 1
-    return attempted, succeeded
-
-
-def retry_pending_risks(*, limit: int = 3) -> tuple[int, int]:
-    """Досчитать риск для тендеров, уже отправленных «На оценку рисков»
-    (review != unreviewed), но ещё не оценённых — как раз это и есть
-    автозапуск на стадии «Проверка». Раньше здесь же было ограничение
-    «тендер найден не позже 2 дней назад» (для другой задачи — досчитать
-    после сбоя загрузки извещения) — оно тихо исключало любой тендер,
-    который кто-то review'нул позже второго дня, а по-настоящему бывает
-    почти всегда. Само по себе review != unreviewed уже достаточно редкий
-    и осознанный фильтр — возрастное ограничение было лишним."""
-    now = timezone.now()
-    attempted = succeeded = 0
-    tenders = Tender.objects.filter(
-        law="fz44", source=Tender.EIS, risk_checked_at__isnull=True,
-    ).exclude(review=Tender.UNREVIEWED).order_by("first_seen_at")[:300]
-    for tender in tenders:
-        if attempted >= limit:
-            break
-        if tender.risk_assessment or not _risk_eligible(tender):
-            continue
-        if (not tender.notification_raw and tender.notification_checked_at and
-                tender.notification_checked_at > now - timedelta(minutes=30)):
-            continue
-        attempted += 1
-        try:
-            if notification_for(tender, force=bool(tender.notification_checked_at and not tender.notification_raw)):
-                succeeded += bool(risk_assessment_for(tender))
-        except Exception:
-            logger.exception("Risk assessment retry failed for tender %s", tender.purchase_number)
     return attempted, succeeded
 
 
@@ -879,135 +869,31 @@ def _classify(facts) -> dict:
     )
 
 
-def _documents_sufficient(assessment) -> bool:
-    return str(((assessment or {}).get("risk_facts") or {}).get("documents_sufficient")).lower() == "true"
+def _risk_input_fingerprint(tender):
+    from tenders.input_freshness import conditions_fingerprint
+    from tenders.source_memory import signature
+    return signature([_document_input_fingerprint(tender), conditions_fingerprint(tender.conditions)])
 
 
-def _keeps_previous_assessment(tender, new_data) -> bool:
-    """Повторная оценка, у которой ЕИС не отдал документы, не должна затирать полную."""
-    if _documents_sufficient(tender.risk_assessment) and not _documents_sufficient(new_data):
-        logger.warning("risk: %s — новая оценка без документов, оставлена прежняя полная", tender.purchase_number)
-        return True
-    return False
+def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
+    from tenders.tender_data import save_analysis_projection
+    return save_analysis_projection(tender, kind='risk', input_fingerprint=expected_inputs or _risk_input_fingerprint(tender),
+        values={'risk_assessment': data, 'risk_assessment_docs': document_names,
+                'risk_checked_at': timezone.now(), 'risk_error': ''},
+        basis=[{'document_name': name} for name in document_names], expected_inputs=expected_inputs)
 
 
-def risk_assessment_for(tender, *, force: bool = False) -> dict | None:
-    """Оценка рисков тендера по вложенным документам (см. risk_assessment.py):
-    срок исполнения, обеспечение, ст.96 44-ФЗ, штрафы, нацрежим, образцы + свободный текст.
-
-    Из кэша, иначе один запрос к ИИ-шлюзу (с одним внутренним повтором при неполном
-    ответе — см. risk_assessment.assess). Только 44-ФЗ и только если извещение уже
-    загружено (нужен список документов) — иначе сначала notification_for(tender).
-    Сбой не роняет карточку: отмечаем попытку и сохраняем причину в risk_error.
-    """
+def risk_assessment_for(tender, *, force=False):
+    """Compatibility read: only common intake can populate risk facts."""
     from .national_regime import risk_projection
+    from .risk_assessment import preliminary_summary
+    from .notification import parse_notification
     if tender.law != "fz44":
         return None
-    if tender.risk_assessment and "risk_factors" in tender.risk_assessment and not force:
-        return risk_projection(tender, tender.risk_assessment)
-    if not tender.notification_raw:
+    card = parse_notification(tender.notification_raw or {})
+    if not tender.notification_raw and not tender.risk_assessment and not tender.v2_source_items.exists():
         return None
-
-    from .notification import parse_notification
-    from .risk_assessment import RiskAssessmentError, assess, build_context, select_documents
-
-    card = parse_notification(tender.notification_raw)
-    documents = select_documents(card.get("documents") or [])
-    if not documents:
-        tender.risk_checked_at = timezone.now()
-        tender.risk_error = "В извещении нет подходящих документов (проект контракта/ТЗ/описание)."
-        tender.save(update_fields=["risk_checked_at", "risk_error"])
-        return None
-
-    # Короткий таймаут (5с на попытку — ЕИС либо отвечает сразу, либо не отвечает вовсе):
-    # автооценке важнее быстро понять, что документы недоступны, и уйти в аварийный
-    # режим, чем ждать десятки секунд по умолчанию (как в интерактивном просмотре).
-    htmls = documents_html(tender, documents, timeout=5, archive_timeout=5, direct_timeout=5)
-    context, used_names = build_context(card, documents, htmls)
-    if not used_names:
-        # Документы не прочитались (типично — локальная сеть не видит ЕИС, только
-        # прод) — аварийный режим: контекст всё равно не пуст (build_context кладёт
-        # туда сводку извещения всегда), поэтому пробуем оценку по одним только
-        # структурным данным извещения, явно помечая её как менее надёжную —
-        # не подменяем молча настоящую оценку по документам.
-        try:
-            result = assess(context)
-        except RiskAssessmentError as exc:
-            tender.risk_checked_at = timezone.now()
-            tender.risk_error = f"Документы недоступны, аварийная оценка тоже не удалась: {exc}"
-            tender.save(update_fields=["risk_checked_at", "risk_error"])
-            return None
-        data = dict(result["data"])
-        from .risk_policy import classify_risk
-
-        data.update(_classify(data.get("risk_facts")))
-        data["degraded"] = True
-        if _keeps_previous_assessment(tender, data):
-            return risk_projection(tender, tender.risk_assessment)
-        data = risk_projection(tender, data)
-        tender.risk_assessment = data
-        tender.risk_assessment_docs = []
-        tender.risk_checked_at = timezone.now()
-        tender.risk_error = ""
-        tender.save(update_fields=["risk_assessment", "risk_assessment_docs", "risk_checked_at", "risk_error"])
-        return risk_projection(tender, tender.risk_assessment)
-
-    try:
-        result = assess(context)
-    except RiskAssessmentError as exc:
-        tender.risk_checked_at = timezone.now()
-        tender.risk_error = str(exc)
-        tender.save(update_fields=["risk_checked_at", "risk_error"])
-        return None
-
-    from .risk_policy import classify_risk
-
-    data = dict(result["data"])
-    settings = FilterSettings.load()
-    policy = _classify(data.get("risk_facts"))
-    data.update(policy)
-    if _keeps_previous_assessment(tender, data):
-        return risk_projection(tender, tender.risk_assessment)
-    data = risk_projection(tender, data)
-    tender.risk_assessment = data
-    tender.risk_assessment_docs = used_names
-    tender.risk_checked_at = timezone.now()
-    tender.risk_error = ""
-    tender.save(update_fields=["risk_assessment", "risk_assessment_docs", "risk_checked_at", "risk_error"])
-    return risk_projection(tender, tender.risk_assessment)
-
-
-def start_risk_assessment_in_background(tender_id: int) -> None:
-    """«Включить автооценку риска при переносе тендера в статус оценки» в буквальном
-    смысле: срабатывает СРАЗУ в момент перехода (вызывается из set_review), не через
-    фоновый тик по расписанию. Сам вызов может идти десятки секунд (сеть до ЕИС) —
-    поэтому в отдельном потоке, чтобы не задерживать ответ на клик «На оценку рисков».
-
-    Разовый поток, не персистентный пул: постоянный ThreadPoolExecutor (см. такой же
-    у ассистента маршрутов, tenders/views.py) переиспользует соединение с БД между
-    запусками — под Postgres это однажды привело к «the connection is closed» между
-    тестами. Здесь поток живёт ровно один вызов и закрывается вместе с соединением.
-
-    retry_pending_risks() в фоновом демоне остаётся как подстраховка (см. scheduler.py)
-    на случай, если этот разовый запуск не удался или процесс перезапустился до того,
-    как он успел закончить — не основной путь, а сеть безопасности."""
-    import threading
-
-    from django.db import close_old_connections
-
-    def _job():
-        close_old_connections()
-        try:
-            tender = Tender.objects.get(pk=tender_id)
-            if tender.source == Tender.EAT:
-                return  # EAT has a different notification/document contract.
-            risk_assessment_for(tender)
-        except Exception:
-            logger.exception("Фоновая оценка риска не удалась для тендера %s", tender_id)
-        finally:
-            close_old_connections()
-
-    threading.Thread(target=_job, daemon=True).start()
+    return risk_projection(tender, tender.risk_assessment or preliminary_summary(card), card)
 
 
 @transaction.atomic
@@ -1026,12 +912,23 @@ def push_to_estimate(tender, user):
     existing = tender.estimates.order_by('pk').first()
     if existing:
         return existing.pk
+    from tenders.tender_data import prepare_tender_for_write
+    prepare_tender_for_write(tender)
     card = parse_notification(tender.notification_raw) if tender.notification_raw else None
-    from tenders.calculation_v2_pipeline import active_calculation_items
+    from tenders.calculation_v2_pipeline import active_calculation_items, ingest_source_items, build_commercial_items
     from tenders.document_enrichment import effective_item_requirements, notification_origin, notification_quote_source
     items = (card or {}).get('items', [])
     originals = items
     sources = active_calculation_items(tender)
+    if not sources and items:
+        sources = ingest_source_items(tender)
+    working = build_commercial_items(tender=tender, sources=sources) if sources else []
+    working_by_source = {}
+    for product in working:
+        for source in product.source_items.all():
+            if source.pk in working_by_source:
+                raise ValueError('Неоднозначная связь рабочей позиции; требуется проверка.')
+            working_by_source[source.pk] = product.pk
     financials = {}
     if sources:
         source_group_members = {}
@@ -1080,7 +977,9 @@ def push_to_estimate(tender, user):
         tender.market_forecast_sample_count = stats["count"]
         tender.market_forecast_at = timezone.now()
         tender.save(update_fields=["market_forecast_percent", "market_forecast_sample_count", "market_forecast_at"])
-    snapshot = {"is_incomplete": True, "source_financials": list(financials.values()), "source_nmck_total": str(tender.max_price) if tender.max_price is not None else None}
+    from tenders.input_freshness import conditions_fingerprint
+    snapshot = {"is_incomplete": True, "source_financials": list(financials.values()), "source_nmck_total": str(tender.max_price) if tender.max_price is not None else None,
+                'conditions_fingerprint': conditions_fingerprint(tender.conditions)}
     if stats:
         snapshot["price_stats"] = {
             "median": stats["median"],
@@ -1116,6 +1015,7 @@ def push_to_estimate(tender, user):
         code = "; ".join(c for c in [item.get("code"), item.get("code_name")] if c)
         lines.append(TenderLine(
             estimate=estimate, sort_order=i, group_key=item.get("group_key", ""), group_name=item.get("group_name", ""),
+            commercial_item_id=working_by_source.get(item.get('source_item_id')),
             name=(item.get("name") or "Позиция")[:500],
             quantity=_parse_price(item.get("quantity")) or _D("0"),
             nmck_unit=_parse_price(item.get("price")) or _D("0"),
@@ -1451,11 +1351,8 @@ def restore_tender(tender) -> None:
 def set_tender_review(tender, review) -> None:
     if review not in dict(Tender.REVIEW_CHOICES):
         raise ValueError("Недопустимый статус проверки")
-    was_unreviewed = tender.review == Tender.UNREVIEWED
     tender.review = review
     tender.save(update_fields=["review"])
-    if was_unreviewed and review != Tender.UNREVIEWED and not tender.risk_checked_at:
-        start_risk_assessment_in_background(tender.pk)
 
 
 def update_filter_words(*, include_words, exclude_words):
@@ -1541,11 +1438,15 @@ def check_protocol(tender) -> bool:
     return True
 
 
+@transaction.atomic
 def set_our_bid(estimate, *, bid_number: str, bid_price) -> None:
-    tender = estimate.tender
+    from tenders.tender_data import prepare_tender_for_write
+    tender = prepare_tender_for_write(estimate.tender)
+    estimate.tender = tender
     tender.bid_number = (bid_number or "").strip()[:40]
     tender.bid_price = bid_price
-    tender.save(update_fields=["bid_number", "bid_price"])
+    tender.selected_estimate = estimate
+    tender.save(update_fields=["bid_number", "bid_price", "selected_estimate"])
     _decide_status_from_protocol(tender)
 
 
@@ -1673,9 +1574,27 @@ def evaluation_settings_form(payload):
         if not low <= value <= high:
             errors.append(f"{label}: допустимо от {low} до {high}.")
         values[name] = value
-    levels = {}
+    from .risk_policy import DEFAULT_FACTOR_LEVELS, RISK_THRESHOLD_FIELDS, THRESHOLD_PAIRS, risk_thresholds
+    current = FilterSettings.objects.filter(pk=1).values_list("risk_factor_levels", flat=True).first() or {}
+    levels = dict(current)
+    thresholds = risk_thresholds(current)
+    for key, label, default, lo, hi in RISK_THRESHOLD_FIELDS:
+        raw = str(payload.get("risk_" + key, thresholds[key])).strip()
+        try:
+            value = int(raw)
+        except (ValueError, TypeError):
+            errors.append(f"{label}: нужно целое число.")
+            continue
+        if not lo <= value <= hi:
+            errors.append(f"{label}: допустимо от {lo} до {hi}.")
+        else:
+            thresholds[key] = value
+    for lo, hi in THRESHOLD_PAIRS:
+        if thresholds[lo] >= thresholds[hi]:
+            errors.append("Нижний порог должен быть меньше верхнего.")
+    levels["_thresholds"] = thresholds
     for key, label in RISK_FACTOR_LABELS:
-        level = payload.get(f"level_{key}", "")
+        level = payload.get(f"level_{key}", current.get(key, DEFAULT_FACTOR_LEVELS[key]))
         if level not in dict(RISK_LEVEL_CHOICES):
             errors.append(f"{label}: выберите уровень риска.")
         levels[key] = level
@@ -1812,7 +1731,9 @@ def record_tender_outcome(user, estimate_id, *, status=None, actual_reduction_pe
     except (InvalidOperation, ValueError, TypeError):
         raise ValueError("Фактическое снижение должно быть числом от 0 до 100")
     if status in (Tender.OUTCOME_WON, Tender.OUTCOME_LOST, Tender.OUTCOME_NOT_PARTICIPATED):
-        apply_tender_outcome(estimate, status=status, reduction_percent=reduction_percent, source=Tender.OUTCOME_MANUAL)
+        price = ((tender.max_price * (1 - reduction_percent / 100)).quantize(Decimal("0.01"))
+                 if reduction_percent is not None and tender.max_price is not None else None)
+        apply_tender_outcome(tender, status=status, price=price, reduction_percent=reduction_percent, source=Tender.OUTCOME_MANUAL)
         return {"tender_id": tender.pk, "lifecycle_changed": True, "outcome_status": tender.outcome_status, "mode": "manual"}
     try:
         if check_protocol(tender):
@@ -1825,7 +1746,7 @@ def record_tender_outcome(user, estimate_id, *, status=None, actual_reduction_pe
         return {"tender_id": tender.pk, "lifecycle_changed": False, "warning": "Контракт по этому номеру закупки пока не найден"}
     if outcome.get("auto_status"):
         apply_tender_outcome(
-            estimate, status=outcome["auto_status"], price=outcome.get("price"),
+            tender, status=outcome["auto_status"], price=outcome.get("price"),
             reduction_percent=outcome.get("reduction_percent"), source=Tender.OUTCOME_AUTO,
             reg_num=outcome.get("reg_num"), exe_start=outcome.get("exe_start"), exe_end=outcome.get("exe_end"),
         )
@@ -1941,8 +1862,6 @@ def _ensure_document_review_ready(tender):
     status = resolve_tender_analysis_status(tender)
     if status.processing:
         raise ValueError("Сверка ТЗ ещё выполняется; дождитесь её завершения")
-    if status.code == "ANALYSIS_INCOMPLETE":
-        raise ValueError("Сверка ТЗ не завершена; исправьте ошибку анализа до согласования правок")
 
 
 @transaction.atomic
@@ -1954,23 +1873,34 @@ def decide_document_proposals(user, tender_id, parent_id, decision, *, schedule_
     _ensure_document_review_ready(Tender.objects.get(pk=tender_id))
     if decision not in {"accept", "reject"}:
         raise ValueError("Нужно выбрать: принять или отклонить предложения")
-    Tender.objects.select_for_update().get(pk=tender_id)
+    tender = Tender.objects.select_for_update().get(pk=tender_id)
+    from tenders.tender_data import prepare_tender_for_write
+    prepare_tender_for_write(tender)
     parent = TenderSourceItem.objects.select_for_update().filter(pk=parent_id, tender_id=tender_id).first()
     if parent is None:
         raise ValueError("Исходная позиция тендера не найдена")
     proposals = list(TenderSourceItem.objects.filter(
         tender_id=tender_id, parent=parent, source_type="document_proposal",
     ))
-    from tenders.document_enrichment import document_proposal_changes
-    proposals = [item for item in proposals if document_proposal_changes(item)]
+    from tenders.document_enrichment import reviewable_document_proposals
+    proposals = reviewable_document_proposals(proposals)
     if not proposals:
         raise ValueError("Предложения из документации не найдены")
-    if any(item.metadata.get("analysis_incomplete") for item in proposals):
-        raise ValueError("Сверка ТЗ ещё не завершена; предварительные изменения нельзя согласовать")
     from tenders.models import TenderComputeJob
     verified_job = TenderComputeJob.objects.filter(tender_id=tender_id).order_by('-pk').first()
     if not (verified_job and verified_job.diagnostics.get('document_input_fingerprint') == _document_input_fingerprint(parent.tender)):
         verified_job = None
+    from tenders.models import TenderCommercialItem, CalculationComponent
+    affected_sources = {parent.pk, *(item.pk for item in proposals)}
+    for proposal in proposals:
+        affected_sources.update(proposal.metadata.get('replaces_source_ids', []))
+    affected_goods = list(TenderCommercialItem.objects.filter(
+        tender_id=tender_id, source_items__pk__in=affected_sources).values_list('pk', flat=True).distinct())
+    reviewed_at = timezone.now().isoformat()
+    for proposal in proposals:
+        proposal.metadata = {**proposal.metadata, 'review_history': [*proposal.metadata.get('review_history', []),
+            {'decision': decision, 'actor_id': user.pk, 'at': reviewed_at,
+             'analysis_job_id': proposal.metadata.get('analysis_job_id')}]}
     if decision == "accept":
         from tenders.document_enrichment import component_total_quantity, effective_item_requirements, is_item_enrichment
         if len(proposals) > 1 and any(is_item_enrichment(item) for item in proposals):
@@ -1995,13 +1925,28 @@ def decide_document_proposals(user, tender_id, parent_id, decision, *, schedule_
                 proposal.requirements = effective_item_requirements(proposal, strict=True)
             proposal.source_type = "document_extraction"
             proposal.is_active = True
-            proposal.save(update_fields=["source_type", "is_active", "quantity", "requirements"])
+            proposal.save(update_fields=["source_type", "is_active", "quantity", "requirements", "metadata"])
         if replacement_ids:
             TenderSourceItem.objects.filter(pk__in=replacement_ids, tender_id=tender_id).update(is_active=False)
         parent.is_active = False
         parent.save(update_fields=["is_active"])
+        from tenders.calculation_v2_pipeline import build_commercial_items
+        accepted = build_commercial_items(tender=parent.tender, sources=proposals)
+        retired = TenderCommercialItem.objects.filter(pk__in=affected_goods).exclude(pk__in=[item.pk for item in accepted])
+        CalculationComponent.objects.filter(commercial_item__in=retired).update(status='superseded')
+        retired.update(status='superseded')
+        from tenders.tender_data import mark_tender_inputs_changed
+        # build_commercial_items invalidates routes only for changed working goods.
+        # Promotion alone must not invalidate a route already built for this source.
+        mark_tender_inputs_changed(tender)
     else:
-        TenderSourceItem.objects.filter(pk__in=[proposal.pk for proposal in proposals]).delete()
+        # Proposed routes may already reference these sources. Retain their evidence.
+        for proposal in proposals:
+            proposal.source_type, proposal.is_active = 'document_rejected', False
+        TenderSourceItem.objects.bulk_update(proposals, ['source_type', 'is_active', 'metadata'])
+        drafts = TenderCommercialItem.objects.filter(tender_id=tender_id, source_items__in=proposals, provenance__draft=True)
+        CalculationComponent.objects.filter(commercial_item__in=drafts).update(status='rejected')
+        drafts.update(status='rejected')
     if verified_job:
         # Promoting this job's reviewed facts changes row ids, not the analysed evidence.
         verified_job.diagnostics['document_input_fingerprint'] = _document_input_fingerprint(parent.tender)
@@ -2039,10 +1984,11 @@ def refresh_document_analysis(user, tender_id, *, routes_only=False):
     tender = Tender.objects.select_for_update().get(pk=tender_id)
     if tender.source == Tender.EAT:
         raise ValueError("Разбор документов ЕАТ ещё не подключён; используйте ссылку на исходную сессию.")
-    active = TenderComputeJob.objects.filter(tender=tender, status__in=["preparing_input", "running", "queued", "routing", "preparing"]).first()
-    if active and active.updated_at < timezone.now() - timedelta(minutes=15):
-        active.status = "partial"; active.error = {"message": "Предыдущее обновление прервано. Запущена повторная попытка."}; active.completed_at = timezone.now()
-        active.save(update_fields=["status", "error", "completed_at", "updated_at"])
+    from tenders.tender_data import prepare_tender_for_write
+    prepare_tender_for_write(tender)
+    active = TenderComputeJob.objects.select_for_update().filter(tender=tender, status__in=["preparing_input", "running", "queued", "routing", "preparing"]).first()
+    from tenders.intake_worker import save_interrupted_job
+    if active and save_interrupted_job(active):
         active = None
     if active:
         if routes_only:
@@ -2055,11 +2001,21 @@ def refresh_document_analysis(user, tender_id, *, routes_only=False):
         fingerprint = _document_input_fingerprint(tender)
         previous = TenderComputeJob.objects.filter(tender=tender, diagnostics__document_input_fingerprint=fingerprint).order_by('-pk').first()
         if previous:
+            document_stages = {
+                'notification', 'documents', 'source_reading', 'source_binding',
+                'structure', 'national_regime', 'tz',
+            }
             diagnostics['document_input_fingerprint'] = fingerprint
             diagnostics['stages'] = {name: {'state': stage.get('state'), 'outcome': stage.get('outcome'), 'result': stage.get('result'),
                 'reused_from': previous.pk, 'cost_rub': '0'} for name, stage in previous.diagnostics.get('stages', {}).items()
-                if name in {'notification','documents','structure','national_regime','tz'}}
-            diagnostics['analysis_gaps'] = [gap for gap in previous.diagnostics.get('analysis_gaps', []) if gap.get('stage') in {'notification','documents','structure','national_regime','tz'}]
+                if name in document_stages}
+            diagnostics['analysis_gaps'] = [
+                gap for gap in previous.diagnostics.get('analysis_gaps', [])
+                if gap.get('stage') in document_stages
+            ]
+            for key in ('enrichment_state', 'structure_requires_review'):
+                if key in previous.diagnostics:
+                    diagnostics[key] = previous.diagnostics[key]
     job = TenderComputeJob.objects.create(tender=tender, version="v2-intake-refresh", trigger="manual_document_refresh", status="queued" if settings.CALCULATION_V2_ENABLED else "preparing_input", diagnostics=diagnostics)
     if not settings.CALCULATION_V2_ENABLED:
         transaction.on_commit(lambda: threading.Thread(target=_run_document_analysis, args=(job.pk,), daemon=True).start())
@@ -2080,10 +2036,13 @@ def _document_input_fingerprint(tender):
     from tenders.calculation_v2_pipeline import _fingerprint, active_calculation_items
     from tenders.document_enrichment import effective_item_requirements
     from .notification import parse_notification
+    from tenders.tender_data import document_preview_map
     urls = [item["url"] for item in parse_notification(tender.notification_raw or {}).get("documents", []) if item.get("url")]
     return _fingerprint({"notification": tender.notification_raw,
         "items": [{"id": item.pk, "name": item.original_text, "quantity": str(item.quantity), "unit": item.unit, "requirements": effective_item_requirements(item)} for item in active_calculation_items(tender)],
-        "documents": list(DocumentPreview.objects.filter(url__in=urls).order_by("url").values("url", "html", "error", "kind"))})
+        "documents": [{'url': url, 'preview_id': preview.pk, 'content_hash': preview.content_hash,
+                       'parser_version': preview.parser_version, 'html': preview.html, 'error': preview.error, 'kind': preview.kind}
+                      for url, preview in sorted(document_preview_map(tender, urls).items())]})
 
 
 def _staged_input_fingerprint(tender, enricher):
@@ -2100,13 +2059,16 @@ def _publish_intake(job):
     job.save(update_fields=['diagnostics', 'updated_at'])
 
 
-def _save_intake_proposals(job, result, *, incomplete):
+def _save_intake_proposals(job, result, *, incomplete, verified_parent_ids=None):
     from tenders.models import TenderSourceItem
+    result['created'] = [item for item in result['created'] if not item.is_active and item.source_type not in {'document_extraction', 'document_enrichment'}]
     ids = [item.pk for item in result['created']]
     with transaction.atomic():
         Tender.objects.select_for_update().get(pk=job.tender_id)
         previous = TenderSourceItem.objects.filter(tender_id=job.tender_id, source_type='document_proposal', is_active=False).exclude(pk__in=ids)
-        if ids or previous.filter(metadata__analysis_job_id=job.pk).exists():
+        if incomplete:
+            previous = previous.filter(parent_id__in=[item.parent_id for item in result['created']])
+        if ids or (not incomplete and result.get('state') == 'no_change') or previous.filter(metadata__analysis_job_id=job.pk).exists():
             job.diagnostics.setdefault('superseded_pending_proposals', []).extend(json.loads(json.dumps(list(previous.values()), default=str)))
             job.save(update_fields=['diagnostics', 'updated_at'])
             for prior in previous:
@@ -2115,7 +2077,7 @@ def _save_intake_proposals(job, result, *, incomplete):
                 prior.save(update_fields=["source_type", "metadata"])
         for item in result['created']:
             item.source_type = 'document_proposal'
-            item.metadata = {**item.metadata, 'analysis_incomplete': incomplete, 'analysis_job_id': job.pk}
+            item.metadata = {**item.metadata, 'analysis_incomplete': incomplete and (verified_parent_ids is None or item.parent_id not in verified_parent_ids), 'analysis_job_id': job.pk}
             item.save(update_fields=['source_type', 'metadata'])
     job.diagnostics['proposal_ids'] = ids
 
@@ -2139,9 +2101,18 @@ def _staged_document_analysis(job, enricher):
         and candidate.diagnostics['stages'][name].get('outcome') != 'source_only'
         for name in ('structure', 'national_regime', 'tz'))
         and not any(gap.get('stage') in {'source_binding', 'structure', 'national_regime', 'tz'} for gap in candidate.diagnostics.get('analysis_gaps', []))), None)
+    adopted = False
+    if previous and previous.diagnostics.get('source_reading', {}).get('storage') != 'documents':
+        legacy_reading = previous.diagnostics.get('source_reading', {})
+        if legacy_reading:
+            adopted = enricher.adopt_source_memory(job, legacy_reading)
+            if not adopted:
+                previous = None
+        elif previous.diagnostics.get('tender_conditions'):
+            previous = None
     if previous:
         for key in ('source_reading', 'tender_conditions'):
-            if key in previous.diagnostics:
+            if key in previous.diagnostics and not adopted:
                 job.diagnostics[key] = previous.diagnostics[key]
         job.diagnostics["analysis_gaps"].extend(gap for gap in previous.diagnostics.get("analysis_gaps", []) if gap.get("stage") in {"structure", "national_regime", "tz"})
         for key in ('structure', 'national_regime', 'tz'):
@@ -2156,25 +2127,25 @@ def _staged_document_analysis(job, enricher):
     from django.conf import settings
     if getattr(settings, 'CALCULATION_V2_SOURCE_MEMORY_ENABLED', False):
         from tenders.services import TenderAIError
-        active_stage = 'source_reading'
-        try:
-            enricher.read_source_memory(job)
-            active_stage = 'source_binding'
-            enricher.bind_source_memory(job)
-        except (ValueError, TenderAIError) as exc:
-            stages[active_stage] = {**stages.get(active_stage, {}), 'state': 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'failed', 'outcome': 'source_only', 'warning': str(exc)}
-            job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
-            state = 'reading_incomplete' if active_stage == 'source_reading' else 'binding_incomplete'
-            job.diagnostics.update(enrichment_state=state, staged_input_fingerprint=fingerprint)
-            _publish_intake(job)
-            return {'created': [], 'state': state, 'diagnostics': []}
+        for active_stage, execute in (('source_reading', enricher.read_source_memory), ('source_binding', enricher.bind_source_memory)):
+            if active_stage == 'source_binding' and not hasattr(enricher, 'source_memory'):
+                continue
+            try:
+                execute(job)
+            except (ValueError, TenderAIError) as exc:
+                stages[active_stage] = {**stages.get(active_stage, {}), 'state': 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'failed', 'outcome': 'source_only', 'warning': str(exc)}
+                job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
+                _publish_intake(job)
 
     def ask(name, label, instruction, task, validator, limit, fallback):
         from tenders.services import TenderAIError
         _refresh_phase(job, name, label)
         if enricher.document_images:
             instruction += '\nИзображения приложены в порядке image_indexes. Прочитай их вместе с текстом. Для цитаты со скана укажи section: «Страница N» из visual_pages; для встроенного рисунка — «Изображение N» из image_indexes. Не выдавай предположение по изображению за установленное требование.'
+        rows = []
         try:
+            if job.diagnostics.get('awaiting_budget') or job.diagnostics.get('billing_uncertain'):
+                raise ValueError('Доступные сведения сохранены; новые запросы приостановлены.')
             requested = list(enricher.stage_sources) if name == 'structure' else task.get('goods', [])
             identity = (lambda item: item) if name == 'structure' else (lambda item: item['key'])
             field = 'source_id' if name == 'structure' else 'key'
@@ -2318,11 +2289,18 @@ def _staged_document_analysis(job, enricher):
         except (ValueError, TenderAIError) as exc:
             job.diagnostics['analysis_gaps'].append({'stage': name, 'reason': str(exc)})
             stages[name] = {**stages.get(name, {}), 'outcome': 'source_only', 'warning': str(exc)}
-            validated = fallback()
+            validated = validator(rows) if rows and name in {'structure', 'tz'} else fallback()
         stages[name]['state'] = 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'complete'
         return validated
 
-    structure_instruction = '''Задача только структуры поставки. Прочитай извещение И ВСЕ документы; для КАЖДОГО working_item верни ровно одну запись; если task.requested_source_ids передан, верни ТОЛЬКО эти позиции, остальные будут разобраны отдельно с теми же документами. Раздели готовое изделие с комплектностью и набор самостоятельных товаров по смыслу, а не по слову в названии. Принадлежности, расходники, документы и штатная упаковка основного готового изделия — его комплектность. Набор разных самостоятельных изделий — kit, каждый товар отдельным элементом goods, включая отдельно описанную изготовляемую упаковку набора. Не требуй буквального слова «самостоятельные» в документе. Прежние характеристики могут ошибочно содержать разные товары как вложенные словари: обязательно переоцени такую структуру. Нельзя отвечать items:[] или пропускать позиции, даже если нет новых характеристик. Если данных недостаточно — unclear с объяснением, одна целая позиция. Количество внутри набора бери из документа с обоснованием, не выдумывай единицу при отсутствии основания. Не извлекай все характеристики и 1875 на этом шаге. Формат {"items":[{"source_id":integer,"kind":"finished|kit|unclear","name":"краткое название исходной поставки","reason":"обоснование структуры","evidence":[{"doc_id":integer,"quote":"ОДИН дословный непрерывный фрагмент ячейки/абзаца","section":"раздел/таблица"}],"goods":[{"name":"товар","quantity_per_parent":number,"unit":"единица"}]}]}. Для evidence копируй текст дословно, не соединяй разные ячейки через двоеточия/тире/точки с запятой и не вставляй многоточия. Если основания в разных местах — отдельные объекты evidence. Для unclear evidence может быть пустым. Для finished/unclear goods содержит один готовый товар, его название можно нормализовать; для kit перечисли ВСЕ составляющие. Цена принадлежит исходной поставке, цены частей не придумывай.'''
+    structure_instruction = '''Задача только структуры поставки. Прочитай извещение И ВСЕ документы; для КАЖДОГО working_item верни ровно одну запись; если task.requested_source_ids передан, верни ТОЛЬКО эти позиции, остальные будут разобраны отдельно с теми же документами. Раздели готовое изделие с комплектностью и набор самостоятельных товаров по смыслу, а не по слову в названии. Принадлежности, расходники, документы и штатная упаковка основного готового изделия — его комплектность. Набор разных самостоятельных изделий — kit, каждый товар отдельным элементом goods, включая отдельно описанную изготовляемую упаковку набора. Не требуй буквального слова «самостоятельные» в документе. Прежние характеристики могут ошибочно содержать разные товары как вложенные словари: обязательно переоцени такую структуру. Нельзя отвечать items:[] или пропускать позиции, даже если нет новых характеристик. Если данных недостаточно — unclear с объяснением, одна целая позиция. Количество внутри набора бери из документа с обоснованием, не выдумывай единицу при отсутствии основания. Не извлекай все характеристики и 1875 на этом шаге. Формат {"items":[{"source_id":integer,"kind":"finished|kit|unclear","name":"краткое название исходной поставки","reason":"обоснование структуры","evidence":[{"doc_id":integer,"quote":"ОДИН дословный непрерывный фрагмент ячейки/абзаца","section":"раздел/таблица"}],"goods":[{"accepted_source_item_id":integer|null,"is_new_product":boolean,"name":"товар","quantity_per_parent":number,"unit":"единица"}]}]}. Для evidence копируй текст дословно, не соединяй разные ячейки через двоеточия/тире/точки с запятой и не вставляй многоточия. Если основания в разных местах — отдельные объекты evidence. Для unclear evidence может быть пустым. Для finished/unclear goods содержит один готовый товар, его название можно нормализовать; для kit перечисли ВСЕ составляющие. Цена принадлежит исходной поставке, цены частей не придумывай.'''
+    structure_instruction += "\n" + enricher.PRODUCT_NAMING_RULE + (
+        "\nВ working_items.accepted_items переданы уже принятые товары. Для того же товара обязательно верни "
+        "accepted_source_item_id независимо от уточнения названия, порядка и количества. Сопоставляй по всему "
+        "содержимому и источникам. Не придумывай ID. Только для действительно нового товара верни "
+        "accepted_source_item_id=null и is_new_product=true. Неоднозначное соответствие не угадывай. "
+        "Характеристики, убранные из названия, должны остаться в ТЗ с источниками, а не исчезнуть."
+    )
     if os.getenv('PSADMIN_ITEM_COLLECTION_ONLY') == '1':
         goods = enricher.reconcile_structure([])
         enricher.validation_gaps = []
@@ -2333,12 +2311,6 @@ def _staged_document_analysis(job, enricher):
         goods = ask('structure', 'Определяем товары и состав наборов…', structure_instruction, {}, enricher.reconcile_structure, min(16000, 5000 + len(sources)*600), lambda: enricher.reconcile_structure([]))
         job.diagnostics['analysis_gaps'].extend(enricher.validation_gaps)
         job.diagnostics["structure_requires_review"] = [good["source_id"] for good in goods if good["kind"] == "unclear"]
-        if stages['structure'].get('outcome') == 'source_only':
-            # No verified replacement exists: retain the previous working facts/proposals.
-            job.diagnostics.update(enrichment_state='structure_incomplete', staged_input_fingerprint=fingerprint,
-                intake_contract=enricher.STAGED_CONTRACT)
-            _publish_intake(job)
-            return {'created': [], 'state': 'structure_incomplete', 'diagnostics': []}
         enricher.prepared_entries(goods)
         result = enrich_suspicious_tender(job.tender, assess_quality(job.tender, sources), enricher)
         if result['state'] in {'validation_failure', 'system_extraction_failure'}:
@@ -2347,27 +2319,25 @@ def _staged_document_analysis(job, enricher):
         _publish_intake(job)
 
     if os.getenv('PSADMIN_ITEM_COLLECTION_ONLY') != '1':
-        originals = parse_notification(job.tender.notification_raw or {}).get('items', [])
+        from .national_regime import notification_item_regime
         native = {}
         for good in goods:
-            from tenders.document_enrichment import notification_origin
-            origin = notification_origin(enricher.stage_sources[good['source_id']])
-            index = (origin.metadata or {}).get('notification_index') if origin else None
-            native[good['key']] = originals[index].get('national_regime') if type(index) is int and 0 <= index < len(originals) else None
+            native[good['key']] = notification_item_regime(enricher.stage_sources[good['source_id']])
+        unchecked = [good for good in goods if resolve_item(native[good['key']], component=good['kind']=='kit')['status'] == 'unknown']
         national = {}
         _refresh_phase(job, 'national_regime', 'Проверяем требования 1875…')
-        if any('1875' in doc.get('evidence_text', '') for doc in enricher.stage_documents):
+        if unchecked and any('1875' in doc.get('evidence_text', '') for doc in enricher.stage_documents):
             def verify_national(rows):
                 if any(not isinstance(row, dict) or not isinstance(row.get('key'), str)
                         or row.get('status') not in {'ban', 'restriction', 'advantage', 'none', 'unknown'}
                         or not isinstance(row.get('basis'), list) or any(not isinstance(basis, dict) for basis in row['basis']) for row in rows):
                     raise ValueError('Проверка 1875 вернула некорректный формат позиций или оснований.')
                 mapped = {row.get('key'): row for row in rows}
-                if len(mapped) != len(rows) or set(mapped) != {good['key'] for good in goods}:
+                if len(mapped) != len(rows) or set(mapped) != {good['key'] for good in unchecked}:
                     raise ValueError('Проверка 1875 пропустила товарные позиции.')
                 documents = {doc['url']: {**doc, 'text': doc.get('evidence_text', '')} for doc in enricher.stage_documents}
                 result = {}
-                for good in goods:
+                for good in unchecked:
                     row = mapped[good['key']]
                     evidence = row.get('basis', [])
                     for basis in evidence:
@@ -2377,14 +2347,13 @@ def _staged_document_analysis(job, enricher):
                 return result
             national = ask('national_regime', 'Проверяем требования 1875…',
                 '''Определи только подтверждённые требования заказчика по ПП1875 для каждого переданного товара. Не делай вывод по коду/названию или общему знанию закона. Если явного требования нет — unknown. Формат {"items":[{"key":"ключ товара","status":"ban|restriction|advantage|none|unknown","basis":[{"doc_id":integer,"quote":"точная цитата с требованием, 1875 и названием товара либо явным применением ко всем товарам","page_or_section":"раздел","scope":"item|all_items"}]}]}. Не переноси требование к набору автоматически на части. Для unknown basis пустой.''',
-                {'goods': goods, 'notification_evidence': native}, verify_national, min(16000, 10000 + len(goods)*400), lambda: {})
+                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}}, verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
         else:
             stages['national_regime'] = {'state': 'complete', 'result': [], 'cost_rub': '0'}
         # Only evidence verified by the existing national-regime service can be persisted.
-        national = {good['key']: resolve_item(native.get(good['key']), national.get(good['key']), component=good['kind']=='kit') for good in goods}
         for item in result['created']:
             match = next((good for good in goods if good['source_id'] == item.parent_id and good['name'] == item.original_text), None)
-            if match:
+            if match and match['key'] in national:
                 item.metadata['national_regime'] = national[match['key']]
                 item.save(update_fields=['metadata'])
         _publish_intake(job)
@@ -2393,16 +2362,23 @@ def _staged_document_analysis(job, enricher):
         national = {}
         stages['national_regime'] = {'state': 'deferred', 'cost_rub': '0'}
 
-    instruction = """Извлеки требования из документов для каждого товара task.goods. Верни одну запись для каждого key, даже если дополнений нет. Исходные сведения извещения сохраняются программой автоматически: не заменяй и не переписывай их. Если документ указывает другое значение, верни значение документа отдельно, без объединения с извещением. Не придумывай требования. Избегай повторения идентичных исходным сведений.
+    instruction = """Собери сведения из всех доступных источников для каждого товара task.goods и предложи пользователю понятное, полное описание. Верни одну запись для каждого key, даже если дополнений нет. Ни извещение, ни документ не имеют безусловного приоритета. Исходные сведения сохраняются программой автоматически, пропуск в ответе их не удаляет. Добавляй новые факты через new; подтверждённое уточнение известного факта предложи через merge с baseline_refs, точным document_value и объяснением. Неразрешённое противоречие помечай conflict, сохраняя оба основания. Предпочитай более читаемое и полное подтверждённое значение; новизну редакции учитывай только при наличии основания, не угадывай по имени файла. Не придумывай требования и избегай бессмысленного повторения одинаковых сведений.
 
 Для товара из набора (kind=kit) характеристики извещения относятся к набору целиком. Привязывай их к составляющей только если это явно следует из исходных данных: укажи notification_refs с номерами фактов и точным исходным значением. Не присваивай сомнительные характеристики составляющим.
 
-Формат: {"items":[{"key":"ключ товара","characteristics":[{"name":"характеристика","value":"значение документа","resolution":"new","baseline_refs":[],"notification_refs":[],"quote":"точная цитата документа","scope":"product|completeness"}]}]}. Для сведения исключительно из извещения в составе набора укажи notification_refs, без ссылки на документ. Не изменяй состав товаров и не делай выводов по 1875."""
+Формат: {"items":[{"key":"ключ товара","characteristics":[{"name":"характеристика","value":"предлагаемое подтверждённое значение","resolution":"new|merge|conflict","baseline_refs":[],"notification_refs":[],"document_value":"точное значение документа для уточнения или расхождения","reason":"объяснение уточнения или расхождения","quote":"точная цитата документа","scope":"product|completeness"}]}]}. Для сведения исключительно из извещения в составе набора укажи notification_refs, без ссылки на документ. Не изменяй состав товаров и не делай выводов по 1875."""
     if hasattr(enricher, 'source_fragments'):
         instruction += "\nДля каждого дополнения верни fragment_id из документа: у абзаца это поле fragment_id, у строки таблицы — соответствующий элемент row_fragment_ids, у изображения — из image_fragments. Не придумывай ID. value и quote скопируй дословно из одного выбранного фрагмента; для таблицы скопируй значение из той же строки. Не объединяй значения из разных фрагментов в одну запись. Номер документа не нужен."
     else:
         instruction += "\nДля каждого дополнения укажи doc_id, точную цитату quote и раздел section."
-    baseline_task = {good['key']: enricher.baselines[good['source_id']] for good in goods}
+    instruction += "\n" + enricher.PRODUCT_NAMING_RULE + (
+        "\nДля товара с accepted_source_item_id baseline_facts — его собственное принятое ТЗ, "
+        "а не свойства набора. Сохраняй его; предлагай только факты, реально дополняющие или меняющие известные. "
+        "Не дублируй в ТЗ сведения, уже представленные в отдельных полях карточки. "
+        "Если дополнений нет, верни пустой characteristics. Не добавляй новые сведения без подтверждения в источнике."
+    )
+    baseline_task = {good['key']: [{'id': index, 'name': fact['name'], 'value': fact['value']}
+        for index, fact in enumerate(enricher.good_baseline(good))] for good in goods}
     specifications = ask('tz', 'Сопоставляем ТЗ и извещение по каждому товару…', instruction,
         {'goods': goods, 'baseline_facts': baseline_task}, lambda rows: enricher.reconcile_specifications(rows, goods), 32000, lambda: enricher.reconcile_specifications([], goods))
     job.diagnostics['analysis_gaps'].extend(enricher.specification_gaps)
@@ -2410,7 +2386,15 @@ def _staged_document_analysis(job, enricher):
     result = enrich_suspicious_tender(job.tender, assess_quality(job.tender, sources), enricher)
     if result['state'] in {'validation_failure', 'system_extraction_failure'}:
         raise ValueError('ТЗ не прошло проверку: ' + str(enricher.diagnostics.get('final_failure_reason') or result['state']))
-    _save_intake_proposals(job, result, incomplete=False)
+    gaps = job.diagnostics.get('analysis_gaps', [])
+    blocked_keys = {gap.get('key') for gap in gaps if gap.get('stage') in {'tz', 'national_regime'} and gap.get('key') and gap.get('affects_specification') is not False}
+    blocked_parents = {gap.get('source_id') for gap in gaps if gap.get('stage') == 'structure'}
+    verified_parent_ids = {good['source_id'] for good in goods if good['kind'] != 'unclear'}
+    verified_parent_ids -= {good['source_id'] for good in goods if good['key'] in blocked_keys or good['kind'] == 'unclear'}
+    verified_parent_ids -= blocked_parents
+    _save_intake_proposals(job, result, incomplete=bool(gaps), verified_parent_ids=verified_parent_ids)
+    if stages['structure'].get('outcome') == 'source_only' and not result['created']:
+        result['state'] = 'structure_incomplete'
     job.diagnostics.update(enrichment_state=result['state'], staged_input_fingerprint=fingerprint,
         document_input_fingerprint=_document_input_fingerprint(job.tender), intake_contract=enricher.STAGED_CONTRACT)
     _publish_intake(job)
@@ -2503,11 +2487,19 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
         if not routes_only and (enricher is None or isinstance(enricher, GatewayDocumentEnricher)):
             budget = Decimal(os.getenv("CALCULATION_V2_DOCUMENT_MANUAL_MAX_COST_RUB", "10"))
             if total_cap is not None:
-                from django.conf import settings
-                route_reserve = Decimal('0') if settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED else min(Decimal('1'), total_cap / 4)
+                route_reserve = Decimal('0') if items_only else min(GatewayBatchRouter().max_cost_rub, max(Decimal('0'), total_cap - profile_cost))
                 budget = min(budget, max(Decimal('0'), total_cap - profile_cost - route_reserve))
             enricher = enricher or GatewayDocumentEnricher(max_cost_rub=budget)
-            result = _staged_document_analysis(job, enricher)
+            from tenders.services import TenderAIError
+            try:
+                result = _staged_document_analysis(job, enricher)
+            except (ValueError, TenderAIError) as exc:
+                stage = job.diagnostics.get('refresh', {}).get('stage', 'documents')
+                job.diagnostics.setdefault('analysis_gaps', []).append({'stage': stage, 'reason': str(exc)})
+                job.diagnostics.setdefault('stages', {}).setdefault(stage, {}).update(state='partial', warning=str(exc))
+                result = {'created': [], 'state': 'document_reading_incomplete', 'diagnostics': []}
+                job.diagnostics['enrichment_state'] = result['state']
+                _publish_intake(job)
         elif not routes_only:
             _refresh_phase(job, "documents", "Читаем документы…")
             before = _document_input_fingerprint(job.tender)
@@ -2526,46 +2518,53 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
                 result = enrich_suspicious_tender(job.tender, assess_quality(job.tender, sources), enricher)
                 job.diagnostics.update(enrichment=result["diagnostics"], enrichment_state=result["state"])
                 if result["state"] in {"system_extraction_failure", "validation_failure", "budget_blocked", "budget_exceeded", "unpriced_model", "document_reading_incomplete"}:
-                    raise ValueError("Разбор документов не завершён; прежние товары и ТЗ сохранены.")
-                _save_intake_proposals(job, result, incomplete=False)
+                    job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'documents',
+                        'reason': 'Разбор документов не завершён; прежние товары и ТЗ сохранены.'})
+                else:
+                    _save_intake_proposals(job, result, incomplete=False)
             job.diagnostics["document_input_fingerprint"] = _document_input_fingerprint(job.tender)
             job.diagnostics.setdefault("enrichment_state", result["state"])
             _refresh_phase(job, "national_regime", "Проверяем требования 1875…")
             from .national_regime import tender_items
             job.diagnostics["national_regime_items"] = len(tender_items(job.tender))
-        if not routes_only and (job.diagnostics.get('awaiting_budget') or result.get('state') in {'reading_incomplete', 'binding_incomplete', 'structure_incomplete'}):
-            job.status = 'partial'
-            job.diagnostics['refresh'] = {'stage': 'paused', 'label': 'Сведения сохранены · разбор позиции не завершён'}
-            job.diagnostics.setdefault('stages', {})['routing'] = {'state': 'pending', 'cost_rub': '0'}
-            return job
         if items_only and not routes_only:
             job.diagnostics['items_only'] = True
             job.diagnostics.setdefault('stages', {})['routing'] = {'state': 'deferred', 'cost_rub': '0'}
             job.status = 'needs_review'
             job.diagnostics['refresh'] = {'stage': 'complete', 'label': 'Сведения о товарах собраны · требуется проверка'}
             return job
-        if not routes_only and result.get('created'):
-            _refresh_intake_profile(job, stage='profile_after_tz', max_cost_rub=max(Decimal('0'), total_cap - profile_cost - Decimal(str(getattr(enricher, 'cost_rub', 0) or 0))))
+        if not routes_only and result.get('created') and not job.diagnostics.get('awaiting_budget') and not job.diagnostics.get('billing_uncertain'):
+            _refresh_intake_profile(job, stage='profile_after_tz', max_cost_rub=max(Decimal('0'), total_cap - profile_cost - Decimal(str(getattr(enricher, 'cost_rub', 0) or 0)) - GatewayBatchRouter().max_cost_rub))
             profile_cost += Decimal(str(job.diagnostics.get('stages', {}).get('profile_after_tz', {}).get('cost_rub', 0)))
             from .profile_triage import profile_disposition
             if profile_disposition(job.tender) == 'not_fit' and job.tender.status == Tender.NEW and job.tender.review == Tender.UNREVIEWED and job.trigger != 'manual_document_refresh':
                 job.status, job.error = 'ready', {}
                 job.diagnostics.update(profile_excluded=True, refresh={'stage': 'complete', 'label': 'Не по профилю', 'warnings': []})
                 return job
+        from tenders.document_enrichment import document_proposal_changes
+        pending_proposals = any(document_proposal_changes(item) for item in
+            TenderSourceItem.objects.filter(tender=job.tender, source_type="document_proposal", is_active=False).select_related("parent"))
         _refresh_phase(job, "routing", "Строим маршруты…", status="routing")
         route_cap = max(Decimal('0'), total_cap - profile_cost - Decimal(str(getattr(enricher, 'cost_rub', 0) or 0)))
-        router = router or GatewayBatchRouter(**({'max_cost_rub': route_cap} if route_cap is not None else {}))
+        if router is None:
+            router = GatewayBatchRouter(max_cost_rub=route_cap)
+        if isinstance(router, GatewayBatchRouter):
+            router.max_cost_rub = Decimal('0') if job.diagnostics.get('billing_uncertain') else min(router.max_cost_rub, route_cap)
         routing_started = timezone.now()
         from tenders.services import TenderAIError
+        routing_failed = False
         try:
-            decisions = route_tender_batch(job, router)
+            decisions = route_tender_batch(job, router, include_proposals=pending_proposals)
         except (ValueError, TenderAIError) as exc:
+            routing_failed = True
             decisions = []
             job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'routing',
                 'reason': 'Данные сохранены, но маршрут пока не сформирован: ' + str(exc)})
         if getattr(router, 'diagnostics', {}).get('billing_uncertain'):
             job.diagnostics['billing_uncertain'] = True
-        job.diagnostics.setdefault('stages', {})['routing'] = {'state': 'complete', **getattr(router, 'diagnostics', {}), 'started_at': routing_started.isoformat(), 'result': {'position_count': len(decisions)}}
+        routing_failed = routing_failed or any(not decision.process_ids for decision in decisions) or any(
+            gap.get('stage') == 'routing' for gap in job.diagnostics.get('analysis_gaps', []))
+        job.diagnostics.setdefault('stages', {})['routing'] = {**getattr(router, 'diagnostics', {}), 'state': 'partial' if routing_failed else 'complete', 'started_at': routing_started.isoformat(), 'result': {'position_count': len(decisions)}}
         _publish_intake(job)
         if any(not decision.process_ids for decision in decisions):
             job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'routing', 'reason': 'Для части позиций не получен маршрут; они не считаются готовыми.'})
@@ -2573,6 +2572,21 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
             from .profile_triage import profile_is_current
             if not profile_is_current(job.tender):
                 job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'profile', 'reason': 'Проверка соответствия профилю не получена.'})
+        if (not routes_only and isinstance(enricher, GatewayDocumentEnricher)
+                and job.tender.law == "fz44" and job.tender.source == Tender.EIS
+                and (job.trigger == "manual_document_refresh" or _risk_eligible(job.tender))):
+            _refresh_phase(job, "risk", "Оцениваем условия закупки…")
+            from .risk_assessment import refresh_risk_from_conditions
+            # Only the remaining common budget is available; routing has already run.
+            enricher.max_cost_rub = max(Decimal("0"), total_cap - profile_cost - Decimal(str(getattr(router, "cost_rub", 0) or 0)))
+            try:
+                refresh_risk_from_conditions(job, enricher)
+            except (ValueError, TenderAIError) as exc:
+                job.diagnostics.setdefault("stages", {}).setdefault("risk", {}).update(state="partial", warning=str(exc))
+                job.tender.risk_error = str(exc)[:300]
+                job.tender.save(update_fields=["risk_error"])
+                job.diagnostics.setdefault("analysis_gaps", []).append({"stage": "risk", "reason": str(exc)})
+            _publish_intake(job)
         job.diagnostics.update(source_item_count=len(sources), derived_item_count=len(result["created"]), enrichment_used=bool(result["created"]), routing_item_count=len(decisions), routing=getattr(router, "diagnostics", {}), routes_only=routes_only)
         from django.conf import settings
         if settings.CALCULATION_V2_PREPARATION_ENABLED:
@@ -2633,8 +2647,8 @@ def decide_all_document_proposals(user, tender_id, decision, proposal_ids):
     if not isinstance(proposal_ids, list) or not proposal_ids or any(type(value) is not int or value <= 0 for value in proposal_ids) or len(set(proposal_ids)) != len(proposal_ids):
         raise ValueError('Нужно передать проверенный список предложений')
     pending = list(TenderSourceItem.objects.select_for_update().filter(tender_id=tender_id, source_type='document_proposal').order_by('pk'))
-    from tenders.document_enrichment import document_proposal_changes
-    pending = [item for item in pending if document_proposal_changes(item)]
+    from tenders.document_enrichment import reviewable_document_proposals
+    pending = reviewable_document_proposals(pending)
     if not pending or {item.pk for item in pending} != set(proposal_ids):
         raise ValueError('Предложения изменились; обновите карточку перед принятием')
     if decision not in {'accept', 'reject'}:
@@ -2692,14 +2706,15 @@ def tender_viewable_by(user, tender):
     return bool(tender.status == Tender.PUSHED and tender.estimates.filter(owner=user).exists())
 
 
-def tender_refresh_status_for(user, tender_id, *, status=None):
+def tender_refresh_status_for(user, tender_id, *, status=None, include_specification=True):
     """Shared read-only status for the card and assistant; spend is administrator-only."""
     from tenders.analysis_presentation import resolve_tender_analysis_status
     tender = status.tender if status else Tender.objects.get(pk=tender_id)
     if tender.pk != int(tender_id) or not tender_viewable_by(user, tender):
         raise ValueError("Тендер недоступен")
     status = status or resolve_tender_analysis_status(tender)
-    return {"tender_id": tender.pk, "code": status.code, "label": status.label,
+    from tenders.analysis_presentation import specification_status
+    return {**({"specification": specification_status(tender)} if include_specification else {}), "tender_id": tender.pk, "code": status.code, "label": status.label,
         "kind": status.kind, "reason": status.reason, "revision": status.revision,
         "pending_count": status.pending_count, "processing": status.processing,
         "job_id": status.job_id, "issues": status.issues, "progress": status.progress,

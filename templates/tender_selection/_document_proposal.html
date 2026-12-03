@@ -1,0 +1,12 @@
+<article class="ts-review-item">
+  <strong>{{ proposal.name }}</strong>
+  <span class="ts-sub"> · {{ proposal.quantity|floatformat:"-2" }} {{ proposal.unit }}{% if proposal.relationship == "component" %} · составляющая{% endif %}</span>
+  {% if proposal.changed_rows or proposal.removed_rows %}
+  <div class="ts-review-diff">
+    <div><small>Было / исключается</small>{% for row in proposal.removed_rows %}<p>{{ row.name }}: {{ row.value }}</p>{% empty %}<p class="ts-sub">Без исключений</p>{% endfor %}</div>
+    <div><small>Стало / дополнения</small>{% for ch in proposal.changed_rows %}<p>{% include "tender_selection/_characteristic.html" %}</p>{% empty %}<p class="ts-sub">Без дополнений</p>{% endfor %}</div>
+  </div>
+  {% endif %}
+  {% if proposal.national_change %}{% include "tender_selection/_1875.html" with regime=proposal.national_change %}{% endif %}
+  {% if proposal.document and not proposal.changed_rows %}<button type="button" class="ts-doc-link ts-review-source" data-doc-preview="{{ proposal.document.index }}" data-doc-name="{{ proposal.document.name }}">Источник · {{ proposal.document.name }}</button>{% endif %}
+</article>

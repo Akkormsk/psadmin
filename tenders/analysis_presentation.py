@@ -9,6 +9,7 @@ from collections import Counter
 from decimal import Decimal
 
 from .models import OwnerInteraction, TenderCommercialItem, TenderComputeJob, TenderSourceItem
+from .intake_worker import interrupted_job_snapshot, intake_heartbeat_timeout
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ def analysis_cost(job) -> dict:
 def _job_analysis_cost(job) -> dict:
     """Estimate this job's received model answers, including failed answers, not reservations."""
     from .gateway_budget import intake_spend_rub
+    job = interrupted_job_snapshot(job)
     if not job:
         return {}
     diagnostics = job.diagnostics or {}
@@ -95,7 +97,7 @@ def _job_analysis_cost(job) -> dict:
 _STATUS = {
     "NOT_CHECKED": ("Не проверено", "not-checked"),
     "PROCESSING": ("Проверяем ТЗ…", "processing"),
-    "CHECKED_NO_CHANGES": ("ТЗ проверено", "checked"),
+    "CHECKED_NO_CHANGES": ("Разбор завершён", "checked"),
     "ENRICHED": ("Позиции уточнены по ТЗ", "enriched"),
     "NEEDS_OWNER_INPUT": ("Нужно уточнить", "review"),
     "ANALYSIS_INCOMPLETE": ("Проверка ТЗ не завершена", "incomplete"),
@@ -151,6 +153,7 @@ _REJECTION_MESSAGES = {
 
 def analysis_issues(job) -> list[str]:
     """Explain saved diagnostics without calling a model or guessing missing evidence."""
+    job = interrupted_job_snapshot(job)
     if job is None:
         return []
     diagnostics = job.diagnostics if isinstance(job.diagnostics, dict) else {}
@@ -158,17 +161,22 @@ def analysis_issues(job) -> list[str]:
     entries = [entries] if isinstance(entries, dict) else entries if isinstance(entries, list) else []
     issues = []
     for gap in diagnostics.get('analysis_gaps', []):
+        # Rejected individual facts stay in diagnostics; they are not an instruction to the owner.
+        if gap.get('stage') == 'tz' and gap.get('key') and gap.get('name'):
+            continue
         name = gap.get('name') or ''
-        reason = gap.get('reason') or 'Сведения требуют проверки.'
+        if gap.get('stage') == 'tz':
+            reason = 'Не удалось дополнить ТЗ части товаров. Прежние данные сохранены. Повторите «Обновить».'
+        else:
+            reason = gap.get('reason') or 'Часть проверки не завершена. Повторите «Обновить».'
         issues.append(f"{name}: {reason}" if name else reason)
     if job.error:
-        error = job.error.get("message") or job.error.get("detail") or "Ошибка анализа; подробности в журнале." if isinstance(job.error, dict) else job.error
-        issues.append(str(error))
+        issues.append(job.error['message'] if job.error.get('class') == 'WorkerInterrupted' else 'Разбор ТЗ не завершён. Прежние данные сохранены. Повторите «Обновить».')
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         if entry.get("final_failure_reason"):
-            issues.append(_VALIDATION_MESSAGES.get(str(entry["final_failure_reason"]), str(entry["final_failure_reason"])))
+            issues.append(_VALIDATION_MESSAGES.get(str(entry["final_failure_reason"]), "Не удалось проверить предложения ТЗ. Прежние данные сохранены. Повторите «Обновить»."))
         if (entry.get("extraction") or {}).get("rejections"):
             for rejection in entry["extraction"]["rejections"]:
                 issues.append(_REJECTION_MESSAGES.get(rejection.get("reason"), "Ответ по составу не прошёл проверку; изменения не применены."))
@@ -212,13 +220,15 @@ def document_item_has_change(item: TenderSourceItem) -> bool:
     return item.quantity != item.parent.quantity or (bool(item.unit) and item.unit != item.parent.unit)
 
 def _status_for(tender, job, question_count: int, has_enriched_items: bool, pending_count: int = 0) -> TenderAnalysisStatus:
+    job = interrupted_job_snapshot(job)
+    issues = tuple(analysis_issues(job))
     if job is None:
         code = "NOT_CHECKED"
     elif _is_technical_failure(job):
         code = "ANALYSIS_INCOMPLETE"
     elif job.status in _ACTIVE:
         code = "PROCESSING"
-    elif job.diagnostics.get("analysis_gaps"):
+    elif issues:
         code = "CHECKED_WITH_GAPS"
     elif question_count or pending_count:
         code = "NEEDS_OWNER_INPUT"
@@ -227,7 +237,6 @@ def _status_for(tender, job, question_count: int, has_enriched_items: bool, pend
     label, kind = ("Обновлено · есть замечания", "warning") if code == "CHECKED_WITH_GAPS" else _STATUS[code]
     if code == "NEEDS_OWNER_INPUT":
         label = f"{label} · {question_count}" if question_count else f"Нужно проверить правки ТЗ · {pending_count}"
-    issues = tuple(analysis_issues(job))
     reason = issues[0] if code in {"ANALYSIS_INCOMPLETE", "CHECKED_WITH_GAPS"} and issues else ""
     from django.utils import timezone
     now = timezone.now()
@@ -238,7 +247,7 @@ def _status_for(tender, job, question_count: int, has_enriched_items: bool, pend
     elif refresh and job.status == "ready":
         label = "Маршруты обновлены" if job.diagnostics.get("routes_only") else "Обновлено"
     elif refresh and code == "ANALYSIS_INCOMPLETE":
-        label = "Обновление не завершено"
+        label = "Обновление прервано" if job.error.get('class') == 'WorkerInterrupted' else "Обновление не завершено"
     if job and not active and job.diagnostics.get('awaiting_budget'):
         label = 'Прогресс сохранён · ожидает продолжения'
     started = (job.started_at or job.created_at) if job else None
@@ -254,11 +263,31 @@ def _status_for(tender, job, question_count: int, has_enriched_items: bool, pend
         "heartbeat_at": job.updated_at.isoformat() if job else None,
         "worker_alive": not active or not job.started_at or (now - job.updated_at).total_seconds() < 45,
         "stage": refresh.get("stage", ""), "full_refresh": bool(refresh), "published_revision": (job.diagnostics or {}).get("published_revision", 0) if job else 0,
-        "retryable": bool(active and (now - job.updated_at).total_seconds() > 900)}
+        "retryable": bool(active and now - job.updated_at > intake_heartbeat_timeout())}
     labels = {'notification': 'Извещение', 'documents': 'Документы', 'structure': 'Состав', 'national_regime': '1875', 'tz': 'ТЗ', 'routing': 'Маршруты'}
     ledger = (job.diagnostics or {}).get('stages', {}) if job else {}
     progress['steps'] = [{'id': key, 'label': title, 'state': ledger.get(key, {}).get('state', 'pending'), 'seconds': round(ledger[key]['duration_ms']/1000, 1) if ledger.get(key, {}).get('duration_ms') is not None else None, 'reused': bool(ledger.get(key, {}).get('reused_from'))} for key, title in labels.items()]
-    gap_stages = {gap.get('stage') for gap in (job.diagnostics or {}).get('analysis_gaps', [])} if job else set()
+    stage_errors = {}
+    for gap in (job.diagnostics or {}).get('analysis_gaps', []) if job else []:
+        if gap.get('affects_specification') is False:
+            continue
+        raw_stage = gap.get('stage')
+        stage = 'documents' if raw_stage in {'source_reading', 'source_binding'} else raw_stage
+        reason = gap.get('reason')
+        if reason:
+            detail = ': '.join(filter(None, [str(gap.get('name') or gap.get('item_name') or ''), str(reason)]))
+            stage_errors.setdefault(stage, []).append(detail)
+    for step in progress['steps']:
+        errors = stage_errors.get(step['id'], [])
+        entry = ledger.get(step['id'], {})
+        if step['state'] in {'failed', 'warning', 'waiting_budget'} and not errors:
+            reason = entry.get('warning') or entry.get('error') or (job.error or {}).get('message')
+            errors = [str(reason)] if reason else ['Причина не сохранена в диагностике.']
+        step['error'] = '\n'.join(dict.fromkeys(errors))[:1600]
+        if errors and step['state'] in {'complete', 'waiting_budget', 'partial'}:
+            step['state'] = 'warning'
+    gap_stages = {gap.get('stage') for gap in (job.diagnostics or {}).get('analysis_gaps', [])
+                  if gap.get('affects_specification') is not False} if job else set()
     for step in progress['steps']:
         if step['id'] in gap_stages and step['state'] == 'complete':
             step['state'] = 'warning'
@@ -290,6 +319,91 @@ def resolve_tender_analysis_statuses(tenders) -> dict[int, TenderAnalysisStatus]
         if document_item_has_change(item)
     }
     enriched_ids.update(TenderCommercialItem.objects.filter(tender_id__in=ids, structure=TenderCommercialItem.Structure.COMPOSITE, status="active").values_list("tender_id", flat=True))
-    from .document_enrichment import document_proposal_changes
-    pending = Counter(item.tender_id for item in TenderSourceItem.objects.filter(tender_id__in=ids, source_type="document_proposal", is_active=False).select_related("parent") if document_proposal_changes(item))
+    from .document_enrichment import reviewable_document_proposals
+    pending = Counter(item.tender_id for item in reviewable_document_proposals(TenderSourceItem.objects.filter(tender_id__in=ids, source_type="document_proposal", is_active=False).select_related("parent")))
     return {tender.pk: _status_for(tender, jobs.get(tender.pk), counts[tender.pk], tender.pk in enriched_ids, pending[tender.pk]) for tender in tenders}
+
+
+def specification_status(tender, *, job=None):
+    """Read-only coverage of available specifications, independent of UI diagnostics and routes."""
+    from tender_selection.notification import parse_notification
+    from tender_selection.services import _document_input_fingerprint
+    if job is None:
+        job = TenderComputeJob.objects.filter(tender=tender, version__startswith='v2').order_by('-pk').first()
+    job = interrupted_job_snapshot(job)
+    def result(state, details):
+        labels = {'original': 'ТЗ исходное', 'partial': 'ТЗ частичное', 'checked': 'ТЗ проверено'}
+        return {'state': state, 'label': labels[state], 'details': list(dict.fromkeys(details))}
+    if job is None:
+        return result('original', ['Доступны исходные сведения и файлы. Проверку можно запустить кнопкой «Обновить».'])
+    diagnostics, details = job.diagnostics or {}, []
+    if diagnostics.get('routes_only'):
+        reused_ids = {
+            stage.get('reused_from')
+            for stage in (diagnostics.get('stages') or {}).values()
+            if type(stage.get('reused_from')) is int
+        }
+        if len(reused_ids) == 1:
+            reused = TenderComputeJob.objects.filter(
+                pk=reused_ids.pop(), tender=tender,
+                diagnostics__document_input_fingerprint=diagnostics.get('document_input_fingerprint'),
+            ).first()
+            if reused:
+                inherited = reused.diagnostics or {}
+                diagnostics = {
+                    **inherited,
+                    **diagnostics,
+                    'stages': {
+                        **(inherited.get('stages') or {}),
+                        **(diagnostics.get('stages') or {}),
+                    },
+                    'analysis_gaps': [
+                        *(inherited.get('analysis_gaps') or []),
+                        *(diagnostics.get('analysis_gaps') or []),
+                    ],
+                }
+    stages = diagnostics.get('stages') or {}
+    relevant = {'notification', 'documents', 'source_reading', 'source_binding', 'structure', 'tz', 'national_regime'}
+    for gap in diagnostics.get('analysis_gaps', []):
+        stage = gap.get('stage')
+        if stage not in relevant or gap.get('affects_specification') is False:
+            continue
+        if stage == 'tz' and gap.get('name'):
+            item = f'Товар «{gap["item_name"]}»: ' if gap.get('item_name') else ''
+            details.append(f'{item}не удалось подтвердить характеристику «{gap["name"]}». Известные сведения сохранены.')
+        elif stage == 'documents':
+            name = f' «{gap["name"]}»' if gap.get('name') else ''
+            details.append('Документ' + name + ' прочитан не полностью. Можно продолжить с полученными сведениями.')
+        elif stage == 'structure':
+            details.append('Состав части товаров требует уточнения.')
+        elif stage == 'national_regime':
+            details.append('Часть сведений о требованиях заказчика не удалось проверить.')
+        else:
+            details.append('Часть сведений ТЗ не прочитана или не привязана к товарам. Можно продолжить с имеющимися данными.')
+    if any(name in stages and (stages[name].get('state') != 'complete' or stages[name].get('outcome') == 'source_only')
+           for name in ('source_reading', 'source_binding', 'national_regime')):
+        details.append('Часть проверки сведений ТЗ не завершена. Уже полученные данные доступны.')
+    if diagnostics.get('structure_requires_review'):
+        details.append('Состав части товаров требует уточнения.')
+    reading = diagnostics.get('source_reading') or {}
+    if reading and not reading.get('complete'):
+        details.append('Документы прочитаны не полностью. Уже полученные сведения сохранены.')
+    if not reading:
+        prepared = (stages.get('documents') or {}).get('result')
+        considered = prepared.get('documents', []) if isinstance(prepared, dict) else []
+        if not considered or any(document.get('reading_status') != 'read' for document in considered):
+            details.append('Полнота чтения документов пока не подтверждена. Уже полученные сведения доступны.')
+    required = ('documents', 'structure', 'tz')
+    completed = all(stages.get(name, {}).get('state') == 'complete'
+                    and stages[name].get('outcome') != 'source_only' for name in required)
+    if not completed:
+        if not stages and not job.error and job.status in _ACTIVE and not TenderComputeJob.objects.filter(tender=tender, pk__lt=job.pk).exists():
+            return result('original', ['Проверка выполняется. Пока доступны исходные сведения и файлы.'])
+        details.append(job.error['message'] if job.error.get('class') == 'WorkerInterrupted' else 'Проверка ТЗ не завершена. Прежние данные доступны; повторить проверку можно кнопкой «Обновить».')
+    if not parse_notification(tender.notification_raw or {}).get('documents'):
+        details.append('Документы для проверки ТЗ ещё не получены.')
+    if completed and not details and diagnostics.get('document_input_fingerprint') != _document_input_fingerprint(tender):
+        details.append('Исходные сведения изменились после проверки. Уже полученное ТЗ сохранено; его можно обновить.')
+    if details:
+        return result('partial', details)
+    return result('checked', ['Доступные материалы проверены. Значимых пропусков разбора не обнаружено. Статус не заменяет согласование предложенных правок.'])

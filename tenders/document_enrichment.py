@@ -325,8 +325,13 @@ def reconcile_item_requirements(baseline, proposal, *, provenance=None):
             final["scope"] = scope
         final.update(source_facts=facts, reason=reason)
         output.append(final)
-    if covered != set(range(len(base))):
-        raise ValueError("Не все исходные факты учтены в итоговом описании")
+    # A document may only add a few details. Silence never removes known facts.
+    for index, fact in enumerate(base):
+        if index not in covered:
+            retained = deepcopy(fact)
+            retained.setdefault('source', 'notification')
+            retained.setdefault('source_facts', [deepcopy(fact)])
+            output.append(retained)
     unique, values = {}, {}
     for fact in output:
         attribute = (" ".join(str(fact["name"]).casefold().split()), fact.get("scope", "product"))
@@ -387,6 +392,19 @@ def document_proposal_changes(item):
     parent = item.parent
     metadata = item.metadata or {}
     normalize = lambda value: " ".join(str(value if value is not None else "").split()).casefold()
+    original_parent = parent
+    if metadata.get('relationship') == 'component' and metadata.get('replaces_source_ids'):
+        from .models import TenderSourceItem
+        accepted_id = metadata.get('accepted_source_item_id')
+        previous = (TenderSourceItem.objects.filter(pk=accepted_id,
+            pk__in=metadata['replaces_source_ids'], parent_id=parent.pk,
+            tender_id=parent.tender_id, is_active=True, source_type='document_extraction').first()
+            if type(accepted_id) is int else None)
+        if previous is not None:
+            parent = previous
+        elif not metadata.get('is_new_product'):
+            return {'error': 'Не удалось связать предложение с ранее принятым товаром. Повторите «Обновить».',
+                    'structural': True, 'rows': [], 'removed': [], 'name': False, 'quantity': False, 'unit': False}
     def identity(row):
         import json
         value = row.get("value")
@@ -411,7 +429,7 @@ def document_proposal_changes(item):
     for row in after:
         source_identities(row)
     changes = {
-        "structural": metadata.get("relationship") != "enrich" or bool(metadata.get("replaces_source_ids")) or metadata.get("supply_kind") == "unclear",
+        "structural": (metadata.get("relationship") != "enrich" and parent is original_parent) or bool(metadata.get("composition_changed")) or (bool(metadata.get("replaces_source_ids")) and metadata.get("relationship") != "component") or metadata.get("supply_kind") == "unclear",
         "name": normalize(item.original_text) != normalize(parent.original_text),
         "quantity": item.quantity != parent.quantity,
         "unit": normalize(item.unit).rstrip('.') != normalize(parent.unit).rstrip('.'),
@@ -424,4 +442,40 @@ def document_proposal_changes(item):
     previous = previous if isinstance(previous, dict) else {}
     if national.get("status") not in (None, "unknown") and national.get("basis") and national != previous:
         changes["national_regime"] = national
-    return changes if any(changes.values()) else {}
+    return changes if any(changes.values()) or metadata.get("review_group_changed") else {}
+
+
+def reviewable_document_proposals(items):
+    """Return only complete replacement groups that pass the acceptance preconditions."""
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for item in items:
+        if item.source_type == 'document_proposal' and not item.is_active:
+            groups[item.parent_id].append(item)
+    ready = []
+    for parent_id, proposals in groups.items():
+        if not parent_id or any((p.metadata or {}).get('analysis_incomplete') for p in proposals):
+            continue
+        parent = proposals[0].parent
+        changes = [document_proposal_changes(p) for p in proposals]
+        if not all(changes) or any(c.get('error') for c in changes):
+            continue
+        if len(proposals) > 1 and any(is_item_enrichment(p) for p in proposals):
+            continue
+        replacement_ids = (proposals[0].metadata or {}).get('replaces_source_ids', [])
+        if any((p.metadata or {}).get('replaces_source_ids', []) != replacement_ids for p in proposals):
+            continue
+        if replacement_ids:
+            from .models import TenderSourceItem
+            actual = set(TenderSourceItem.objects.filter(tender_id=parent.tender_id, parent=parent, is_active=True, metadata__relationship='component').values_list('pk', flat=True))
+            if parent.is_active or set(replacement_ids) != actual:
+                continue
+        elif not parent.is_active:
+            continue
+        try:
+            if any((p.metadata or {}).get('relationship') == 'component' and component_total_quantity(parent.quantity, p.metadata.get('quantity_per_parent')) is None for p in proposals):
+                continue
+        except (ValueError, TypeError):
+            continue
+        ready.extend(proposals)
+    return ready

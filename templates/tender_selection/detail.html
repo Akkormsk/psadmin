@@ -2,7 +2,7 @@
 {% load static tz tender_selection_extras %}
 
 {% block title %}{{ tender.title|default:tender.object_info|truncatechars:60 }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261103-route-assumptions">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'tender_selection/product-editing.css' %}?v=20261201-economy-1"><link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261203-analysis">{% endblock %}
 
 {% block content %}
 <div class="container ts-detail ts-detail--document" data-workspace-single-layer>
@@ -12,7 +12,7 @@
   {% elif pushed_estimate_id %}
   <a href="{% url 'tender_pipeline_estimate' pushed_estimate_id %}" class="back-link">← назад к просчёту</a>
   {% endif %}
-  <div class="ts-mobile-close-row" id="ts-mobile-close-row" hidden><span>Тендер № {{ tender.purchase_number }}</span><a href="{% if not request.user.is_superuser and pushed_estimate_id %}{% url 'tender_pipeline_estimate' pushed_estimate_id %}{% else %}{{ return_url }}{% endif %}" aria-label="Закрыть тендер">Закрыть <span aria-hidden="true">×</span></a></div>
+  <div class="ts-mobile-close-row" id="ts-mobile-close-row" hidden><span>Тендер № <button type="button" class="copy-notice copy-notice--plain" data-copy-notice="{{ tender.purchase_number }}" title="Скопировать номер извещения">{{ tender.purchase_number }}</button></span><a href="{% if not request.user.is_superuser and pushed_estimate_id %}{% url 'tender_pipeline_estimate' pushed_estimate_id %}{% else %}{{ return_url }}{% endif %}" aria-label="Закрыть тендер">Закрыть <span aria-hidden="true">×</span></a></div>
   <script>if(window.parent===window)document.getElementById('ts-mobile-close-row').hidden=false;</script>
   <h1>Тендеры</h1>
   {% if request.user.is_superuser %}{% if estimate or tender.review != "unreviewed" %}{% include "tender_selection/_nav.html" with active="board" %}{% else %}{% include "tender_selection/_nav.html" with active="incoming" %}{% endif %}{% endif %}
@@ -28,19 +28,17 @@
     <div class="panel-header">
       <div class="ts-detail__head">
         <h2 class="panel-title">{{ tender.title|default:tender.object_info }}</h2>
-        <p class="ts-row__meta">
-          <span><span class="ts-law ts-law--{{ tender.law }}">{{ tender.get_law_display }}</span> № {{ display_purchase_number }}</span>
-          <span>{% if card.placing_way %}{{ card.placing_way }}{% else %}{{ tender.get_law_display }}{% endif %}</span>
-        </p>
+        <p class="ts-row__meta ts-notice-type"><span class="ts-law ts-law--{{ tender.law }}">{{ tender.get_law_display }}</span>{% if card.placing_way %}<span>{{ card.placing_way }}</span>{% endif %}</p>
+        <p class="ts-notice-number">№ <button type="button" class="copy-notice" data-copy-notice="{{ display_purchase_number }}" title="Скопировать номер извещения">{{ display_purchase_number }}</button></p>
+        <div class="ts-refresh-actions">
         {% if request.user.is_superuser %}<form method="post" action="{% url 'tender_selection:refresh_analysis' tender.pk %}{% if request.GET.workspace %}?workspace=1{% endif %}" style="display:inline-block" data-analysis-refresh data-analysis-tender="{{ tender.pk }}">{% csrf_token %}<button type="submit" class="ts-quiet" title="Обновить данные, ТЗ, требования 1875 и маршруты в фоне">↻ Обновить</button></form>{% endif %}
-        <div id="analysis-status" class="ts-sub"><span class="ts-refresh-progress"><span data-analysis-status="{{ tender.pk }}" data-analysis-code="{{ analysis_status.code }}" data-analysis-revision="{{ analysis_status.revision }}" data-analysis-url="{% url 'tender_selection:analysis_status' %}">{{ analysis_status.label }}</span><span data-analysis-clock="{{ tender.pk }}" hidden></span>{% if request.user.is_superuser %}<span data-analysis-cost="{{ tender.pk }}" title="{{ analysis_status.cost.description }}" {% if not analysis_status.cost %}hidden{% endif %}>· {{ analysis_status.cost.label }}</span>{% endif %}</span><small data-analysis-steps="{{ tender.pk }}" style="display:block"></small><small data-analysis-connection="{{ tender.pk }}" hidden></small>
-          <p data-analysis-reason="{{ tender.pk }}" {% if not analysis_status.reason %}hidden{% endif %}>{{ analysis_status.reason }}</p>
-          <details data-analysis-extra="{{ tender.pk }}" {% if analysis_issues|length < 2 %}hidden{% endif %}><summary>Подробности</summary><div data-analysis-issues="{{ tender.pk }}"><ul>{% for issue in analysis_issues|slice:"1:" %}<li>{{ issue }}</li>{% endfor %}</ul></div></details>
+        <details class="ts-specification" data-specification-status="{{ tender.pk }}" data-specification-state="{{ specification_status.state }}">
+          <summary title="Подробности о полноте ТЗ"><span class="ts-specification__dot" aria-hidden="true"></span><span data-specification-label>{{ specification_status.label }}</span></summary>
+          <div class="ts-specification__details"><ul data-specification-details>{% for detail in specification_status.details %}<li>{{ detail }}</li>{% endfor %}</ul></div>
+        </details>
         </div>
-        <p class="ts-detail__links" data-card-refresh="links">
-          {% if card.eis_href or tender.eis_url %}<a class="ts-linkchip" href="{{ card.eis_href|default:tender.eis_url }}" target="_blank" rel="noopener">{% if tender.source == "eat" %}ЕАТ ↗{% else %}ЕИС ↗{% endif %}</a>{% endif %}
-          {% if card.print_form_url %}<a class="ts-linkchip" href="{{ card.print_form_url }}" target="_blank" rel="noopener">Печатная форма ↗</a>{% endif %}
-        </p>
+        <div id="analysis-status" class="ts-sub"><ol class="ts-processing-steps" data-analysis-steps="{{ tender.pk }}" aria-label="Этапы обработки тендера">{% for step in analysis_status.progress.steps %}<li class="ts-processing-step" data-state="{{ step.state }}"{% if step.error %} title="{{ step.error }}"{% endif %}{% if step.state == "running" %} aria-current="step"{% endif %}><span class="ts-processing-step__marker">{% if step.state == "complete" %}✓{% elif step.state == "warning" or step.state == "failed" %}!{% else %}{{ forloop.counter }}{% endif %}</span><span>{{ step.label }}</span></li>{% endfor %}</ol><span class="ts-refresh-progress"><span data-analysis-status="{{ tender.pk }}" data-analysis-code="{{ analysis_status.code }}" data-analysis-revision="{{ analysis_status.revision }}" data-analysis-url="{% url 'tender_selection:analysis_status' %}">{{ analysis_status.label }}</span><span data-analysis-clock="{{ tender.pk }}" hidden></span>{% if request.user.is_superuser %}<span data-analysis-cost="{{ tender.pk }}" title="{{ analysis_status.cost.description }}" {% if not analysis_status.cost %}hidden{% endif %}>· {{ analysis_status.cost.label }}</span>{% endif %}</span><small data-analysis-connection="{{ tender.pk }}" hidden></small>
+        </div>
         {% if is_manual %}<p class="ts-warn">Данные ЕИС не загружены. Карточка создана из ручного расчёта; недостающую информацию и документы можно будет добавить позже.</p>{% endif %}
       </div>
       <div class="panel-actions ts-detail__actions">
@@ -54,7 +52,9 @@
           {% csrf_token %}<input type="hidden" name="next" value="{{ return_url }}">
           <button type="submit" class="ts-quiet">Скрыть</button>
         </form>
-        {% if tender.outcome_status == "draft" and calc_verdict %}
+        {% if tender.outcome_status == "won" and request.user.is_superuser %}
+          {% include "tenders/_execution_action.html" %}
+        {% elif tender.outcome_status == "draft" and calc_verdict %}
         <form method="post" action="{% url 'tender_pipeline_estimate_status' estimate.pk %}">
           {% csrf_token %}<input type="hidden" name="status" value="pending">
           <button type="submit" class="ts-work">На торги →</button>
@@ -85,8 +85,21 @@
     </div>
   </section>
 
-  <details class="panel panel--separated" {% if active_stage == "review" or document_proposal_groups %}open{% endif %}>
+  <section class="panel ts-tabs-workspace" data-tender-tabs>
+    <nav class="ts-tabs" role="tablist" aria-label="Разделы тендера">
+      <button type="button" id="ts-tab-general" role="tab" aria-controls="ts-panel-general" aria-selected="true" tabindex="0">Общее<span data-card-refresh="tab-badge-general">{% include "tender_selection/_tab_badge.html" with tab="general" %}</span></button>
+      <button type="button" id="ts-tab-products" role="tab" aria-controls="ts-panel-products" aria-selected="false" tabindex="-1">Товары<span data-card-refresh="tab-badge-products">{% include "tender_selection/_tab_badge.html" with tab="products" %}</span></button>
+      <button type="button" id="ts-tab-documents" role="tab" aria-controls="ts-panel-documents" aria-selected="false" tabindex="-1">Документы<span data-card-refresh="tab-badge-documents">{% include "tender_selection/_tab_badge.html" with tab="documents" %}</span></button>
+      <button type="button" id="ts-tab-analysis" role="tab" aria-controls="ts-panel-analysis" aria-selected="false" tabindex="-1">Анализ<span data-card-refresh="tab-badge-analysis">{% include "tender_selection/_tab_badge.html" with tab="analysis" %}</span></button>
+      <button type="button" id="ts-tab-results" role="tab" aria-controls="ts-panel-results" aria-selected="false" tabindex="-1">Результаты<span data-card-refresh="tab-badge-results">{% include "tender_selection/_tab_badge.html" with tab="results" %}</span></button>
+    </nav>
+    <div class="ts-tab-panel" id="ts-panel-general" role="tabpanel" aria-labelledby="ts-tab-general" tabindex="0">
+  <details class="panel panel--separated" open>
     <summary class="panel-header"><h2 class="panel-title">{% if is_fz223 %}Данные закупки{% else %}Извещение{% endif %}</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--neutral">{% if card.items %}{{ card.items|length }} позиций{% elif is_manual %}данные ЕИС не загружены{% else %}основные условия закупки{% endif %}</span></span></summary>
+        <div class="ts-detail__links ts-notice-links" data-card-refresh="links">
+          {% if card.eis_href or tender.eis_url %}<a class="ts-linkchip" href="{{ card.eis_href|default:tender.eis_url }}" target="_blank" rel="noopener">{% if tender.source == "eat" %}ЕАТ ↗{% else %}ЕИС ↗{% endif %}</a>{% endif %}
+          {% if card.print_form_url %}<a class="ts-linkchip" href="{{ card.print_form_url }}" target="_blank" rel="noopener">Печатная форма ↗</a>{% endif %}
+        </div>
     {% if is_fz223 %}
     <p class="ts-warn">223-ФЗ: у источника нет разобранного извещения. Перечень товаров и документы — на портале ЕИС:
       <a href="{{ tender.eis_url }}" target="_blank" rel="noopener">открыть карточку {% if tender.source == "eat" %}ЕАТ{% else %}закупки{% endif %} ↗</a></p>
@@ -130,9 +143,9 @@
     </dl>
 
     <div data-card-refresh="tender-conditions">
-      {% if v2_job.diagnostics.tender_conditions.delivery or v2_job.diagnostics.tender_conditions.conditions %}
+      {% if tender_conditions.delivery or tender_conditions.conditions %}
       <details class="ts-item-tz"><summary>Поставка и общие условия</summary>
-        {% for purpose, blocks in v2_job.diagnostics.tender_conditions.items %}{% if blocks %}
+        {% for purpose, blocks in tender_conditions.items %}{% if blocks %}
         <h4>{% if purpose == "delivery" %}Поставка{% else %}Общие условия{% endif %}</h4>
         <ul>{% for block in blocks %}<li>{% for fact in block.facts %}{{ fact.quote }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
           <span class="ts-sub">· {{ block.section }}{% if block.document %} · <button type="button" class="ts-doc-link" data-doc-preview="{{ block.document.index }}" data-doc-name="{{ block.document.name }}">{{ block.document.name }}</button>{% endif %}</span>
@@ -141,213 +154,15 @@
       </details>{% endif %}
     </div>
 
+  </details>
+
+
+    </div>
+    <div class="ts-tab-panel" id="ts-panel-products" role="tabpanel" aria-labelledby="ts-tab-products" tabindex="0" hidden>
     {% include "tender_selection/_analysis_result.html" %}
-  </details>
-
-
-  {% if not is_fz223 %}
-  <details class="panel panel--separated" {% if active_stage == "review" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Оценка рисков</h2><span class="ts-stage-summary" data-card-refresh="risk-summary"><span class="ts-summary-pill ts-summary-pill--{% if risk.risk_level == 'low' %}positive{% elif risk.risk_level == 'medium' %}warning{% elif risk.risk_level == 'high' %}negative{% else %}neutral{% endif %}">{% if risk.risk_level %}Риск: {% if risk.risk_level == "low" %}низкий{% elif risk.risk_level == "medium" %}средний{% elif risk.risk_level == "high" %}высокий{% else %}требуется проверка{% endif %}{% elif not card %}Нет данных извещения{% elif risk_needs_fetch %}Оценка выполняется{% else %}Нет данных{% endif %}</span></span></summary>
-    {% if not card %}
-    <p class="ts-warn">Нет данных извещения — оценить риски пока нечем.</p>
-    {% else %}
-    <div data-card-refresh="risk" id="ts-risk-block" data-risk-url="{% url 'tender_selection:risk_status' tender.pk %}">
-      {% if risk_needs_fetch %}
-      <p class="ts-doc-loading" data-risk-autostart>Читаю документы закупки и оцениваю риски…</p>
-      {% else %}
-      {% include "tender_selection/_risk_block.html" %}
-      {% endif %}
     </div>
-    {% endif %}
-  </details>
-  {% endif %}
-
-  {% if price_stats %}
-  <details class="panel panel--separated" {% if active_stage == "review" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Снижение цены на похожих закупках</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--forecast">Прогноз {{ price_stats.median }}%</span></span></summary>
-    <p class="ts-stats-lead">
-      Медианное снижение <strong>{{ price_stats.median }}%</strong>, разброс {{ price_stats.range_lo }}–{{ price_stats.range_hi }}%.
-      Выборка: {{ price_stats.count }}{% if price_stats.won_count %}, из них наших выигранных — {{ price_stats.won_count }}{% endif %}{% if price_stats.same_region %}, в этом регионе — {{ price_stats.same_region }}{% endif %}.
-    </p>
-    <p class="ts-stats-suggest">При переносе в расчёт подставим снижение <strong>{{ price_stats.suggested_reduction }}%</strong>.</p>
-
-    <details class="ts-stats-details">
-      <summary>Самые похожие закупки ({{ price_stats.displayed_count }} из {{ price_stats.count }})</summary>
-      <div class="table-wrapper"><table class="table ts-stats-table">
-        <thead><tr><th>Предмет</th><th>Регион</th><th>Начальная</th><th>Итог</th><th>Снижение</th><th>Дата</th></tr></thead>
-        <tbody>
-          {% for row in price_stats.examples %}
-          <tr>
-            <td>{{ row.subject|default:"—"|truncatechars:70 }}{% if row.is_ours %} <span class="ts-sub">(наш выигрыш)</span>{% endif %}</td>
-            <td class="ts-sub">{{ row.region_label|default:"—" }}</td>
-            <td class="ts-nowrap">{{ row.nmck|rub }}</td>
-            <td class="ts-nowrap">{{ row.final_price|rub }}</td>
-            <td class="ts-nowrap"><strong>{{ row.discount_pct }}%</strong></td>
-            <td class="ts-nowrap ts-sub">{{ row.contract_date|date:"m.Y" }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table></div>
-    </details>
-    <p class="ts-sub">
-      Отбор: по совпадению слов в названии и товарных позициях, среди закупок нашей воронки (всё, что прошло через «Входящие» и было доведено до протокола/контракта){% if price_stats.categories %} (категория {{ price_stats.categories|join:", " }}){% endif %}.
-      Медиана и разброс — по всей выборке, в таблице показаны самые похожие. Совместные и многолотовые закупки исключены.
-    </p>
-  </details>
-  {% elif price_stats_diag %}
-  <details class="panel panel--separated">
-    <summary class="panel-header"><h2 class="panel-title">Снижение цены на похожих закупках</h2><span class="ts-stage-summary"><span class="ts-summary-pill ts-summary-pill--neutral">Данных пока мало</span></span></summary>
-    <p class="ts-stats-lead">
-      Своя история содержит {{ price_stats_diag.count }} похож{{ price_stats_diag.count|pluralize:"ую,их" }} закупк{{ price_stats_diag.count|pluralize:"у,и" }} по этой тематике, а для прогноза нужно минимум {{ price_stats_diag.min_samples }}.
-      Появится, когда в архиве наберётся больше тендеров с известным контрактом — это не сбой, просто пока не набралось данных.
-    </p>
-  </details>
-  {% endif %}
-
-  {% if pushed_estimate_id or is_archived %}
-  <details class="panel panel--separated" {% if active_stage == "calculation" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">Расчёт</h2><span class="ts-stage-summary">{% if calc_verdict %}<span class="ts-summary-pill ts-summary-pill--positive">Готов</span><span class="ts-summary-value">Прибыль {{ calc_verdict.net_profit|floatformat:0|group_number }} ₽</span><span class="ts-summary-pill ts-summary-pill--roi">ROI {{ calc_verdict.roi|group_number }}%</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">Расчёт не завершён</span>{% endif %}</span></summary>
-    {% if calc_verdict %}
-    <div class="tender-verdict__stats">
-      {% if calc_verdict.purchase_total is not None %}
-      <div class="tender-verdict__stat"><small>Себестоимость</small><strong>{{ calc_verdict.purchase_total|floatformat:2|group_number }} ₽</strong></div>
-      {% endif %}
-      {% if calc_verdict.nmck_total is not None %}
-      <div class="tender-verdict__stat"><small>НМЦК</small><strong>{{ calc_verdict.nmck_total|floatformat:2|group_number }} ₽</strong></div>
-      {% endif %}
-      {% if calc_verdict.price %}
-      <div class="tender-verdict__stat"><small>{% if calc_verdict.price_is_actual %}Фактическая цена{% else %}Цена (с прогнозом){% endif %}</small><strong>{{ calc_verdict.price|floatformat:2|group_number }} ₽</strong></div>
-      {% endif %}
-      <div class="tender-verdict__stat"><small>Прибыль</small><strong>{{ calc_verdict.net_profit|floatformat:2|group_number }} ₽</strong></div>
-      <div class="tender-verdict__stat tender-verdict__stat--{{ calc_verdict.roi_state }}"><small>ROI</small><strong>{{ calc_verdict.roi|group_number }}%</strong><span>{{ calc_verdict.roi_label }}</span></div>
-    </div>
-    {% elif pushed_estimate_id %}
-    <div class="workspace-action-stack">
-      <p class="ts-sub">Расчёт создан, себестоимость ещё не посчитана до конца — сводка появится, когда расчёт будет завершён.</p>
-      <a href="{% url 'tender_pipeline_estimate' pushed_estimate_id %}{% if back_to_archive %}?from=archive{% endif %}" class="button-success" data-workspace-open data-workspace-title="Расчёт">Перейти в расчёт →</a>
-    </div>
-    {% else %}
-    <p class="ts-sub">Расчёт не создавался.</p>
-    {% endif %}
-    {% if calc_verdict.price_thresholds %}
-    <table class="tender-auction-guide">
-      <caption>Ориентиры для торгов</caption>
-      <thead><tr><th>Ориентир</th><th>Цена</th><th>Прибыль</th><th>ROI</th></tr></thead>
-      <tbody>
-        <tr><th>Прогноз</th><td>{{ calc_verdict.price|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.net_profit|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.roi|group_number }}%</td></tr>
-        <tr><th>Прибыль при целевом ROI</th><td>{{ calc_verdict.price_thresholds.target_price|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.target_profit|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.target_roi|group_number }}%</td></tr>
-        <tr><th>Прибыль при минимальном ROI</th><td>{{ calc_verdict.price_thresholds.floor_price|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.floor_profit|floatformat:2|group_number }} ₽</td><td>{{ calc_verdict.price_thresholds.floor_roi|group_number }}%</td></tr>
-      </tbody>
-    </table>
-    {% endif %}
-    {% if pushed_estimate_id and calc_verdict %}<a href="{% url 'tender_pipeline_estimate' pushed_estimate_id %}{% if back_to_archive %}?from=archive{% endif %}" class="button-success workspace-action-row" data-workspace-open data-workspace-title="Расчёт">Перейти в расчёт →</a>{% endif %}
-  </details>
-  {% endif %}
-
-  {% if show_outcome or is_archived %}
-  <details class="panel panel--separated" {% if active_stage == "bidding" or active_stage == "result" %}open{% endif %}>
-    <summary class="panel-header"><h2 class="panel-title">{% if not is_archived and tender.outcome_status == "pending" %}Торги{% else %}Результат{% endif %}</h2><span class="ts-stage-summary">{% if not is_archived and tender.outcome_status == "pending" %}<span class="ts-summary-pill ts-summary-pill--{{ procurement_status.summary_state }}">{{ procurement_status.label }}</span>{% else %}<span class="ts-summary-pill ts-summary-pill--neutral">{% if not is_archived %}{{ tender.get_outcome_status_display }}{% else %}Данные из ЕИС{% endif %}</span>{% if tender.contract_reduction_percent is not None %}<span class="ts-summary-pill ts-summary-pill--forecast">Снижение {{ tender.contract_reduction_percent }}%</span>{% endif %}{% endif %}</span></summary>
-
-    {% if protocol %}
-    {% if estimate %}
-    {% if protocol.ours.rejected %}
-    <div class="tender-rejection">
-      <div><small>Причина из протокола</small><strong>Наша заявка отклонена</strong><span>{{ protocol.ours.reject_reason|default:"Причина в протоколе не расшифрована." }}</span>{% if rejection_explanation %}<p>{{ rejection_explanation }}</p>{% endif %}</div>
-      <a href="{{ protocol.url }}" target="_blank" rel="noopener">Открыть протокол ↗</a>
-    </div>
-    {% endif %}
-    <p class="settings-description">
-      <a href="{{ protocol.url }}" target="_blank" rel="noopener">{{ protocol.name }}</a>{% if protocol.applications_total %} · подано заявок: {{ protocol.applications_total }}{% endif %}.
-      {% if protocol.ours %}Наша заявка — {% if protocol.ours.rejected %}отклонена{% else %}{{ protocol.ours.rank }}-е место{% endif %}.{% elif tender.bid_number or tender.bid_price %}Нашу заявку в протоколе не нашли — проверьте номер и сумму.{% elif tender.outcome_status == "published" %}Выиграли или нет — система узнает сама, когда в ЕИС появится контракт. Чтобы узнать сразу и увидеть наше место, внесите номер или сумму заявки ниже.{% else %}Чтобы отметить нашу заявку, внесите её номер или сумму ниже.{% endif %}
-    </p>
-    {% else %}
-    <p class="settings-description"><a href="{{ protocol.url }}" target="_blank" rel="noopener">{{ protocol.name }}</a>{% if protocol.applications_total %} · подано заявок: {{ protocol.applications_total }}{% endif %}.</p>
-    {% endif %}
-    {% if protocol.failed_reason %}<p class="settings-description">Торги признаны несостоявшимися: {{ protocol.failed_reason }}</p>{% endif %}
-    <div class="table-wrapper"><table class="table ts-protocol">
-      <thead><tr><th>Место</th><th>Заявка</th><th>Цена</th><th>Снижение</th><th>Решение комиссии</th></tr></thead>
-      <tbody>
-      {% for row in protocol.rows %}
-        {% if row.is_gap %}<tr><td colspan="5" class="ts-sub" aria-label="Пропущенные участники">…</td></tr>{% else %}
-        <tr{% if row.is_ours %} class="ts-protocol__ours"{% endif %}>
-          <td>{% if row.rank %}{{ row.rank }}{% else %}—{% endif %}</td>
-          <td>{{ row.id }}{% if row.is_ours %} · мы{% endif %}</td>
-          <td>{% if row.price is not None %}{{ row.price|floatformat:2 }} ₽{% else %}—{% endif %}</td>
-          <td>{% if row.reduction is not None %}{{ row.reduction }}%{% else %}—{% endif %}</td>
-          <td>{% if row.rejected %}Отклонена: {{ row.reject_reason }}{% else %}{{ row.result|default:"—" }}{% endif %}</td>
-        </tr>
-        {% endif %}
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% if tender.contract_reduction_percent is not None %}<p class="settings-description tender-outcome__reduction">Фактическое снижение {{ tender.contract_reduction_percent }}%.</p>{% endif %}
-    {% if forecast_comparison %}<p class="tender-forecast-comparison">Прогноз рынка: <strong>{{ forecast_comparison.forecast|floatformat:2 }}%</strong>{% if forecast_comparison.sample_count %} по {{ forecast_comparison.sample_count }} похожим закупкам{% endif %} · факт: <strong>{{ forecast_comparison.actual|floatformat:2 }}%</strong> · {% if forecast_comparison.direction == "exact" %}совпал{% else %}{{ forecast_comparison.direction }} прогноза на {{ forecast_comparison.delta|floatformat:2 }} п.п.{% endif %}</p>{% endif %}
-    {% elif tender.outcome_status == "pending" and not is_archived %}
-    {% if auction_event %}
-    <div class="tender-auction-event tender-auction-event--{{ auction_event.state }}">
-      <div><small>Следующее событие</small><strong>{{ auction_event.detail }}</strong></div>
-      {% if auction_event.url %}<a href="{{ auction_event.url }}" target="_blank" rel="noopener">Перейти на {{ auction_event.etp_name|default:"площадку" }} ↗</a>{% endif %}
-    </div>
-    {% endif %}
-    <div class="tender-pending-status">
-      <div class="tender-pending-status__mark" aria-hidden="true"></div>
-      <div><strong>{{ procurement_status.label }}</strong><span>{{ procurement_status.detail }}</span></div>
-    </div>
-    <p class="tender-pending-note">Протокол проверяется в ЕИС автоматически каждые 30 минут{% if tender.protocol_checked_at %}; последняя проверка — {{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }} МСК{% endif %}. После публикации карточка перейдёт в «Результат».</p>
-    {% elif tender.outcome_checked_at %}
-    <p class="settings-description">
-      Данные результата обновлены {% if tender.outcome_source == "auto" %}из ЕИС{% else %}вручную{% endif %}, {{ tender.outcome_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }}{% if not is_archived %}: статус «{{ tender.get_outcome_status_display }}»{% endif %}{% if tender.contract_price %}, цена контракта {{ tender.contract_price|floatformat:2 }} ₽{% endif %}{% if tender.contract_reduction_percent is not None %}, фактическое снижение {{ tender.contract_reduction_percent }}%{% endif %}.
-    </p>
-    {% elif is_archived %}
-    <p class="settings-description">Данные результата ещё не найдены. Последняя проверка протокола: {% if tender.protocol_checked_at %}{{ tender.protocol_checked_at|timezone:"Europe/Moscow"|date:"d.m.Y H:i" }}{% else %}ещё не выполнялась{% endif %}.</p>
-    {% else %}
-    <p class="settings-description">Итог зафиксирован ранее: статус «{{ tender.get_outcome_status_display }}». Протокол в ЕИС ещё не найден.</p>
-    {% endif %}
-    {% if tender.contract_reg_num %}<p class="settings-description">Контракт № {{ tender.contract_reg_num }}.</p>{% endif %}
-    {% if tender.contract_winner_inn %}<p class="settings-description">Победитель: ИНН {{ tender.contract_winner_inn }}{% if tender.outcome_status == "won" %} · мы{% endif %}.</p>{% endif %}
-    {% if tender.contract_exe_start and tender.contract_exe_end %}<p class="settings-description">Исполнение контракта: с {{ tender.contract_exe_start|date:"d.m.Y" }} по {{ tender.contract_exe_end|date:"d.m.Y" }}.</p>{% elif tender.contract_exe_end %}<p class="settings-description">Исполнение контракта: до {{ tender.contract_exe_end|date:"d.m.Y" }}.</p>{% endif %}
-    {% if is_archived and forecast_stat %}
-    <form method="post" action="{% url 'tender_selection:toggle_forecast' tender.pk %}">{% csrf_token %}<button type="submit" class="button-secondary">{% if forecast_stat.forecast_included %}Не учитывать в прогнозе{% else %}Вернуть в прогноз{% endif %}</button></form>
-    {% endif %}
-
-    {% if estimate and not is_archived %}
-    {% if tender.bid_number or tender.bid_price %}
-    <div class="tender-saved-bid">
-      <div><small>Наша заявка сохранена</small><strong>{% if tender.bid_number %}№ {{ tender.bid_number }}{% endif %}{% if tender.bid_number and tender.bid_price %} · {% endif %}{% if tender.bid_price %}{{ tender.bid_price|floatformat:2|group_number }} ₽{% endif %}</strong>{% if bid_reduction_percent is not None %}<span>на {{ bid_reduction_percent|group_number }}% ниже НМЦК</span>{% endif %}</div>
-      <details class="tender-saved-bid__edit"><summary>Изменить заявку</summary><form method="post" action="{% url 'tender_selection:save_bid' estimate.pk %}" class="ts-bid-form">{% csrf_token %}<label>Номер нашей заявки <input type="text" name="bid_number" maxlength="40" value="{{ tender.bid_number }}" placeholder="например, 127 или ZK-420728"></label><label>Сумма нашей заявки, ₽ <input type="text" name="bid_price" inputmode="decimal" value="{{ tender.bid_price|default_if_none:'' }}" placeholder="1 070 000,00"></label><button type="submit" class="button-secondary">Сохранить изменения</button></form></details>
-    </div>
-    {% else %}
-    <form method="post" action="{% url 'tender_selection:save_bid' estimate.pk %}" class="ts-bid-form">
-      {% csrf_token %}
-      <label>Номер нашей заявки <input type="text" name="bid_number" maxlength="40" value="{{ tender.bid_number }}" placeholder="например, 127 или ZK-420728"></label>
-      <label>Сумма нашей заявки, ₽ <input type="text" name="bid_price" inputmode="decimal" value="{{ tender.bid_price|default_if_none:'' }}" placeholder="1 070 000,00"></label>
-      <button type="submit" class="button-secondary">Сохранить</button>
-      <small>По номеру или сумме система найдёт нас в протоколе и сама поставит «Выигран» или «Проигран».</small>
-    </form>
-    {% endif %}
-
-    <div class="tender-outcome__actions">
-      <form method="post" action="{% url 'tender_selection:enter_outcome' estimate.pk %}" data-tender-transition>
-        {% csrf_token %}
-        <button type="submit" class="{% if tender.outcome_status == 'pending' %}button-success{% else %}button-secondary{% endif %}">{% if protocol %}Обновить из ЕИС{% else %}Проверить протокол в ЕИС{% endif %}</button>
-      </form>
-      {% if tender.outcome_status == "pending" or tender.outcome_status == "published" %}
-      <details class="tender-outcome__manual">
-        <summary class="button-secondary">Внести вручную</summary>
-        <form method="post" action="{% url 'tender_selection:enter_outcome' estimate.pk %}" class="tender-outcome__manual-options" data-tender-transition>
-          {% csrf_token %}
-          <label>Фактическое снижение, % <input type="number" name="actual_reduction_percent" min="0" max="100" step="0.01"></label>
-          <button type="submit" name="status" value="won" class="button-secondary">Выиграли</button>
-          <button type="submit" name="status" value="lost" class="button-secondary">Проиграли</button>
-        </form>
-      </details>
-      {% endif %}
-    </div>
-    {% endif %}
-  </details>
-  {% endif %}
-
-  <details data-card-refresh="documents" class="panel panel--separated">
+    <div class="ts-tab-panel" id="ts-panel-documents" role="tabpanel" aria-labelledby="ts-tab-documents" tabindex="0" hidden>
+  <details data-card-refresh="documents" class="panel panel--separated" open>
     <summary class="panel-header"><h2 class="panel-title">Документы{% if card.documents %} <small class="ts-count">{{ card.documents|length }}</small>{% endif %}</h2></summary>
     {% if card.documents %}
     <ul class="ts-docs">
@@ -409,7 +224,41 @@
       {% endfor %}
     </ul>
   </section>
+  {% endif %}    </div>
+    <div class="ts-tab-panel" id="ts-panel-analysis" role="tabpanel" aria-labelledby="ts-tab-analysis" tabindex="0" hidden>
+      {% if not strategy and request.user.is_superuser %}<div class="ts-analysis-toolbar">{% include "tender_selection/_analytics_settings_link.html" %}</div>{% endif %}
+      <div class="ts-analysis-strategy-group">
+        {% include "tender_selection/_participation_strategy.html" %}
+  {% if price_stats %}
+    {% include "tender_selection/_market_forecast.html" %}
+  {% elif price_stats_diag %}
+  <details class="disclosure ts-market-empty">
+    <summary><span class="ts-analysis-section-title"><svg class="ts-analysis-section-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16M7 14l5-5 4 4 4-6"/></svg>Рыночный прогноз</span><span class="ts-sub ts-analysis-market-value">{{ price_stats_diag.count }} / {{ price_stats_diag.min_samples }} аналогов</span></summary>
+    <p class="ts-sub">Недостаточно похожих закупок для прогноза.</p>
+  </details>
   {% endif %}
+
+
+      </div>
+  {% if not is_fz223 %}
+  <details class="disclosure ts-risk-panel">
+    <summary class="panel-header"><span class="ts-analysis-section-title"><svg class="ts-analysis-section-icon ts-analysis-section-icon--risk" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg>Оценка рисков</span><span class="ts-stage-summary" data-card-refresh="risk-summary">{% include "tender_selection/_risk_tab_badge.html" %}</span></summary>
+    {% if not card %}
+    <p class="ts-warn">Нет данных извещения — оценить риски пока нечем.</p>
+    {% else %}
+    <div data-card-refresh="risk" id="ts-risk-block">
+      {% include "tender_selection/_risk_block.html" %}
+    </div>
+    {% endif %}
+  </details>
+  {% endif %}
+
+    </div>
+    <div class="ts-tab-panel" id="ts-panel-results" role="tabpanel" aria-labelledby="ts-tab-results" tabindex="0" hidden>
+      {% include "tender_selection/_results_workspace.html" %}
+    </div>
+  </section>
+
 </div>
 
 <div class="modal-overlay ts-document-viewer" id="ts-doc-modal">
@@ -488,16 +337,16 @@
   .tender-auction-guide th { font-weight:600; }
   .tender-auction-guide td:nth-child(2) { font-weight:700; white-space:nowrap; }
   .tender-auction-guide td:last-child { color:var(--ink-3); white-space:nowrap; }
-  .ts-detail > details.panel > summary.panel-header { cursor: pointer; list-style: none; }
-  .ts-detail > details.panel > summary.panel-header::-webkit-details-marker { display: none; }
-  .ts-detail > details.panel > summary.panel-header { margin-bottom: 0; }
-  .ts-detail > details.panel[open] > summary.panel-header { margin-bottom: 18px; }
-  .ts-detail > details.panel > summary.panel-header .panel-title { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; }
-  .ts-detail > details.panel > summary.panel-header .panel-title::before { content: ""; width: 12px; height: 12px; flex: 0 0 12px; background: var(--ink-3); transform: rotate(-90deg); transition: transform .15s ease;
+  .ts-detail .ts-tab-panel > details.panel > summary.panel-header { cursor: pointer; list-style: none; }
+  .ts-detail .ts-tab-panel > details.panel > summary.panel-header::-webkit-details-marker { display: none; }
+  .ts-detail .ts-tab-panel > details.panel > summary.panel-header { margin-bottom: 0; }
+  .ts-detail .ts-tab-panel > details.panel[open] > summary.panel-header { margin-bottom: 18px; }
+  .ts-detail .ts-tab-panel > details.panel > summary.panel-header .panel-title { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; }
+  .ts-detail .ts-tab-panel > details.panel > summary.panel-header .panel-title::before { content: ""; width: 12px; height: 12px; flex: 0 0 12px; background: var(--ink-3); transform: rotate(-90deg); transition: transform .15s ease;
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat;
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat; }
-  .ts-detail > details.panel[open] > summary.panel-header .panel-title::before { transform: none; }
-  .ts-detail > .panel + .panel, .ts-detail > details.panel { margin-top: 14px; }
+  .ts-detail .ts-tab-panel > details.panel[open] > summary.panel-header .panel-title::before { transform: none; }
+  .ts-detail > .panel + .panel, .ts-detail .ts-tab-panel > details.panel { margin-top: 14px; }
   .ts-detail__head { min-width: 0; flex: 1 1 auto; }
   .ts-detail__head .panel-title { font-size: 22px; font-weight: 700; line-height: 1.3; letter-spacing: -0.015em; overflow-wrap: anywhere; }
   .ts-detail__head .ts-row__meta { margin-top: 8px; }
@@ -546,7 +395,27 @@
   .ts-item-tz, .ts-item-completeness, .ts-item-audit { margin-top: 8px; }
   .ts-item-audit p { margin: 6px 0; }
   .ts-document-proposal > summary { cursor: pointer; padding: 8px 0; }
+  .ts-notice-links { display:flex; flex-wrap:wrap; gap:.6rem; margin:.35rem 0 .5rem; }
+  .ts-notice-links .ts-linkchip { align-items:center; line-height:1.4; white-space:nowrap; }
+  .ts-processing-steps { display:flex; flex-wrap:wrap; gap:.25rem .5rem; list-style:none; padding:0; margin:.5rem 0 .35rem; }
+  .ts-processing-step { display:flex; align-items:center; gap:.25rem; color:var(--ink-3); font-size:10px; white-space:nowrap; }
+  .ts-processing-step__marker { display:inline-flex; align-items:center; justify-content:center; width:1.2em; height:1.2em; border:1px solid currentColor; border-radius:50%; flex-shrink:0; }
+  .ts-processing-step[data-state="complete"] { color:var(--ink-2); }
+  .ts-processing-step[data-state="running"] { color:var(--accent, #1769aa); font-weight:600; }
+  .ts-processing-step[data-state="warning"], .ts-processing-step[data-state="failed"] { color:#a66b00; }
+  .ts-refresh-progress { display:block; font-size:12px; color:var(--ink-3); }
+  .ts-refresh-actions { position:relative; display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
+  .ts-specification { position:static; display:inline-block; font-size:12px; }
+  .ts-specification > summary { display:flex; align-items:center; gap:.4em; cursor:pointer; list-style:none; }
+  .ts-specification > summary::-webkit-details-marker { display:none; }
+  .ts-specification__dot { display:inline-block; width:.6em; height:.6em; border-radius:50%; background:var(--ink-3); }
+  .ts-specification[data-specification-state="partial"] .ts-specification__dot { background:#c58a16; }
+  .ts-specification[data-specification-state="checked"] .ts-specification__dot { background:var(--accent); }
+  .ts-specification__details { position:absolute; top:100%; left:0; z-index:3; width:max-content; max-width:100%; box-sizing:border-box; margin-top:.4rem; padding:.6rem .9rem; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); box-shadow:var(--shadow-pop); }
+  .ts-specification__details ul { margin:0; padding-left:1rem; }
+  .ts-review-value { color: var(--ink); }
   .ts-fact-added { color: #1769aa; }
+  .ts-items .ts-fact-added, .ts-item-group > summary .ts-fact-added { color: inherit; }
   .ts-fact-omitted { color: var(--negative-ink); }
   .ts-chars { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--ink-2); }
   .ts-document-proposals { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--tint-neutral); }
@@ -565,28 +434,204 @@
   .ts-extra-q, .ts-extra-a { margin: 6px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ts-extra-a { color: var(--ink); }
   .ts-extra-links { margin-top: 6px; }
+
+
+  #ts-panel-results { width:100%; max-width:74rem; margin-inline:auto; box-sizing:border-box; padding-inline:clamp(0px,2vw,24px); }
+  .ts-results-main,.ts-results-section { min-width:0; padding:14px 0; }
+  .ts-results-section { border-top:1px solid var(--separator); }
+  .ts-results-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; margin-bottom:10px; }
+  .ts-results-head h2,.ts-results-head h3,.ts-results-section h3 { margin:0; font-size:15px; font-weight:600; }
+  .ts-results-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:10px 0; }
+  .ts-results-metrics strong { display:block; margin-top:4px; font-size:clamp(15px,2vw,22px); overflow-wrap:anywhere; }
+  .ts-results-section > summary { display:flex; justify-content:space-between; gap:8px; align-items:center; font-weight:600; }
+  .ts-results-section > summary > :last-child { margin-left:auto; }
+  .ts-result-forecast-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,15rem); gap:24px; align-items:center; padding:8px 0; }
+  .ts-result-forecast-row { display:grid; grid-template-columns:minmax(6rem,auto) minmax(0,1fr) 4rem; gap:8px; align-items:center; margin:10px 0; font-size:13px; }
+  .ts-result-forecast-track { display:block; height:12px; background:var(--tint-neutral); border-radius:3px; overflow:hidden; }
+  .ts-result-forecast-track i { display:block; height:100%; background:#7b9fc0; border-radius:3px; }
+  .ts-result-forecast-track .ts-result-forecast--plan { background:var(--ink-3); }
+  .ts-result-forecast-track .ts-result-forecast--actual { background:var(--positive-chart); }
+  @media(max-width:800px) { .ts-result-forecast-layout { grid-template-columns:minmax(0,1fr); gap:12px; } }
+  .ts-result-economy th:not(:first-child),.ts-result-economy td:not(:first-child) { text-align:right; }
+  .ts-result-economy td:nth-child(2) { color:var(--ink-2); }
+  #ts-panel-results .tender-saved-bid { border:0; border-radius:0; background:transparent; padding:0; margin:0; }
+  .ts-results-comment { display:flex; align-items:flex-end; gap:8px; margin-top:10px; }
+  .ts-results-comment textarea { flex:1; min-width:0; resize:vertical; }
+  .ts-results-close { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:10px; }
+  @media(max-width:640px) { .ts-results-metrics { gap:7px; } .ts-results-comment { flex-direction:column; align-items:stretch; } }
+  #ts-panel-analysis { width:100%; max-width:74rem; margin-inline:auto; box-sizing:border-box; padding-inline:clamp(0px,2vw,24px); }
+  #ts-panel-analysis .ts-strategy { background:transparent; border:0; box-shadow:none; border-radius:0; padding:0; }
+  #ts-panel-analysis .ts-strategy > .panel-header { padding:0; margin:0 0 16px; border:0; }
+  #ts-panel-analysis :is(.ts-forecast-panel,.ts-market-empty,.ts-risk-panel) { border:0; border-top:1px solid var(--separator); border-radius:0; background:transparent; box-shadow:none; padding:0; margin:0; }
+  #ts-panel-analysis :is(.ts-forecast-panel,.ts-market-empty,.ts-risk-panel) > summary { padding:16px 0; font-size:15px; font-weight:600; display:flex; align-items:center; gap:10px; justify-content:space-between; }
+  #ts-panel-analysis :is(.ts-forecast-panel,.ts-market-empty,.ts-risk-panel) > summary > :last-child:not(:first-child) { margin-left:auto; }
+  #ts-panel-analysis .ts-risk-panel > [data-card-refresh="risk"] { padding:0 0 20px; }
+  #ts-panel-analysis .ts-forecast-workspace { padding-bottom:20px; }
+  .ts-analysis-toolbar { display:flex; justify-content:flex-end; margin:0 0 6px; }
+  .ts-analysis-strategy-group > .ts-strategy { border-bottom:0; margin-bottom:0; padding-bottom:6px; }
+  .ts-analysis-strategy-group > .ts-forecast-panel,.ts-analysis-strategy-group > .ts-market-empty { margin:0 0 12px; padding:10px 0; border-top:1px solid var(--separator); }
+  .ts-analysis-strategy-group .ts-forecast-workspace { max-width:none; margin:0; }
+  .ts-analysis-strategy-group > details > summary { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+  .ts-strategy-workspace { width:100%; min-width:0; }
+  .ts-analytics-settings { display:inline-grid; place-items:center; flex:none; width:36px; height:36px; border:1px solid var(--separator); border-radius:var(--radius-sm); color:var(--ink-2); background:var(--surface); }
+  .ts-analytics-settings:hover { color:var(--accent); background:var(--accent-tint); }
+  .ts-analytics-settings:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #ts-panel-analysis .ts-strategy > .panel-header { justify-content:space-between; }
+  .ts-strategy-locked { position:relative; display:grid; isolation:isolate; overflow:hidden; min-height:18rem; border-radius:var(--radius-md); background:var(--tint-neutral); margin:12px 0 16px; }
+  .ts-strategy-ghost { grid-area:1/1; padding:clamp(14px,2.5vw,28px); filter:blur(5px); opacity:.64; pointer-events:none; user-select:none; min-width:0; }
+  .ts-strategy-ghost .ts-strategy-scenario { border-bottom:0; }
+  .ts-strategy-ghost-thumb { position:absolute; top:0; left:38%; width:18px; height:18px; border:2px solid var(--ink); background:var(--surface); border-radius:50%; }
+  .ts-strategy-notice { grid-area:1/1; z-index:1; align-self:center; justify-self:center; box-sizing:border-box; width:min(27rem,calc(100% - 24px)); margin:16px 0; padding:clamp(16px,3vw,26px); display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; border:1px solid var(--glass-edge); border-radius:var(--radius-lg); background:var(--surface-glass); backdrop-filter:blur(18px); box-shadow:0 7px 26px rgba(0,0,0,.08); }
+  .ts-strategy-notice-icon { display:grid; place-items:center; width:46px; height:46px; border-radius:var(--radius-md); background:var(--tint-positive); color:var(--positive-ink); }
+  .ts-strategy-notice h3 { margin:0; font-size:19px; font-weight:650; line-height:1.3; }
+  .ts-strategy-notice p { margin:0; font-size:13px; color:var(--ink-2); line-height:1.55; }
+  .ts-strategy-notice .button-success { gap:8px; box-shadow:none; }
+  .ts-strategy-notice .button-success:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .ts-strategy-notice .ts-stats-details { align-self:stretch; text-align:left; margin:0; }
+  .ts-strategy-cost-progress { display:grid; justify-items:center; gap:6px; color:var(--ink-2); font-size:11px; }
+  .ts-strategy-cost-progress progress { appearance:none; width:100px; height:5px; border:0; border-radius:4px; background:var(--border-positive); color:var(--accent); overflow:hidden; }
+  .ts-strategy-cost-progress progress::-webkit-progress-bar { background:var(--border-positive); }
+  .ts-strategy-cost-progress progress::-webkit-progress-value { background:var(--accent); }
+  .ts-strategy-cost-progress progress::-moz-progress-bar { background:var(--accent); }
+  .ts-analysis-section-title { display:inline-flex; align-items:center; gap:8px; min-width:0; }
+  .ts-analysis-section-icon { flex:none; color:var(--info-ink); }
+  .ts-analysis-section-icon--risk { color:var(--ink-2); }
+  .ts-analysis-market-value { color:var(--info-ink); font-weight:600; }
+  .ts-analysis-market-value strong { font-size:17px; color:var(--info-ink); margin-inline-start:7px; }
+  .ts-strategy-notice .button-success:hover { background:var(--accent-fill-hover); }
+  #ts-panel-analysis .ts-forecast-panel > summary > .ts-sub { color:var(--ink-2); }
+  #ts-panel-analysis .ts-forecast-panel .ts-forecast-metrics > div:first-child strong { color:var(--info-ink); }
+  #ts-panel-analysis .ts-risk-panel .ts-tab-badge--warning { background:var(--tint-warning); }
+  #ts-panel-analysis .ts-risk-panel .ts-tab-badge--positive { background:var(--tint-positive); }
+  #ts-panel-analysis .ts-risk-panel .ts-tab-badge--negative { background:var(--tint-negative); }
+  @media(max-width:640px) { .ts-strategy-locked { min-height:17rem; } .ts-strategy-notice { padding:16px; gap:8px; } .ts-strategy-notice h3 { font-size:17px; } }
+  .ts-finance-cell.is-provisional b { color:var(--ink-2); font-weight:500; }
+  .ts-finance-cell.is-provisional small { color:var(--ink-3); }
+  .ts-strategy-headline,.ts-strategy-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:6px 0 10px; }
+  .ts-strategy-headline strong,.ts-strategy-metrics strong { display:block; font-size:clamp(15px,2vw,22px); line-height:1.25; margin-top:3px; overflow-wrap:anywhere; }
+  .ts-strategy-headline .ts-strategy-empty { color:var(--ink-3); font-size:14px; font-weight:500; }
+  .ts-strategy-message { font-size:13px; margin:4px 0 8px; }
+  .ts-strategy-market { fill:#729ac0; opacity:.42; }
+  .ts-strategy-zone--good { fill:var(--positive-chart); background:var(--positive-chart); }
+  .ts-strategy-zone--thin { fill:#d6a343; background:#d6a343; }
+  .ts-strategy-zone--below { fill:#d48a80; background:#d48a80; }
+  .ts-strategy-zone--loss { fill:#a94444; background:#a94444; }
+  .ts-strategy-plan { stroke:var(--ink); stroke-dasharray:3 2; stroke-width:1.5; }
+  .ts-strategy-marker { stroke:var(--ink); stroke-width:2; }
+  .ts-strategy-scale { min-width:0; margin:6px 0; padding-inline:8px; }
+  .ts-strategy-scale-label { display:flex; justify-content:space-between; gap:8px; color:var(--ink-2); font-size:12px; }
+  .ts-strategy-market-track { display:block; width:100%; height:16px; margin:2px 0 5px; }
+  .ts-strategy-track { position:relative; height:18px; margin:4px 0 0; }
+  .ts-strategy-financial-track { display:block; width:100%; height:18px; border-radius:5px; overflow:hidden; }
+  .ts-strategy-track input[data-strategy-slider] { position:absolute; z-index:1; left:-8px; top:-9px; box-sizing:border-box; width:calc(100% + 16px); max-width:none; height:36px; min-height:0; margin:0; padding:0; border:0; background:transparent; box-shadow:none; appearance:none; -webkit-appearance:none; cursor:ew-resize; }
+  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-runnable-track { height:18px; background:transparent; border:0; }
+  .ts-strategy-track input[data-strategy-slider]::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:18px; height:18px; border:2px solid var(--ink); border-radius:50%; background:var(--surface); box-shadow:0 1px 3px #0002; margin:0; }
+  .ts-strategy-track input[data-strategy-slider]::-moz-range-track { height:18px; background:transparent; border:0; }
+  .ts-strategy-track input[data-strategy-slider]::-moz-range-thumb { box-sizing:border-box; width:18px; height:18px; border:2px solid var(--ink); border-radius:50%; background:var(--surface); }
+  .ts-strategy-track input[data-strategy-slider]:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:5px; }
+  .ts-strategy-track input[data-strategy-slider]:disabled { cursor:not-allowed; opacity:.5; }
+  .ts-strategy-ticks { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); font-size:11px; color:var(--ink-3); font-variant-numeric:tabular-nums; margin-top:2px; }
+  .ts-strategy-ticks span { position:relative; width:max-content; transform:translateX(-50%); left:calc(var(--i,0)*20%); }
+  .ts-strategy-ticks span:nth-child(1) { left:0; transform:none; }
+  .ts-strategy-ticks span:nth-child(2) { left:20%; }
+  .ts-strategy-ticks span:nth-child(3) { left:40%; }
+  .ts-strategy-ticks span:nth-child(4) { left:60%; }
+  .ts-strategy-ticks span:nth-child(5) { left:80%; }
+  .ts-strategy-ticks span:nth-child(6) { justify-self:end; left:0; transform:none; }
+  .ts-strategy-legend { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:center; margin:12px 0; }
+  .ts-strategy-legend b { color:var(--ink-2); font-weight:600; }
+  .ts-strategy-legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
+  .ts-strategy-coverage { margin:4px 0; }
+  .ts-strategy-scenario { border-top:1px solid var(--separator); padding:12px 0; margin-top:12px; border-bottom:1px solid var(--separator); }
+  .ts-strategy-scenario-head,.ts-strategy-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .ts-strategy-input-label { display:flex; align-items:center; gap:6px; }
+  .ts-strategy-input-label .ts-economy__field input { width:6ch; font-variant-numeric:tabular-nums; }
+  .ts-strategy-actions { justify-content:flex-end; }
+  .ts-strategy-scenario [data-strategy-status] { margin:4px 0 0; }
+  .ts-strategy-roi--good { color:var(--positive-ink); }.ts-strategy-roi--thin { color:var(--warning-ink); }.ts-strategy-roi--below,.ts-strategy-roi--loss { color:var(--negative-ink); }
+  @media(max-width:640px) { .ts-strategy-headline,.ts-strategy-metrics { gap:7px; } .ts-strategy-headline .ts-sub,.ts-strategy-metrics .ts-sub { font-size:11px; } .ts-strategy-legend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 8px; } }
+  .ts-forecast-workspace { max-width:64rem; margin-inline:auto; }
+  .ts-forecast-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:8px 0; }
+  .ts-forecast-metrics strong { display:block; font-size:clamp(18px,3vw,26px); margin-top:3px; }
+  .ts-forecast-context { margin:2px 0 12px; }
+  .ts-forecast-picker { border:0; padding:0; margin:0 0 10px; min-width:0; display:flex; flex-wrap:wrap; gap:4px; }
+  .ts-forecast-sr,.ts-forecast-choice { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .ts-forecast-choice + label { cursor:pointer; padding:7px 10px; font-size:13px; border-radius:6px; color:var(--ink-2); }
+  .ts-forecast-choice:checked + label { background:var(--tint-cool); color:var(--accent-strong); font-weight:600; }
+  .ts-forecast-choice:focus-visible + label { outline:2px solid var(--accent-strong); outline-offset:2px; }
+  .ts-forecast-charts { flex-basis:100%; min-width:0; padding-top:6px; }
+  .ts-forecast-charts > div { display:none; }
+  #ts-forecast-dist:checked ~ .ts-forecast-charts [data-market-chart="distribution"],#ts-forecast-price:checked ~ .ts-forecast-charts [data-market-chart="price"],#ts-forecast-participants:checked ~ .ts-forecast-charts [data-market-chart="participants"] { display:block; }
+  .ts-forecast-chart-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,15rem); gap:clamp(12px,3vw,28px); align-items:center; }
+  .ts-forecast-chart-layout > div { min-width:0; }
+  .ts-forecast-hint { border-inline-start:2px solid var(--separator); padding:4px 0 4px 16px; color:var(--ink-2); font-size:13px; line-height:1.6; }
+  .ts-forecast-hint strong { display:block; color:var(--ink); margin-bottom:6px; }
+  .ts-forecast-hint p { margin:0 0 6px; }
+  @media(max-width:800px) { .ts-forecast-chart-layout { grid-template-columns:minmax(0,1fr); gap:12px; } }
+  .ts-forecast-svg { width:100%; max-width:46rem; display:block; overflow:visible; margin:0 auto; color:var(--ink-2); }
+  .ts-forecast-svg text { fill:currentColor; font-size:12px; }
+  .ts-forecast-svg .ts-forecast-small { font-size:10px; }
+  .ts-forecast-gridline { stroke:currentColor; opacity:.15; }
+  .ts-forecast-axis { stroke:currentColor; opacity:.5; }
+  .ts-forecast-bar,.ts-forecast-point { fill:#7b9fc0; }
+  .ts-forecast-point--customer { fill:#356da0; stroke:var(--ink); stroke-width:1; }
+  .ts-forecast-median { stroke:#5487b6; stroke-width:1.8; stroke-dasharray:4 3; }
+  .ts-forecast-current { stroke:var(--warning-ink); stroke-width:1.8; stroke-dasharray:4 3; }
+  .ts-forecast-legend { display:flex; flex-wrap:wrap; gap:5px 14px; }
+  .ts-forecast-dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#7b9fc0; margin-right:5px; }
+  .ts-forecast-dot--customer { background:#356da0; border:1px solid var(--ink); }
+  .ts-forecast-current-label { color:var(--warning-ink); }
+  .ts-forecast-panel[open] > .panel-header .ts-stage-summary { display:none; }
+  @media(max-width:640px) { .ts-forecast-metrics { gap:7px; } .ts-forecast-choice + label { padding:6px; font-size:12px; } }
   .ts-stats-lead { margin: 0 0 8px; font-size: 14px; line-height: 1.55; }
   .ts-stats-suggest { margin: 0 0 12px; font-size: 13px; color: var(--ink-2); }
   .ts-stats-details { margin: 8px 0; }
-  .ts-stats-details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
   .ts-stats-table { font-size: 12px; margin-top: 10px; }
   .ts-stats-table td { vertical-align: top; }
-  .ts-risk-table { font-size: 13px; }
-  .ts-risk-table th { text-align: left; color: var(--ink-3); font-weight: 600; white-space: nowrap; padding-right: 16px; width: 190px; vertical-align: top; }
-  .ts-risk-table td { vertical-align: top; }
-  .ts-risk-narrative { margin: 14px 0 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
-  .ts-risk-level { margin: 4px 0 8px; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
-  .ts-risk-level--low { background: var(--tint-positive); color: var(--positive-ink); }
-  .ts-risk-level--medium { background: var(--tint-warning); color: var(--warning-ink); }
-  .ts-risk-level--high { background: var(--tint-negative); color: var(--negative-ink); }
-  .ts-risk-level--unknown { background: var(--surface-muted); color: var(--ink-2); }
-  .ts-risk-factors { margin: 12px 0; font-size: 13px; }
-  .ts-risk-factors ul { margin: 6px 0 0; padding-left: 20px; }
-  .ts-risk-factor { margin: 4px 0; }
-  .ts-risk-factor--medium { color: var(--warning-ink); }
-  .ts-risk-factor--high { color: var(--negative-ink); font-weight: 600; }
-  @media (max-width: 640px) { .ts-dl > div { grid-template-columns: 1fr; gap: 2px; } .ts-risk-table th { white-space: normal; width: auto; } .ts-stage-summary { margin-left:22px; justify-content:flex-start; text-align:left; } .tender-saved-bid { align-items:flex-start; } }
+  .ts-risk-workspace { width:100%; min-width:0; margin:0; }
+  .ts-risk-overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:24px; padding:0 0 16px; margin:4px 0 8px; border-bottom:1px solid var(--separator); }
+  .ts-risk-verdict { display:block; font-size:20px; line-height:1.35; margin-top:3px; }
+  .ts-risk-ink--high { color:var(--negative-ink); }
+  .ts-risk-ink--medium { color:var(--warning-ink); }
+  .ts-risk-ink--low { color:var(--positive-ink); }
+  .ts-risk-ink--unknown { color:var(--ink-2); }
+  .ts-risk-scale { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; text-align:center; font-size:11px; color:var(--ink-3); }
+  .ts-risk-scale span::before { content:""; display:block; height:5px; border-radius:5px; margin-bottom:5px; background:var(--tint-neutral); border:1px solid var(--separator); }
+  .ts-risk-scale--low { color:var(--positive-ink); font-weight:700; }
+  .ts-risk-scale--medium { color:var(--warning-ink); font-weight:700; }
+  .ts-risk-scale--high { color:var(--negative-ink); font-weight:700; }
+  .ts-risk-scale span[aria-current="true"]::before { background:currentColor; border-color:currentColor; }
+  .ts-risk-attention { display:grid; gap:7px; padding:6px 0 9px; font-size:13px; }
+  .ts-risk-attention-row { display:flex; align-items:flex-start; gap:9px; overflow-wrap:anywhere; }
+  .ts-risk-chip { display:inline-flex; flex:none; align-items:center; justify-content:center; font-size:11px; font-weight:600; line-height:1.4; padding:3px 8px; border-radius:999px; white-space:nowrap; background:var(--tint-neutral); color:var(--ink-2); }
+  .ts-risk-chip--high { color:var(--negative-ink); background:var(--tint-negative); }
+  .ts-risk-chip--medium { color:var(--warning-ink); background:var(--tint-warning); }
+  .ts-risk-chip--low { color:var(--positive-ink); background:var(--tint-positive); }
+  .ts-risk-rows { border-top:1px solid var(--separator); }
+  .ts-risk-row { border-bottom:1px solid var(--separator); }
+  .ts-risk-row-head { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) auto 12px; gap:10px; align-items:center; padding:8px 3px; cursor:pointer; list-style:none; font-size:13px; }
+  .ts-risk-row-head::-webkit-details-marker { display:none; }
+  .ts-risk-row-head:hover { background:var(--surface-muted); }
+  .ts-risk-row-head:focus-visible { outline:2px solid var(--accent-strong); outline-offset:2px; }
+  .ts-risk-fact { color:var(--ink-2); overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+  .ts-risk-chevron { color:var(--ink-3); font-size:20px; line-height:1; }
+  .ts-risk-row[open] > summary .ts-risk-chevron { transform:rotate(90deg); }
+  .ts-risk-detail { padding:10px 14px; margin:0 0 10px; border-radius:8px; background:var(--surface-muted); font-size:13px; overflow-wrap:anywhere; }
+  .ts-risk-detail dl { margin:0; display:grid; gap:8px; }
+  .ts-risk-detail dt { color:var(--ink-3); font-size:12px; }
+  .ts-risk-detail dd { margin:2px 0 0; white-space:pre-wrap; }
+  .ts-risk-conclusion { padding:12px 0; border-bottom:1px solid var(--separator); font-size:13px; }
+  .ts-risk-narrative { margin:8px 0; font-size:13px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ts-risk-footer { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin:12px 0 0; flex-wrap:wrap; }
+  .ts-risk-panel[open] > .panel-header [data-card-refresh="risk-summary"] { display:none; }
+  @media(max-width:640px) { .ts-risk-overview { grid-template-columns:1fr; gap:10px; } .ts-risk-row-head { grid-template-columns:minmax(0,1fr) auto 12px; gap:5px 8px; } .ts-risk-fact { grid-column:1/-1; grid-row:2; } .ts-risk-chip { grid-column:2; grid-row:1; } .ts-risk-chevron { grid-column:3; grid-row:1; } .ts-dl > div { grid-template-columns:1fr; gap:2px; } .ts-stage-summary { margin-left:22px; justify-content:flex-start; text-align:left; } .tender-saved-bid { align-items:flex-start; } }
 </style>
+<script src="{% static 'tender_selection/tabs.js' %}?v=20261203-analysis" defer></script>
+<script src="{% static 'tender_selection/product-editing.js' %}?v=20261201-economy-1" defer></script>
+<script src="{% static 'tender_selection/economy.js' %}?v=20261202-results-1" defer></script>
+<script src="{% static 'tender_selection/participation-strategy.js' %}?v=20261202-5" defer></script>
+<script src="{% static 'tender_selection/products.js' %}?v=20261119-route-blocks" defer></script>
+{# Working routes are rendered by the server; do not mount the legacy estimate editor. #}
 <script>
   if (["#tender-items", "#analysis-status"].includes(window.location.hash)) {
     const items = document.querySelector(window.location.hash);
@@ -777,25 +822,5 @@
 
   })();
 
-  (function () {
-    var block = document.getElementById("ts-risk-block");
-    if (!block) return;
-    var baseUrl = block.dataset.riskUrl;
-
-    function render(url) {
-      block.innerHTML = '<p class="ts-doc-loading">Читаю документы закупки и оцениваю риски…</p>';
-      fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } })
-        .then(function (r) { return r.json(); })
-        .then(function (data) { block.innerHTML = data.html; })
-        .catch(function () {
-          block.innerHTML = '<p class="ts-sub">Не удалось загрузить оценку рисков. <button type="button" class="ts-doc-link" data-risk-refresh>Попробовать ещё раз</button></p>';
-        });
-    }
-
-    block.addEventListener("click", function (e) {
-      if (e.target.closest("[data-risk-refresh]")) render(baseUrl + "?refresh=1");
-    });
-    if (block.querySelector("[data-risk-autostart]")) render(baseUrl);
-  })();
 </script>
 {% endblock %}

@@ -35,26 +35,28 @@
   --tint-cool:     light-dark(#eceff3, #2c2d31);
   --tint-info:     light-dark(#eef4fb, #1e2733);
   --tint-warm:     light-dark(#faf6ef, #2b2822);
-  --tint-positive: light-dark(#e8f5ed, rgba(48, 209, 88, 0.13));
+  --tint-positive: light-dark(#eaf6ee, rgba(102, 198, 137, 0.13));
   --tint-warning:  light-dark(#fff4dc, rgba(232, 168, 62, 0.15));
   --tint-negative: light-dark(#fdeaea, rgba(255, 105, 97, 0.14));
   --border:          light-dark(#e5e7eb, #38383c);
-  --border-positive: light-dark(#bfdcca, rgba(48, 209, 88, 0.32));
+  --border-positive: light-dark(#bde1c8, rgba(102, 198, 137, 0.32));
   --border-warning:  light-dark(#ead5a4, rgba(232, 168, 62, 0.40));
   --border-negative: light-dark(#f0a7a7, rgba(255, 105, 97, 0.42));
 
-  --positive-ink:        light-dark(#176b3a, #49d06b);
-  --positive-ink-strong: light-dark(#0f6734, #5cdd7d);
+  --positive-ink:        light-dark(#16763d, #83d69d);
+  --positive-ink-strong: light-dark(#146635, #a2e3b4);
   --warning-ink:         light-dark(#8a5a00, #e0a33a);
   --negative-ink:        light-dark(#b91c1c, #ff6b60);
   --info-ink:            light-dark(#2f5da8, #8fb4ff);
 
-  /* ---- accent (iOS system green) ---- */
-  --accent:        light-dark(#34c759, #30d158);
-  --accent-fill:   light-dark(#34c759, #279c46); /* solid-button green: keeps white text legible on dark */
-  --accent-strong: light-dark(#248a3d, #34c759);
-  --accent-tint:   light-dark(#eafaef, rgba(48, 209, 88, 0.16));
-  --accent-ring:   light-dark(rgba(52, 199, 89, 0.32), rgba(48, 209, 88, 0.40));
+  /* ---- accent: fresh green; solid fill preserves white-text contrast ---- */
+  --accent:        light-dark(#218b4b, #66c689);
+  --accent-fill:   #21864b;
+  --accent-strong: light-dark(#16763d, #a2e3b4);
+  --accent-fill-hover: #16763d;
+  --accent-tint:   light-dark(#eaf6ee, rgba(102, 198, 137, 0.16));
+  --accent-ring:   light-dark(rgba(33, 139, 75, 0.25), rgba(102, 198, 137, 0.36));
+  --positive-chart: light-dark(#4bb577, #66c689);
 
   /* ---- elevation (single set; dark leans on borders, not shadow) ---- */
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.05), 0 18px 40px -14px rgba(0, 0, 0, 0.18);
@@ -410,6 +412,20 @@ h1 {
 
 /* ---------- buttons ---------- */
 
+/* Low-specificity default for every button, including new unclassified controls.
+   Explicit variants and specialised controls override this baseline. */
+:where(button, input[type=button], input[type=submit], input[type=reset]) {
+  appearance: none; box-sizing: border-box; min-height: 34px;
+  padding: 7px 14px; border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--ink);
+  font: inherit; font-size: 13px; font-weight: 600; line-height: 1.35;
+  cursor: pointer; transition: background .15s ease, border-color .15s ease;
+}
+:where(button, input[type=button], input[type=submit], input[type=reset]):where(:hover:not(:disabled)) { background: var(--surface-2); }
+:where(button, input[type=button], input[type=submit], input[type=reset]):where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+:where(button, input[type=button], input[type=submit], input[type=reset]):where(:disabled) { opacity: .5; cursor: not-allowed; }
+
+
 .button-secondary,
 .button-success {
   display: inline-flex;
@@ -434,7 +450,7 @@ h1 {
 }
 
 .button-success {
-  border: 1px solid var(--accent-strong);
+  border: 1px solid var(--accent-fill-hover);
   background: var(--accent-fill);
   color: #fff;
   box-shadow: 0 6px 16px -4px var(--accent-ring);
@@ -2488,3 +2504,29 @@ body.workspace-embedded .provider-detail-page__card { display:grid; min-height:c
 @media (prefers-reduced-motion:reduce) { .ts-refresh-progress [data-analysis-code="PROCESSING"]::before, .ts-item-route[data-route-state="building"]::before { animation:none; } }
 
 .tender-requirements-drawer .modal-close { min-width:44px; min-height:44px; flex:none; }
+
+/* Tender number remains selectable and is also a touch/keyboard copy button. */
+.copy-notice { appearance:none; border:0; background:transparent; color:inherit; font:inherit; padding:.35em .15em; cursor:pointer; touch-action:manipulation; }
+.copy-notice { text-decoration:underline dotted; text-underline-offset:.2em; }
+.copy-notice:hover { text-decoration-style:solid; }
+.copy-notice--plain { text-decoration-line:none; }
+.copy-notice:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+
+/* Shared disclosure defaults; specialised summaries retain their existing layouts. */
+:where(details:not([class]),details.disclosure) > summary {
+  display:flex; align-items:center; gap:8px; cursor:pointer; list-style:none;
+  font-size:12px; font-weight:500; line-height:1.5; color:var(--ink-2);
+  padding:5px 0; width:fit-content; max-width:100%;
+}
+:where(details:not([class]),details.disclosure) > summary::-webkit-details-marker { display:none; }
+:where(details:not([class]),details.disclosure) > summary::marker { content:""; }
+:where(details:not([class]),details.disclosure) > summary::before {
+  content:""; display:inline-block; flex:0 0 6px; width:6px; height:6px;
+  box-sizing:border-box; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor;
+  transform:rotate(-45deg); margin:0 3px; transition:transform .15s ease;
+}
+:where(details:not([class]),details.disclosure)[open] > summary::before { transform:rotate(45deg); }
+:where(details:not([class]),details.disclosure)[open] > summary { margin-bottom:10px; }
+:where(details:not([class]),details.disclosure) > summary:hover { color:var(--ink); }
+:where(details:not([class]),details.disclosure) > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
+@media(prefers-reduced-motion:reduce) { :where(details:not([class]),details.disclosure) > summary::before { transition:none; } }

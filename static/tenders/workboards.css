@@ -1,0 +1,109 @@
+/* Board-specific layout only. Shared navigation, buttons, fields and kanban live in core/index.css and tender_selection/tenders.css. */
+.wb-board-navigation { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 12px; flex-wrap:wrap; }
+.workboards-switcher { display:flex; gap:18px; align-items:center; flex-wrap:wrap; min-width:0; }
+.workboards-switcher a { color:var(--ink-2); font-size:13px; font-weight:500; text-decoration:none; padding:8px 2px; border-bottom:2px solid transparent; overflow-wrap:anywhere; }
+.workboards-switcher a.is-active { color:var(--ink); font-weight:600; border-bottom-color:var(--accent); }
+.wb-add-board { margin-left:auto; }
+
+.wb-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:0 0 18px; }
+.wb-toolbar > strong { min-width:0; overflow-wrap:anywhere; }
+.wb-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.wb-dialog { box-sizing:border-box; width:min(420px,calc(100vw - 32px)); padding:24px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); color:var(--ink); box-shadow:var(--shadow-pop); }
+.wb-dialog::backdrop { background:var(--overlay-scrim); }
+.wb-dialog form { display:grid; gap:12px; margin:0; }
+.wb-dialog h2 { margin:0; font-size:18px; }
+.wb-dialog .form-control { box-sizing:border-box; width:100%; min-width:0; }
+.wb-dialog .wb-dialog-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:2px; }
+.wb-dialog .wb-dialog-actions > button { width:100%; min-height:40px; padding:8px 10px; font-size:13px; margin:0; }
+.wb-dialog .wb-import { margin-top:18px; padding-top:12px; border-top:1px solid var(--separator); }
+.wb-dialog .wb-file-field { display:grid; gap:6px; font-size:12px; color:var(--ink-2); }
+.wb-dialog input[type=file] { font-size:12px; padding:6px; }
+.wb-dialog input[type=file]::file-selector-button { border:1px solid var(--field-border); border-radius:var(--radius-sm); background:var(--surface-2); color:var(--ink); padding:6px 9px; margin-right:8px; font:inherit; cursor:pointer; }
+.wb-dialog .wb-import-actions { display:flex; justify-content:flex-end; }
+.wb-dialog .wb-import-actions button { min-height:36px; padding:6px 12px; font-size:13px; }
+@media(max-width:480px){.wb-dialog .wb-dialog-actions{grid-template-columns:1fr;}}
+
+.workboards-messages { padding:0 0 12px; color:var(--ink-2); }
+.workboards-move-form { display:flex; align-items:center; gap:8px; margin:6px 0 0; padding-top:10px; border-top:1px solid var(--separator); }
+.workboards-move-form select { flex:1; min-width:0; width:100%; }
+.workboards-move-form .button-secondary { flex:none; }
+.wb-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+
+
+
+/* Compact cards: no editing controls on the face. */
+[data-workboard] .kb-column { min-height:180px; border-radius:var(--radius-sm); }
+[data-board-card] { cursor:grab; gap:8px; }
+[data-board-card] .wb-card-open { padding-right:20px; cursor:inherit; }
+[data-board-card]:hover { border-color:var(--border-positive); }
+[data-board-card].is-dragging { opacity:.45; cursor:grabbing; }
+[data-board-column].is-drop-target { background:var(--tint-positive); outline:1px dashed var(--border-positive); outline-offset:3px; }
+.wb-card-progress { display:grid; gap:6px; margin-top:4px; font-size:11px; color:var(--ink-3); }
+.wb-card-progress > div { display:flex; justify-content:space-between; gap:8px; }
+.wb-card-progress progress { appearance:none; width:100%; height:4px; border:0; border-radius:4px; background:var(--separator); overflow:hidden; }
+.wb-card-progress progress::-webkit-progress-bar { background:var(--separator); border-radius:4px; }
+.wb-card-progress progress::-webkit-progress-value { background:var(--accent-fill); border-radius:4px; }
+.wb-card-progress progress::-moz-progress-bar { background:var(--accent-fill); border-radius:4px; }
+[data-board-move-status] { color:var(--negative-ink); font-size:13px; }
+.wb-card-delete { z-index:2; }
+@media (hover:none) { [data-board-card] .hover-action { opacity:1; pointer-events:auto; } }
+
+
+/* Approved open task layout; shared workspace and design tokens. */
+body.workspace-embedded.wb-task-body{background:var(--surface)}
+body.workspace-embedded.wb-task-body::before,body.workspace-embedded.wb-task-body::after{display:none}
+body.workspace-embedded .wb-task-page{width:100%;max-width:none;margin:0;padding:30px clamp(22px,5vw,76px) 48px;box-sizing:border-box;min-height:100vh;background:var(--surface)}
+.wb-task-inner{max-width:1180px;margin:auto}
+body:not(.workspace-embedded) .wb-task-inner{background:var(--surface);border-radius:var(--radius-lg);padding:30px}
+.wb-task-meta,.wb-task-section-head,.wb-task-title,.wb-item-description{display:flex;align-items:center;gap:10px}
+.wb-task-meta{justify-content:space-between;color:var(--ink-3);font-size:12px;margin-bottom:10px;flex-wrap:wrap}
+.wb-task-meta .workboards-move-form{border:0;margin:0;padding:0;font-size:12px}
+.wb-task-meta select{max-width:150px;min-height:32px;height:32px;padding:4px 26px 4px 8px;font-size:12px}
+.wb-task-meta .ts-quiet{font-size:12px;padding:5px 10px}
+.wb-task-title h1{margin:0;text-align:left;font-size:23px;line-height:1.35;letter-spacing:-.35px;font-weight:650;overflow-wrap:anywhere}
+.wb-task-description{margin:12px 0 22px;max-width:920px;font-size:13px;line-height:1.65;color:var(--ink-2);overflow-wrap:anywhere}
+.wb-task-progress{font-size:12px;margin:0}
+.wb-task-section-head{justify-content:space-between;margin:30px 0 6px;padding-top:22px;border-top:1px solid var(--separator)}
+.wb-task-section-head h2{font-size:17px;font-weight:650;margin:0}
+.wb-task-section-head h2 small{font-size:12px;color:var(--ink-3);font-weight:400;margin-left:5px}
+.wb-item{border-bottom:1px solid var(--separator)}
+.wb-item>summary,.wb-stage>summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer}
+.wb-item>summary::-webkit-details-marker,.wb-stage>summary::-webkit-details-marker{display:none}
+.wb-item>summary::marker,.wb-stage>summary::marker{content:""}
+.wb-item>summary{padding:16px 2px;font-size:14px;font-weight:600}
+.wb-summary-name{min-width:0;overflow-wrap:anywhere}
+.wb-item>summary small,.wb-stage>summary small{margin-left:auto;white-space:nowrap;font-size:12px;font-weight:400;color:var(--ink-3)}
+.wb-item>summary::after,.wb-stage>summary::after{content:"";width:7px;height:7px;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:rotate(-45deg);margin:0 6px 0 3px;flex:none}
+.wb-item[open]>summary::after,.wb-stage[open]>summary::after{transform:rotate(45deg)}
+.wb-item-dot{width:14px;height:14px;border:1.5px solid var(--ink-3);border-radius:50%;display:grid;place-items:center;flex:none;font-size:10px;color:var(--positive-ink);box-sizing:border-box}
+.wb-item.is-complete .wb-item-dot{background:var(--accent-fill);border-color:var(--accent-fill);color:white}
+.wb-item-body{padding:0 0 20px 25px}
+.wb-item-description{align-items:flex-start;color:var(--ink-3);font-size:13px;margin:0 0 15px}
+.wb-item-description p{margin:0;overflow-wrap:anywhere}
+.wb-item-description button{margin-left:auto}
+.wb-edit-actions,.wb-edit-actions form{display:flex;align-items:center;gap:2px;margin:0}
+.wb-item-body>.wb-edit-actions{justify-content:flex-end;margin:-3px 0 7px}
+.wb-edit-actions .wb-icon:disabled{opacity:.3;cursor:default}
+.wb-route-label{font-size:12px;font-weight:600;color:var(--ink-3);margin:0 0 8px}
+.wb-stage{background:var(--tint-positive);border:1px solid var(--border-positive);border-radius:9px}
+.wb-stage>summary{padding:10px 13px;font-size:13px;font-weight:600;color:var(--positive-ink)}
+.wb-step-num{width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--border-positive);border-radius:50%;font-size:11px;color:var(--positive-ink);flex:none}
+.wb-stage>summary small{font-size:11px;color:var(--positive-ink)}
+.wb-stage-body{padding:0 14px 12px 45px}
+.wb-route-arrow{height:19px;display:grid;place-items:center;color:var(--positive-ink)}
+.wb-task-page svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.wb-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;padding:7px 0;margin:0}
+.wb-check-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;border-top:1px solid var(--border-positive)}
+.wb-check-row .wb-check{flex:1;min-width:0}
+.wb-check-row>.wb-edit-actions{padding-top:4px}
+.wb-stage-body>.wb-edit-actions{justify-content:flex-end;margin-bottom:4px}
+.wb-task-page .wb-check-button{box-sizing:border-box;width:16px;height:16px;min-height:0;flex:none;margin:2px 0 0;padding:0;border:1px solid var(--border-positive);border-radius:4px;background:var(--surface);color:var(--ink);font-size:12px;line-height:1;display:grid;place-items:center}
+.wb-task-page .wb-check-button[aria-checked=true]{background:var(--accent-fill);border-color:var(--accent-fill);color:white}
+.wb-checked{text-decoration:line-through;color:var(--ink-3)}
+.wb-task-page .wb-icon,.wb-task-page .wb-link{border:0;background:transparent;box-shadow:none;min-height:0;padding:5px;color:var(--ink-3);flex:none}
+.wb-task-page .wb-link{font-size:12px;font-weight:500;padding:5px 0;color:var(--positive-ink)}
+.wb-route>.wb-link{margin-top:8px}
+.wb-hint{font-size:12px;color:var(--ink-3);margin:8px 0}
+.wb-task-page .wb-dialog h2{margin-bottom:12px}
+.wb-task-page summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+@media(max-width:640px){body.workspace-embedded .wb-task-page{padding:20px 16px 32px}.wb-task-title h1{font-size:19px}.wb-item-body{padding-left:10px}.wb-stage-body{padding-left:14px}.wb-task-meta .workboards-move-form{flex-wrap:wrap}}

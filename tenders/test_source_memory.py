@@ -4,7 +4,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from tender_selection.models import DocumentPreview, Tender
 from .models import TenderComputeJob, TenderSourceItem
 from .calculation_v2_pipeline import GatewayDocumentEnricher
-from .source_memory import SourceMemory, document_blocks, packets, size, validate_reading, MAX_INPUT_BYTES
+from .source_memory import SourceMemory, document_blocks, packets, size, validate_reading, resolve_reading_rows, MAX_INPUT_BYTES
 
 
 class SourceMemoryTests(SimpleTestCase):
@@ -30,6 +30,26 @@ class SourceMemoryTests(SimpleTestCase):
             validate_reading([], [block], {1})
         with self.assertRaises(ValueError):
             validate_reading([{'id': 'a', 'scope': 'item', 'source_ids': [2]}], [block], {1})
+
+    def test_reading_boundary_normalizes_supported_shapes_and_preserves_visual_evidence(self):
+        blocks = {
+            'text': {'id': 'text', 'text': 'Точный исходный текст'},
+            'image': {'id': 'image', 'text': '', 'image_index': 1},
+        }
+        rows = resolve_reading_rows([
+            {'id': 't', 'scope': 'item', 'source_id': 1},
+            {'ids': ['i'], 'scope': 'unassigned', 'source_ids': [], 'reason': 'Связь неясна',
+             'facts': [{'quote': 'Текст с изображения'}]},
+        ], {'t': 'text', 'i': 'image'}, blocks, {1})
+        self.assertEqual(rows[0]['source_ids'], [1])
+        self.assertEqual(rows[0]['facts'], [{'quote': 'Точный исходный текст'}])
+        self.assertEqual(rows[1]['facts'], [{'quote': 'Текст с изображения'}])
+
+        malformed = resolve_reading_rows([
+            {'id': 't', 'ids': ['i'], 'scope': 'global', 'source_ids': []},
+        ], {'t': 'text', 'i': 'image'}, blocks, {1})
+        with self.assertRaisesRegex(ValueError, 'лишний или повторный фрагмент'):
+            validate_reading(malformed, [blocks['text']], {1})
 
 
 @override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 12000, 'max_output_tokens': 8192}})
@@ -126,7 +146,7 @@ class SourceMemoryPipelineTests(TestCase):
         with patch('tenders.services._ai_gateway_json', side_effect=answer):
             engine.read_source_memory(job)
         self.assertTrue(job.diagnostics['source_reading']['complete'])
-        self.assertTrue(all(row['scope'] == 'unassigned' for row in job.diagnostics['source_reading']['records'].values()))
+        self.assertTrue(all(row['scope'] == 'unassigned' for row in engine.source_memory.snapshot()['records'].values()))
 
     def test_grouped_references_attach_exact_originals_without_model_copying_text(self):
         job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
@@ -138,7 +158,20 @@ class SourceMemoryPipelineTests(TestCase):
         with patch('tenders.services._ai_gateway_json', side_effect=answer):
             engine.read_source_memory(job)
         self.assertTrue(job.diagnostics['source_reading']['complete'])
-        for row in job.diagnostics['source_reading']['records'].values():
+        for row in engine.source_memory.snapshot()['records'].values():
+            self.assertEqual(row['facts'], [{'quote': engine.source_memory.blocks[row['id']]['text']}])
+
+    def test_single_reference_attaches_exact_original_without_model_copying_text(self):
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            return {'items': [{'id': block['id'], 'scope': 'item', 'source_id': self.source.pk,
+                               'reason': 'Требование товара'} for block in task['blocks']]}, {}
+        engine = self.engine()
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.read_source_memory(job)
+        self.assertTrue(job.diagnostics['source_reading']['complete'])
+        for row in engine.source_memory.snapshot()['records'].values():
             self.assertEqual(row['facts'], [{'quote': engine.source_memory.blocks[row['id']]['text']}])
 
     def test_partial_reading_continues_without_repeating_confirmed_sources(self):
@@ -162,6 +195,7 @@ class SourceMemoryPipelineTests(TestCase):
         self.assertGreater(len(calls), 1)
         self.assertTrue(job.diagnostics['source_reading']['complete'])
         self.assertEqual(len(confirmed), 30)
+        self.assertFalse(job.diagnostics.get('analysis_gaps'))
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True, CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 30000, 'max_output_tokens': 32000}})
     def test_large_route_batches_persist_before_interruption_and_are_not_requested_again(self):
@@ -231,6 +265,41 @@ class AddressedContextTests(SimpleTestCase):
 class SourceRetrievalTests(TestCase):
     setUp = SourceMemoryPipelineTests.setUp
     engine = SourceMemoryPipelineTests.engine
+
+    @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
+    def test_saved_notice_requirement_is_not_sent_for_another_ai_check(self):
+        from tender_selection.national_regime import structured_item
+        from tender_selection.services import _staged_document_analysis
+        self.source.metadata = {'notification_national_regime': structured_item(
+            {'restrictionsInfo': {'isProhibitionForeignPurchaseObjects': True}}, '$.position')}
+        self.source.save(update_fields=['metadata'])
+        self.tender.notification_raw = {'source': {'attachmentsInfo': {'attachmentInfo': [
+            {'url': self.documents[0]['url'], 'fileName': 'ТЗ'}]}}}
+        self.tender.save(update_fields=['notification_raw'])
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(
+            html='<p>Изделие поставляется в синем цвете. Применяется ПП 1875.</p>')
+        engine = GatewayDocumentEnricher(max_cost_rub=10)
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            if 'blocks' in task:
+                return {'items': [{'id': block['id'], 'scope': 'item', 'source_ids': [self.source.pk],
+                    'purposes': ['structure', 'tz', 'national_regime'],
+                    'facts': [{'quote': block['text']}]} for block in task['blocks']]}, {}
+            if 'requested_source_ids' in task:
+                block = next(iter(engine.source_memory.blocks.values()))
+                return {'items': [{'source_id': self.source.pk, 'kind': 'finished', 'name': 'Изделие',
+                    'reason': 'Один готовый товар', 'evidence': [{'fragment_id': block['id'], 'quote': block['text']}],
+                    'goods': [{'name': 'Изделие', 'unit': 'шт', 'quantity_per_parent': 1}]}]}, {}
+            self.assertNotIn('notification_evidence', task, 'Saved requirement was sent to AI again')
+            return {'items': [{'key': good['key'], 'characteristics': []} for good in task.get('goods', [])]}, {}
+
+        with patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=answer):
+            _staged_document_analysis(job, engine)
+        self.assertFalse(job.diagnostics.get('analysis_gaps'))
+        self.assertEqual(job.diagnostics['stages']['national_regime']['cost_rub'], '0')
+
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
     def test_addressed_document_pipeline_completes_without_repeating_original_documents(self):
         for count in (1, 90):
@@ -249,6 +318,7 @@ class SourceRetrievalTests(TestCase):
                 calls.append((task, kwargs['shared_context']))
                 if 'blocks' in task:
                     return {'items': [{'id': block['id'], 'scope': 'item', 'source_ids': [source.pk for source in current_sources],
+                        'purposes': ['structure', 'tz', 'national_regime'],
                         'facts': [{'quote': block['text']}]} for block in task['blocks']]}, {}
                 if 'requested_source_ids' in task:
                     block = next(iter(engine.source_memory.blocks.values()))
@@ -274,7 +344,7 @@ class SourceRetrievalTests(TestCase):
                               [{'source_id': self.source.pk}], engine.model)
         for page, key, batch in memory.pending():
             memory.save([{'id': block['id'], 'scope': 'item', 'source_ids': [self.source.pk],
-                          'facts': [{'quote': 'Цвет синий'}]} for block in batch], batch, page, key)
+                          'purposes': ['tz'], 'facts': [{'quote': 'Цвет синий'}]} for block in batch], batch, page, key)
         memory.source_map = {1: {'name': 'Source'}}
         engine.source_memory, engine.all_document_images = memory, []
         goods = [{'key': 'a', 'source_id': self.source.pk}, {'key': 'b', 'source_id': self.source.pk}]
@@ -372,11 +442,12 @@ class ItemEvidenceBindingTests(SimpleTestCase):
         corrected.restore(memory.snapshot())
         self.assertEqual(len([block for _, _, batch in corrected.pending() for block in batch]), 3)
 
-    def test_unresolved_binding_cannot_silently_complete_a_position(self):
+    def test_unresolved_binding_is_excluded_without_blocking_partial_context(self):
         memory = self.memory()
+        self.assertEqual(list(memory.context({1})), [])
         memory.begin_assignment({'inventory': [1, 2]})
-        with self.assertRaisesMessage(ValueError, 'Привязка источников'):
-            list(memory.context({1}, 'tz'))
+        self.assertEqual(list(memory.context({1}, 'tz')), [])
+        self.assertTrue(memory.pending_assignments())
 
     def test_unassigned_does_not_block_or_attach_to_unrelated_goods(self):
         memory = self.memory()
@@ -398,6 +469,87 @@ class ItemEvidenceBindingTests(SimpleTestCase):
         self.assertFalse(memory.pending_assignments())
         self.assertEqual(len(list(memory.context({1}, 'tz'))), 1)
         self.assertEqual(len(list(memory.context(set(), 'delivery'))), 1)
+
+    def test_saved_binding_shapes_accept_singular_reference_and_unknown_purpose_separately(self):
+        # Saved failed responses: source_id instead of source_ids, and unassigned / purposes=[].
+        from .source_memory import resolve_assignment_rows
+        memory = self.memory()
+        memory.begin_assignment({'inventory': [1, 2]})
+        blocks = list(memory.blocks.values())
+        aliases = {f'b{i}': block['id'] for i, block in enumerate(blocks)}
+        response = [
+            {'ids': ['b0'], 'scope': 'item', 'source_id': 1, 'purposes': ['tz'], 'reason': 'По строке спецификации'},
+            {'id': 'b1', 'scope': 'unassigned', 'source_ids': [], 'purposes': [], 'reason': 'Назначение не определено'},
+            {'ids': ['b2'], 'scope': 'global', 'source_ids': [], 'purposes': ['delivery']},
+        ]
+        memory.assign(resolve_assignment_rows(response, aliases), blocks)
+        self.assertFalse(memory.pending_assignments())
+        self.assertEqual([row['facts'][0]['quote'] for row in memory.context({1}, 'tz')], ['Кружка белая 350 мл'])
+        self.assertEqual(list(memory.context({2}, 'tz')), [])
+        restored = self.memory()
+        restored.restore(memory.snapshot())
+        restored.begin_assignment({'inventory': [1, 2]})
+        self.assertFalse(restored.pending_assignments())
+        self.assertEqual(restored.assignments, memory.assignments)
+        self.assertEqual(response[0]['source_id'], 1)  # Original answer remains intact.
+
+    def test_bad_fragment_preserves_good_links_and_original_facts(self):
+        invalid_rows = [
+            {'scope': 'item', 'source_ids': [999], 'purposes': ['tz']},
+            {'scope': 'item', 'source_id': 1, 'source_ids': [2], 'purposes': ['tz']},
+            {'scope': 'item', 'source_id': True, 'purposes': ['tz']},
+            {'scope': 'global', 'source_ids': [1], 'purposes': ['tz']},
+            {'scope': 'unassigned', 'source_ids': [1], 'purposes': [], 'reason': 'Неясно'},
+            {'scope': 'unassigned', 'source_ids': [], 'purposes': [], 'reason': ''},
+            {'scope': 'item', 'source_ids': [1], 'purposes': ['invented']},
+            {'scope': 'item', 'source_ids': [1], 'purposes': []},
+            {'scope': 'irrelevant', 'source_ids': [], 'purposes': ['tz'], 'reason': 'Прочее'},
+        ]
+        for invalid in invalid_rows:
+            with self.subTest(row=invalid):
+                memory = self.memory()
+                memory.begin_assignment({'inventory': [1, 2]})
+                blocks = list(memory.blocks.values())
+                original = dict(memory.records)
+                good = {'id': blocks[0]['id'], 'scope': 'item', 'source_ids': [1], 'purposes': ['tz']}
+                with self.assertRaises(ValueError):
+                    memory.assign([good, {'id': blocks[1]['id'], **invalid}], blocks[:2])
+                self.assertEqual(list(memory.assignments.values()), [good])
+                self.assertEqual(memory.records, original)
+
+    def test_invalid_addresses_duplicates_and_missing_rows_do_not_discard_good_links(self):
+        from .source_memory import resolve_assignment_rows
+        for bad in (None, {'ids': []}, {'ids': 'b1'}, {'ids': ['unknown']},
+                    {'id': 'b1', 'ids': ['b2']}, {'ids': ['b1', 'b1']}):
+            with self.subTest(row=bad):
+                memory = self.memory()
+                memory.begin_assignment({'inventory': [1, 2]})
+                blocks = list(memory.blocks.values())
+                aliases = {f'b{i}': block['id'] for i, block in enumerate(blocks)}
+                good = {'ids': ['b0'], 'scope': 'item', 'source_ids': [1], 'purposes': ['tz']}
+                invalid = {**bad, 'scope': 'item', 'source_ids': [2], 'purposes': ['tz']} if isinstance(bad, dict) else bad
+                with self.assertRaises(ValueError):
+                    memory.assign(resolve_assignment_rows([good, invalid], aliases), blocks)
+                self.assertEqual(len(memory.assignments), 1)
+                self.assertEqual(next(iter(memory.assignments.values()))['source_ids'], [1])
+
+    def test_reading_without_purpose_does_not_invent_all_purposes(self):
+        memory = self.memory()
+        row = next(iter(memory.records.values()))
+        row.update(scope='item', source_ids=[1])
+        memory.begin_assignment({'inventory': [1, 2]})
+        self.assertFalse(memory.assignments)
+        self.assertEqual(len(memory.pending_assignments()), len(memory.blocks))
+
+    def test_conflicting_duplicates_do_not_overwrite_confirmed_link(self):
+        memory = self.memory()
+        memory.begin_assignment({'inventory': [1, 2]})
+        block = next(iter(memory.blocks.values()))
+        good = {'id': block['id'], 'scope': 'item', 'source_ids': [1], 'purposes': ['tz']}
+        memory.assign([good], [block])
+        with self.assertRaisesMessage(ValueError, 'повторён'):
+            memory.assign([good, {**good, 'source_ids': [2]}], [block])
+        self.assertEqual(list(memory.assignments.values()), [good])
 
     def test_irrelevant_text_does_not_block_item_evidence(self):
         memory = self.memory()
@@ -432,6 +584,32 @@ class ItemBindingResumeTests(TestCase):
         engine.source_memory, engine.all_document_images = memory, []
         return engine
 
+    def test_links_established_while_reading_survive_publish_and_skip_binding_calls(self):
+        from .document_evidence import DocumentEvidence
+
+        engine = self.prepared()
+        memory = engine.source_memory
+        for row in memory.records.values():
+            row.update(scope='item', source_ids=[self.source.pk], purposes=['tz'])
+        first = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        evidence = DocumentEvidence(first, memory, engine.document_lookup)
+        first.diagnostics['source_reading'] = evidence.publish()
+        first.save(update_fields=['diagnostics'])
+
+        resumed = self.prepared()
+        resumed.source_memory.records.clear()
+        second = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Unexpected paid call')) as gateway:
+            resumed.bind_source_memory(second)
+
+        gateway.assert_not_called()
+        self.assertFalse(resumed.source_memory.pending_assignments())
+        self.assertEqual(second.diagnostics['stages']['source_binding']['state'], 'complete')
+        self.assertEqual(
+            list(resumed.source_memory.context({self.source.pk}, 'tz')),
+            list(memory.context({self.source.pk}, 'tz')),
+        )
+
     def test_inventory_fact_references_preserve_exact_values(self):
         engine = self.prepared()
         facts = [{'id': 0, 'name': 'Размер', 'value': '≥ 10 × 20 мм'},
@@ -448,8 +626,111 @@ class ItemBindingResumeTests(TestCase):
         with patch('tenders.services._ai_gateway_json', side_effect=answer):
             engine.bind_source_memory(job)
 
+    # This test verifies image transport, not rejection at the deliberately small
+    # 12k context used for the other batching tests. The shared risk instructions
+    # and conservative visual reservation must both fit.
+    @override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 20000, 'max_output_tokens': 4096}})
+    def test_visual_fragment_is_sent_again_when_binding_it_to_a_product(self):
+        import base64
+        import io
+        from PIL import Image
+
+        image = io.BytesIO()
+        Image.new('RGB', (96, 134), 'white').save(image, format='JPEG')
+        image_url = 'data:image/jpeg;base64,' + base64.b64encode(image.getvalue()).decode()
+        engine = self.engine()
+        document = engine.document_lookup[1]
+        document['image_indexes'] = [1]
+        document['image_contexts'] = [{'table': 1, 'row': 2,
+                                       'nearby_cells': ['Блокнот', 'Синяя обложка']}]
+        engine.document_images = engine.all_document_images = [image_url]
+        memory = SourceMemory(document_blocks(engine.document_lookup, [image_url]),
+                              [{'source_id': self.source.pk, 'label': self.source.original_text}], 'model')
+        blocks = list(memory.blocks.values())
+        rows = []
+        for block in blocks:
+            rows.append({'id': block['id'], 'scope': 'unassigned', 'source_ids': [],
+                         'facts': [{'quote': 'Мелкая фотография товара'}] if block.get('image_index')
+                                  else [{'quote': block['text']}]})
+        memory.save(rows, blocks, memory.pages[0], memory.page_keys[0])
+        engine.source_memory = memory
+
+        visual_calls = []
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            visual = [block for block in task['blocks'] if block.get('image_index')]
+            if visual:
+                visual_calls.append(visual)
+                self.assertEqual(visual[0]['structure']['nearby_cells'], ['Блокнот', 'Синяя обложка'])
+                self.assertEqual(kwargs['image_data_urls'], [image_url])
+                self.assertEqual(kwargs['image_labels'], [1])
+            else:
+                self.assertEqual(kwargs['image_data_urls'], [])
+            return {'items': [{'ids': [block['id']], 'scope': 'item',
+                               'source_ids': [self.source.pk], 'purposes': ['tz']}
+                              for block in task['blocks']]}, {}
+
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.bind_source_memory(job)
+        self.assertEqual(len(visual_calls), 1)
+        self.assertEqual(job.diagnostics['stages']['source_binding']['state'], 'complete')
+
+    def test_saved_binding_formats_persist_unresolved_facts_without_paid_repeat(self):
+        engine = self.prepared()
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        selected = None
+
+        def answer(prompt, **kwargs):
+            nonlocal selected
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            rows = []
+            for block in task['blocks']:
+                if selected is None:
+                    selected = block['text']
+                assigned = block['text'] == selected
+                rows.append({'ids': [block['id']], 'scope': 'item' if assigned else 'unassigned',
+                    'source_id': self.source.pk if assigned else None,
+                    'purposes': ['tz'] if assigned else [], 'reason': 'По строке ТЗ' if assigned else 'Связь неясна'})
+            return {'items': rows}, {}
+
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.bind_source_memory(job)
+        self.assertTrue(job.diagnostics['analysis_gaps'])
+        original = list(engine.source_memory.context({self.source.pk}, 'tz'))
+        self.assertEqual(len(original), 1)
+        repeated = self.prepared()
+        repeated.source_memory.records.clear()
+        second = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid repeat')):
+            repeated.bind_source_memory(second)
+        self.assertEqual(list(repeated.source_memory.context({self.source.pk}, 'tz')), original)
+        self.assertEqual(repeated.source_memory.snapshot()['read'], engine.source_memory.snapshot()['read'])
+        self.assertEqual(second.diagnostics['analysis_gaps'], job.diagnostics['analysis_gaps'])
+
+    def test_previously_rejected_singular_references_are_revalidated_without_model_call(self):
+        first = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        def saved_answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            return {'items': [{'ids': [block['id']], 'scope': 'item', 'source_id': self.source.pk,
+                'purposes': ['tz']} for block in task['blocks']]}, {}
+        with patch('tenders.services._ai_gateway_json', side_effect=saved_answer), patch.object(
+                SourceMemory, 'assign', side_effect=ValueError('Прежняя проверка отклонила формат')):
+            self.prepared().bind_source_memory(first)
+        for name, stage in first.diagnostics['stages'].items():
+            if name.startswith('binding:'):
+                stage['validation_version'] = 'canonical-fact-sources-v10-resilient'
+        first.save(update_fields=['diagnostics'])
+        second = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid format retry')):
+            engine = self.prepared()
+            engine.bind_source_memory(second)
+        self.assertFalse(engine.source_memory.pending_assignments())
+        self.assertTrue(all(stage.get('reused_from') == first.pk for name, stage in
+            second.diagnostics['stages'].items() if name.startswith('binding:')))
+
     @override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 16000, 'max_output_tokens': 4096}})
-    def test_empty_binding_response_is_saved_and_remaining_packet_is_split(self):
+    def test_empty_binding_response_is_saved_without_blocking_other_packets(self):
         job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
         sizes = []
         def answer(prompt, **kwargs):
@@ -462,12 +743,11 @@ class ItemBindingResumeTests(TestCase):
                 'source_ids': [self.source.pk], 'purposes': ['tz']}]}, {'prompt_tokens': 100, 'completion_tokens': 30}
         with patch('tenders.services._ai_gateway_json', side_effect=answer):
             self.prepared().bind_source_memory(job)
-        self.assertLess(sizes[1], sizes[0])
         stages = [row for name, row in job.diagnostics['stages'].items() if name.startswith('binding:')]
         self.assertTrue(any(row.get('result') == [] and row.get('state') == 'failed' for row in stages))
-        self.assertEqual(job.diagnostics['stages']['source_binding']['state'], 'complete')
+        self.assertEqual(job.diagnostics['stages']['source_binding']['state'], 'partial')
         repeated = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
-        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid repeat')):
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
             self.prepared().bind_source_memory(repeated)
         self.assertEqual(repeated.diagnostics['stages']['source_binding']['state'], 'complete')
 

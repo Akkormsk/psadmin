@@ -19,6 +19,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core import serializers
 from django.db import close_old_connections, transaction
+from django.db.models import OuterRef, Subquery
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -1076,7 +1077,8 @@ def _saved_estimates_for(request):
     order_qs = OrderEstimate.objects.all()
     # Тот же критерий, что и на канбане: тендер виден, пока не архивирован
     # («Расчёт» → «Торги» → «Результат»); архивный — пропадает отовсюду разом.
-    tender_qs = TenderEstimate.objects.filter(tender__isnull=False).exclude(tender__status=Tender.DISMISSED)
+    latest_tender_estimate = TenderEstimate.objects.filter(tender_id=OuterRef("tender_id")).order_by("-updated_at", "-pk").values("pk")[:1]
+    tender_qs = TenderEstimate.objects.filter(tender__isnull=False, pk=Subquery(latest_tender_estimate)).exclude(tender__status=Tender.DISMISSED)
     if not request.user.is_superuser:
         order_qs = order_qs.filter(owner=request.user)
         tender_qs = tender_qs.filter(owner=request.user)
@@ -1121,7 +1123,8 @@ def _risk_summary_for(tender):
         return None
     from tender_selection.views import _risk_badge
 
-    risk = tender.risk_assessment or {}
+    from tender_selection.national_regime import risk_projection
+    risk = risk_projection(tender, tender.risk_assessment)
     delivery_mode = risk.get("delivery_mode")
     batch_days = (risk.get("risk_facts") or {}).get("batch_days")
     # Срок на одну заявку — деталь именно способа поставки, не срока
@@ -1194,7 +1197,9 @@ def home(request, pk=None, pipeline=False, minimal=False):
     saved_estimates, kind_filter, worklist_filter = _saved_estimates_for(request) if shell != "pipeline" else ([], "tender", "active")
 
     risk_summary = _risk_summary_for(source_tender) if shell == "worklist" else None
-    return render(request, "tenders/home.html", {"estimate": estimate, "source_tender": source_tender, "shell": shell, "risk_summary": risk_summary, "saved_estimates": saved_estimates, "kind_filter": kind_filter, "worklist_filter": worklist_filter, "form_state": form_state, "initial_lines_json": json.dumps(initial_lines, ensure_ascii=False), "initial_analysis_json": json.dumps(initial_analysis, ensure_ascii=False), "knowledge_sources_json": json.dumps(knowledge_sources, ensure_ascii=False), "vat_rate": settings.vat_rate, "auto_start_product_search": settings.auto_start_product_search, "auto_recalculate_requirements": settings.auto_recalculate_requirements, "users": users, "is_superuser": request.user.is_superuser, "pipeline": pipeline, "return_to_archive": request.GET.get("from") == "archive", "estimate_route": route_prefix, "duplicate_route": f"{route_prefix}_duplicate", "delete_route": f"{route_prefix}_delete", "save_url": reverse(f"{route_prefix}_save", args=[estimate.pk]) if estimate else reverse(f"{route_prefix}_create")})
+    from .input_freshness import estimate_input_status
+    input_status = estimate_input_status(estimate) if pipeline and estimate else None
+    return render(request, "tenders/home.html", {"input_status": input_status, "estimate": estimate, "source_tender": source_tender, "shell": shell, "risk_summary": risk_summary, "saved_estimates": saved_estimates, "kind_filter": kind_filter, "worklist_filter": worklist_filter, "form_state": form_state, "initial_lines_json": json.dumps(initial_lines, ensure_ascii=False), "initial_analysis_json": json.dumps(initial_analysis, ensure_ascii=False), "knowledge_sources_json": json.dumps(knowledge_sources, ensure_ascii=False), "vat_rate": settings.vat_rate, "auto_start_product_search": settings.auto_start_product_search, "auto_recalculate_requirements": settings.auto_recalculate_requirements, "users": users, "is_superuser": request.user.is_superuser, "pipeline": pipeline, "return_to_archive": request.GET.get("from") == "archive", "estimate_route": route_prefix, "duplicate_route": f"{route_prefix}_duplicate", "delete_route": f"{route_prefix}_delete", "save_url": reverse(f"{route_prefix}_save", args=[estimate.pk]) if estimate else reverse(f"{route_prefix}_create")})
 
 
 @login_required
@@ -1212,6 +1217,7 @@ def save_estimate(request, pk=None, pipeline=False):
     return JsonResponse({
         "pk": estimate.pk,
         "url": reverse("tender_pipeline_estimate" if pipeline else "tender_estimate", args=[estimate.pk]),
+        "save_url": reverse("tender_pipeline_estimate_save" if pipeline else "tender_estimate_save", args=[estimate.pk]),
         "line_ids": list(estimate.lines.order_by("sort_order", "pk").values_list("pk", flat=True)),
         "saved_at": timezone.localtime(estimate.updated_at).strftime("%H:%M"),
         "incomplete": meta["incomplete"],

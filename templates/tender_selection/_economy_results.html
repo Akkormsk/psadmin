@@ -1,0 +1,12 @@
+{% load tender_selection_extras %}
+{% with e=tender_economy %}
+  {% if e.offer_above_nmck %}<p class="ts-warn" role="status">Цена предложения превышает официальную НМЦК ({{ e.nmck|rub_precise }}).</p>{% endif %}
+  <div class="ts-economy__hero{% if e.profit is None %} is-unknown{% elif e.profit < 0 %} is-loss{% endif %}">
+    <div><small>Чистая прибыль</small><strong>{{ e.profit|rub_precise }}</strong></div>
+    <div><small title="Чистая прибыль / все расходы × 100%">ROI ⓘ</small><strong>{% if e.roi is not None %}{{ e.roi|floatformat:"-2" }}%{% else %}—{% endif %}</strong></div>
+  </div>
+  {% if e.segments %}<div class="ts-economy__bar" role="img" aria-label="Структура цены предложения">{% for segment in e.segments %}<span class="ts-economy__part--{{ segment.kind }}" style="flex-basis:{{ segment.percent }}%" title="{{ segment.label }}"></span>{% endfor %}</div>
+  <div class="ts-economy__legend">{% for segment in e.segments %}<span><i class="ts-economy__part--{{ segment.kind }}"></i>{{ segment.label }}</span>{% endfor %}</div>{% endif %}
+  {% if e.profit is None and e.saved_economy %}<p class="ts-sub">По сохранённому расчёту: чистая прибыль {{ e.saved_economy.net_profit|rub_precise }}, ROI {{ e.saved_economy.roi|floatformat:"-2" }}%. Требует проверки.</p>{% endif %}
+  {% if e.profit is None %}<p class="ts-sub">{% if e.state == 'stale' or e.state == 'unknown' %}Проверьте актуальность расчёта.{% else %}Не все цены известны. Итоговая прибыль и ROI пока неизвестны.{% endif %}</p>{% elif e.profit < 0 %}<p class="ts-warn">Расходы превышают цену предложения.</p>{% endif %}
+{% endwith %}

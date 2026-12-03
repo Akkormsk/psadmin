@@ -1,5 +1,5 @@
 """Published references to tender-selection executors shared with the site."""
-from tenders.assistant_tools import AssistantResource, AssistantTool, AssistantToolError, register_resource, register_tool
+from tenders.assistant_tools import AssistantResource, AssistantTool, AssistantToolError, register_capability_exclusion, register_resource, register_tool
 
 from .models import Tender
 from .primary_search import assistant_primary_argument
@@ -11,6 +11,11 @@ from .services import (
     restore_hidden_tender, save_evaluation_settings, save_selection_settings, save_tender_bid,
     update_tender_review, refresh_document_analysis, decide_all_document_proposals, import_tender_by_number, source_route_for, tender_refresh_status_for, intake_readiness_for,
 )
+
+
+register_capability_exclusion("tender_selection.services.upload_tender_document_preview", "Binary browser upload is handled through saved documents and assistant attachments.")
+register_capability_exclusion("tender_selection.services.run_profile_triage", "Bulk paid profile triage remains an explicit administrator workflow.")
+register_capability_exclusion("tender_selection.services.pull_tenders_now", "External source synchronization is a background technical operation.")
 
 
 register_resource(AssistantResource(
@@ -248,4 +253,39 @@ register_tool(AssistantTool(
     "Читает общий счётчик всех текущих входящих: завершённые этапы, подтверждение профиля, готовые маршруты и причины незавершённости. Ничего не запускает и не изменяет.",
     {}, True, False, True, lambda user, payload: intake_readiness_for(user),
     source="tender_selection.services.intake_readiness_for",
+))
+
+
+from tenders.estimate_actions import save_tender_economy
+register_tool(AssistantTool(
+    "tender.economy_save", "Изменить экономику тендера",
+    "Сохраняет плановое снижение и общую доставку без изменения товаров, маршрутов и цен этапов.",
+    {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}},
+     "reduction_percent": {"type": "number", "required": True, "label": "Плановое снижение, %"},
+     "russia_delivery": {"type": "number", "required": True, "label": "Общая доставка, ₽"}},
+    False, True, True, lambda user, payload: _tender_action(save_tender_economy, user, payload, "tender_id", "reduction_percent", "russia_delivery"),
+    source="tenders.estimate_actions.save_tender_economy",
+))
+
+from .results import save_result_comment, complete_tender_result
+
+register_resource(AssistantResource(
+    "tender_selection.tender_history", "История и результаты тендеров",
+    "Сохранённые исходы, комментарии, экономика перед торгами и при завершении. Неизвестные снимки не восстановлены задним числом.",
+    "tender_selection.TenderHistory", ("tender_selection",),
+))
+register_tool(AssistantTool(
+    "tender.result_comment_save", "Сохранить комментарий к результату",
+    "Записывает наблюдение в единую историю тендера без изменения статистики.",
+    {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}},
+     "comment": {"type": "string", "required": True, "label": "Комментарий"}},
+    False, True, True, lambda user, payload: _tender_action(save_result_comment, user, payload, "tender_id", "comment"),
+    source="tender_selection.results.save_result_comment",
+))
+register_tool(AssistantTool(
+    "tender.result_complete", "Завершить выигранный контракт",
+    "Только после явного подтверждения окончательных расходов и завершения контракта фиксирует фактическую экономику и архивирует карточку. Не подтверждает юридические факты во внешних системах.",
+    {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}},
+    False, True, True, lambda user, payload: _tender_action(complete_tender_result, user, payload, "tender_id"),
+    source="tender_selection.results.complete_tender_result",
 ))

@@ -3271,11 +3271,50 @@ def calculation_group_quotes(lines):
     return quotes
 
 
-def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate):
-    coefficient = (Decimal("100") - reduction_percent) / Decimal("100")
+def sale_coefficient(reduction_percent):
+    return (Decimal("100") - Decimal(str(reduction_percent))) / Decimal("100")
+
+
+def route_cost_complete(line):
+    if (line.get('requirements') or {}).get('card_edit'):
+        return bool(line['requirements']['card_edit'].get('known'))
+    if not line['name'] or line['quantity'] <= 0:
+        return False
+    production = line.get('requirements', {}).get('production') or {}
+    if production.get('stage') != 'training_dialogue':
+        return any(line[key] > 0 for key in ('material_unit', 'application_unit', 'logistics_unit'))
+    steps = production.get('route', {}).get('processes') or []
+    required = {str(step['id']) for step in steps if step.get('id') is not None}
+    priced = {str(cost['step_id']) for cost in production.get('costs', []) if cost.get('step_id') is not None and cost.get('amount_total') is not None}
+    return bool(required) and len(required) == len(steps) and required.issubset(priced)
+
+
+
+def economy_amounts(revenue, purchase_total, delivery, vat_rate):
+    """Single monetary formula for estimate, economy and scenario preview."""
+    vat = revenue * vat_rate / Decimal("100")
+    expenses = purchase_total + delivery + vat if purchase_total is not None else None
+    profit = revenue - expenses if expenses is not None else None
+    return {"vat": _money(vat), "all_expenses": _money(expenses) if expenses is not None else None,
+            "net_profit": _money(profit) if profit is not None else None,
+            "roi": (profit / expenses * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if expenses else None}
+
+
+def actual_sale_price(tender):
+    return tender.contract_price if getattr(tender, "outcome_status", None) == "won" and getattr(tender, "contract_price", None) is not None else None
+
+
+def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate, *, offer_total=None):
+    coefficient = sale_coefficient(reduction_percent)
     totals = {"nmck_total": Decimal("0"), "rrp_total": Decimal("0"), "purchase_total": Decimal("0"), "gross_profit": Decimal("0")}
     calculated_lines = []
     quotes = calculation_group_quotes(lines)
+    if offer_total is not None:
+        base = sum((line["quantity"] * line["nmck_unit"] for line in lines if line.get("group_key") not in quotes), Decimal("0")) + sum(quotes.values(), Decimal("0"))
+        if base > 0:
+            coefficient = Decimal(str(offer_total)) / base
+        else:
+            offer_total = None
     members = {}
     for line in lines:
         if line.get("group_key"):
@@ -3289,6 +3328,17 @@ def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate):
         rrp_total = line["quantity"] * rrp_unit
         purchase_unit = line["material_unit"] + line["application_unit"] + line["logistics_unit"]
         purchase_total = line["quantity"] * purchase_unit
+        requirements = line.get("requirements") or {}
+        production = requirements.get("production") or {}
+        card_edit = requirements.get("card_edit") or {}
+        route_costs = production.get("costs")
+        if (card_edit.get("mode") == "route" and line["quantity"] > 0
+                and isinstance(route_costs, list) and route_costs):
+            purchase_total = sum(
+                (Decimal(str(cost["amount_total"])) for cost in route_costs),
+                Decimal("0"),
+            )
+            purchase_unit = purchase_total / line["quantity"]
         profit = rrp_total - purchase_total
         calculated_lines.append({"nmck_total": _money(nmck_total), "rrp_unit": _money(rrp_unit), "rrp_total": _money(rrp_total), "purchase_unit": _money(purchase_unit), "purchase_total": _money(purchase_total), "profit": _money(profit)})
         totals["nmck_total"] += nmck_total
@@ -3308,18 +3358,20 @@ def calculate_tender(lines, reduction_percent, russia_delivery, vat_rate):
         totals["gross_profit"] += revenue
         group_nmck[key] = quote
     for key, rows in members.items():
-        known = key in quotes or all(row["nmck_unit"] > 0 for row in rows)
-        complete = known and all(row["quantity"] > 0 and row.get("name") and any(row[field] > 0 for field in ("material_unit", "application_unit", "logistics_unit")) for row in rows)
+        known = key in quotes or all(row["nmck_unit"] > 0 or (row.get("requirements") or {}).get("card_edit", {}).get("nmck_known") for row in rows)
+        complete = known and all(row["quantity"] > 0 and row.get("name") and route_cost_complete(row) for row in rows)
         revenue = group_nmck[key] * coefficient
         group_vat = revenue * vat_rate / Decimal("100")
         expenses = group_costs[key] + group_vat
         net = revenue - expenses
         group_totals[key] = {"nmck_total": str(_money(group_nmck[key])) if known else None, "rrp_total": str(_money(revenue)) if known else None, "purchase_total": str(_money(group_costs[key])), "gross_profit": str(_money(revenue - group_costs[key])) if complete else None, "net_profit": str(_money(net)) if complete else None, "roi": str((net / expenses * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if complete and expenses else None, "is_incomplete": not complete, "delivery_excluded": bool(russia_delivery)}
-    vat = totals["rrp_total"] * vat_rate / Decimal("100")
-    all_expenses = totals["purchase_total"] + russia_delivery + vat
-    net_profit = totals["rrp_total"] - all_expenses
-    roi = net_profit / all_expenses * Decimal("100") if all_expenses else Decimal("0")
-    summary = {**{key: _money(value) for key, value in totals.items()}, "vat": _money(vat), "all_expenses": _money(all_expenses), "net_profit": _money(net_profit), "roi": roi.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "coefficient": coefficient.quantize(Decimal("0.0001"))}
+    if offer_total is not None:
+        totals["rrp_total"] = Decimal(str(offer_total))
+        totals["gross_profit"] = totals["rrp_total"] - totals["purchase_total"]
+    amounts = economy_amounts(totals["rrp_total"], totals["purchase_total"], russia_delivery, vat_rate)
+    summary = {**{key: _money(value) for key, value in totals.items()}, **amounts,
+               "roi": amounts["roi"] if amounts["roi"] is not None else Decimal("0.00"),
+               "coefficient": coefficient.quantize(Decimal("0.0001"))}
     if group_totals:
         summary["groups"] = group_totals
     return calculated_lines, summary
@@ -3407,6 +3459,8 @@ def verdict_for(estimate, source_tender) -> dict | None:
         return None
 
     good, thin = roi_thresholds()
+    from .input_freshness import estimate_input_status
+    input_status = estimate_input_status(estimate)
     if roi >= good:
         roi_label, roi_state = "хороший", "positive"
     elif roi >= thin:
@@ -3414,6 +3468,8 @@ def verdict_for(estimate, source_tender) -> dict | None:
     else:
         roi_label, roi_state = "не держится", "negative"
 
+    if input_status['financial_state'] == 'stale':
+        roi_label, roi_state = 'проверьте расчёт по новым требованиям', 'warning'
     risk = source_tender.risk_assessment if source_tender else None
     try:
         price = Decimal(str(snapshot["rrp_total"]))
@@ -3424,7 +3480,15 @@ def verdict_for(estimate, source_tender) -> dict | None:
         purchase_total = Decimal(str(snapshot["purchase_total"]))
     except (KeyError, TypeError, InvalidOperation):
         nmck_total = purchase_total = None
-    has_actual_price = bool(source_tender and source_tender.outcome_checked_at and source_tender.contract_price is not None)
+    actual_price = actual_sale_price(source_tender)
+    has_actual_price = actual_price is not None
+    if has_actual_price and purchase_total is not None:
+        actual = economy_amounts(actual_price, purchase_total, estimate.russia_delivery, estimate.vat_rate_snapshot)
+        net_profit = actual["net_profit"]
+        roi = actual["roi"] if actual["roi"] is not None else Decimal("0.00")
+        roi_label, roi_state = ("хороший", "positive") if roi >= good else ("маржа тонкая", "warning") if roi >= thin else ("не держится", "negative")
+        if input_status['financial_state'] == 'stale':
+            roi_label, roi_state = 'проверьте расчёт по новым требованиям', 'warning'
     return {
         "price": source_tender.contract_price if has_actual_price else price,
         "price_is_actual": has_actual_price,
@@ -3438,4 +3502,6 @@ def verdict_for(estimate, source_tender) -> dict | None:
         "legal_risks": (risk or {}).get("legal_risks"),
         "risk_available": bool(risk),
         "price_thresholds": price_thresholds_for(estimate),
+        "input_status": input_status,
+        "requires_review": input_status['financial_state'] != 'current',
     }

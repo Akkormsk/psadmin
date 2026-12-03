@@ -5,6 +5,10 @@ from . import views
 app_name = "tender_selection"
 
 urlpatterns = [
+    path("<int:pk>/economy/preview/", views.preview_tender_economy_action, name="preview_tender_economy"),
+    path("<int:pk>/economy/save/", views.save_tender_economy_action, name="save_tender_economy"),
+    path("<int:pk>/products/step-price/", views.save_manual_step_action, name="save_manual_step"),
+    path("<int:pk>/products/save/", views.save_products_action, name="save_products"),
     path("<int:pk>/items/<int:source_pk>/route/", views.item_route, name="item_route"),
     path("analysis-status/", views.analysis_status, name="analysis_status"),
     path("import/", views.import_by_number, name="import_by_number"),
@@ -30,6 +34,8 @@ urlpatterns = [
     path("<int:pk>/push/", views.push_estimate, name="push"),
     path("<int:pk>/dismiss/", views.dismiss, name="dismiss"),
     path("<int:pk>/restore/", views.restore, name="restore"),
+    path("<int:pk>/result-comment/", views.save_result_comment, name="save_result_comment"),
+    path("<int:pk>/complete-result/", views.complete_tender_result, name="complete_tender_result"),
     path("<int:pk>/forecast/", views.toggle_forecast, name="toggle_forecast"),
     path("archive/", views.archive, name="archive"),
     path("estimate/<int:pk>/outcome/", views.enter_outcome, name="enter_outcome"),

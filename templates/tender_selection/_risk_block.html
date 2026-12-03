@@ -1,43 +1,54 @@
+{% load tender_selection_extras %}
 {% if risk %}
-{% if risk.preliminary %}<p class="ts-sub">Предварительно, бесплатно — только то, что уже есть в извещении, без документов и без ИИ. Полная оценка запустится автоматически при переводе «В работу».</p>{% endif %}
-{% if risk.degraded %}<p class="ts-warn">⚠ Ограниченный режим: документы закупки недоступны, оценка построена только по данным извещения — менее надёжна, чем по полному тексту контракта.</p>{% endif %}
-<div class="table-wrapper"><table class="table ts-risk-table">
-  <tbody>
-    <tr><th>Срок контракта</th><td>
-      {% if risk.execution_deadline.date %}<strong>до {{ risk.execution_deadline.date }}</strong>{% if risk.execution_deadline.assessment %} — {{ risk.execution_deadline.assessment }}{% endif %}{% else %}нет данных{% endif %}
-    </td></tr>
-    {% if risk.risk_facts.batch_days %}<tr><th>Срок по одной заявке</th><td><strong>{{ risk.risk_facts.batch_days }} дн.</strong> с момента получения заявки заказчика</td></tr>{% endif %}
-    <tr><th>Обеспечение заявки</th><td>{{ risk.application_security|default:"нет данных" }}</td></tr>
-    <tr><th>Обеспечение контракта</th><td>{{ risk.contract_security|default:"нет данных" }}</td></tr>
-    <tr><th>Освобождение по ст. 96 44-ФЗ</th><td>{{ risk.security_exemption|default:"нет данных" }}</td></tr>
-    <tr><th>Пени и штрафы</th><td>{{ risk.penalties|default:"нет данных" }}</td></tr>
-    <tr><th>Национальный режим</th><td>{{ risk.national_regime|default:"нет данных" }}</td></tr>
-    <tr><th>Требования к образцам</th><td>{{ risk.sample_requirements|default:"нет данных" }}</td></tr>
-    <tr><th>Способ поставки</th><td>{{ risk.delivery_mode|default:"нет данных" }}</td></tr>
-  </tbody>
-</table></div>
-{% if risk.legal_risks %}<p class="ts-risk-narrative">{{ risk.legal_risks }}</p>{% endif %}
-{% if risk.risk_factors %}
-<div class="ts-risk-factors">
-  <strong>Факторы оценки</strong>
-  <ul>
-    {% for factor in risk.risk_factors %}<li class="ts-risk-factor ts-risk-factor--{{ factor.level }}">{{ factor.text }}{% if factor.items %}<details class="ts-national-risk-basis"><summary>Товары и основания</summary>{% for item in factor.items %}<p><strong>{{ item.name }}</strong></p>{% if item.regime.basis %}<ul>{% include "tender_selection/_1875_basis.html" with regime=item.regime %}</ul>{% else %}<p>По товару нет подтверждённого основания; это неопределённость, а не установленный запрет.</p>{% endif %}{% endfor %}</details>{% endif %}</li>{% endfor %}
-  </ul>
+{% risk_panel risk as panel %}
+<div class="ts-risk-workspace">
+<div class="ts-risk-overview" data-risk-level="{{ panel.level }}">
+  <div>
+    <span class="ts-sub">Итоговая оценка{% if risk.stale %} · требует проверки{% elif risk.preliminary or risk.degraded %} · предварительная{% endif %}{% if risk_error or risk.stale or risk.preliminary or risk.degraded %} <span tabindex="0" aria-label="Основание оценки" title="{% if risk_error %}{{ risk_error }}{% elif risk.stale %}Исходные сведения изменились.{% else %}Оценка по доступным сведениям.{% endif %}">ⓘ</span>{% endif %}</span>
+    <strong class="ts-risk-verdict ts-risk-ink--{{ panel.level }}">{% if panel.level == 'unknown' %}Недостаточно данных{% else %}{{ panel.label }} риск{% endif %}</strong><span class="ts-sub">Требуют внимания: {{ panel.attention_count }} · Нет данных: {{ panel.unknown_count }}</span>
+  </div>
+  <div class="ts-risk-scale" aria-label="Итоговый уровень: {{ panel.label }}">
+    <span{% if panel.level == 'low' %} class="ts-risk-scale--low" aria-current="true"{% endif %}>Низкий</span>
+    <span{% if panel.level == 'medium' %} class="ts-risk-scale--medium" aria-current="true"{% endif %}>Средний</span>
+    <span{% if panel.level == 'high' %} class="ts-risk-scale--high" aria-current="true"{% endif %}>Высокий</span>
+  </div>
+</div>
+{% if panel.factors %}
+<div class="ts-risk-attention">
+  <strong>{% if risk.stale %}Ранее отмеченные факторы{% else %}Перед участием{% endif %}</strong>
+  {% for factor in panel.factors %}
+  <div class="ts-risk-attention-row"><span class="ts-risk-chip ts-risk-chip--{{ factor.level }}">{{ factor.label }}</span><span>{{ factor.text }}</span></div>
+  {% endfor %}
 </div>
 {% endif %}
-{% if risk.risk_level %}
-<p class="ts-risk-level ts-risk-level--{{ risk.risk_level }}">
-  Итоговый уровень риска: <strong>{% if risk.risk_level == "low" %}низкий{% elif risk.risk_level == "medium" %}средний{% elif risk.risk_level == "high" %}высокий{% else %}недостаточно данных{% endif %}</strong>
-</p>
+<div class="ts-risk-rows">
+  {% for row in panel.rows %}
+  <details class="ts-risk-row" data-risk-category="{{ row.key }}">
+    <summary class="ts-risk-row-head">
+      <strong>{{ row.title }}</strong><span class="ts-risk-fact">{{ row.value }}</span>
+      <span class="ts-risk-chip ts-risk-chip--{{ row.level }}">{{ row.label }}</span><span class="ts-risk-chevron" aria-hidden="true">›</span>
+    </summary>
+    <div class="ts-risk-detail">
+      <dl>
+        {% for label, value in row.details %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+      </dl>
+      {% if row.key == 'national' and risk.national_regime_details %}
+      <details class="disclosure"><summary>По товарам и источникам</summary><ul>{% for item in risk.national_regime_details %}<li><strong>{{ item.name }}</strong> — {{ item.regime.label|cut:"1875: " }}{% if item.regime.basis %}<ul>{% include "tender_selection/_1875_basis.html" with regime=item.regime %}</ul>{% endif %}</li>{% endfor %}</ul></details>
+      {% endif %}
+    </div>
+  </details>
+  {% endfor %}
+</div>
+{% if risk.legal_risks or risk_docs %}
+<details class="disclosure ts-risk-conclusion">
+  <summary>Подробное обоснование и источники</summary>
+  {% if risk.legal_risks %}<p class="ts-risk-narrative">{{ risk.legal_risks }}</p>{% endif %}
+  {% if risk_docs %}<p class="ts-sub">Документы оценки: {{ risk_docs|join:", " }}</p>{% endif %}
+</details>
 {% endif %}
-{% if not risk.preliminary %}
-<p class="ts-sub">
-  {% if risk.degraded %}Ограниченная оценка ИИ по данным извещения, без текста документов.{% else %}Автоматическая оценка ИИ по документам закупки{% if risk_docs %}: {{ risk_docs|join:", " }}{% endif %}.{% endif %}
-  Не заменяет проверку контракта юристом. <button type="button" class="ts-doc-link" data-risk-refresh>Обновить оценку</button>
-</p>
-{% endif %}
+</div>
 {% elif risk_error %}
-<p class="ts-warn">Не удалось оценить риски: {{ risk_error }} <button type="button" class="ts-doc-link" data-risk-refresh>Попробовать ещё раз</button></p>
+<p class="ts-warn">Нет полной оценки рисков. <span title="{{ risk_error }}" tabindex="0" aria-label="Причина отсутствия оценки">ⓘ</span></p>
 {% else %}
-<p class="settings-description">В извещении нет документов, по которым можно оценить риски (проект контракта, ТЗ, описание объекта).</p>
+<p class="ts-sub">Нет данных для оценки рисков.</p>
 {% endif %}

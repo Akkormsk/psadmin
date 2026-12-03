@@ -8,9 +8,10 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
+from docx import Document
 
 from . import documents, services
-from .models import DocumentPreview, Tender
+from .models import DocumentPreview, Tender, TenderDocument
 
 CONTRACT_URL = "https://zakupki.gov.ru/contract"
 SPEC_URL = "https://zakupki.gov.ru/spec"
@@ -30,6 +31,14 @@ def _notification(prefix=""):
 
 def _sufficient():
     return {"data": {"risk_facts": {"documents_sufficient": "true", "execution_days": 90}, "legal_risks": "по контракту"}}
+
+
+def _odt_container():
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as archive:
+        archive.writestr('mimetype', 'application/vnd.oasis.opendocument.text')
+        archive.writestr('content.xml', '<office:document-content/>')
+    return data.getvalue()
 
 
 class DocumentHtmlTests(TestCase):
@@ -92,7 +101,8 @@ class TenderDocumentExecutorTests(TestCase):
             html = services.document_html(self.tender, CONTRACT_URL, "Проект контракта.doc.zip")
 
         self.assertEqual(html, "<p>контракт</p>")
-        self.assertEqual(DocumentPreview.objects.get(url=CONTRACT_URL).kind, "pdf")
+        self.assertEqual(TenderDocument.objects.get(tender=self.tender, is_current=True).preview.kind, "pdf")
+        self.assertTrue(DocumentPreview.objects.filter(url=CONTRACT_URL, kind='zip').exists())
 
 
 class ArchivePreviewTests(TestCase):
@@ -109,35 +119,58 @@ class ArchivePreviewTests(TestCase):
 
 
 class RiskAssessmentDocumentsTests(TestCase):
-    def setUp(self):
-        self.tender = Tender.objects.create(
-            purchase_number="1", review=Tender.INTERESTING, notification_raw=_notification(),
-        )
-        DocumentPreview.objects.create(url=CONTRACT_URL, filename="Проект контракта.docx", html="<p>Пени 1/300</p>")
-        DocumentPreview.objects.create(url=SPEC_URL, filename="Описание объекта закупки.docx", html="<p>Открытки</p>")
-
-    def test_assessment_reads_prefetched_documents(self):
-        with patch.object(services, "_fetch_doc_bytes") as fetch, \
-                patch("tender_selection.risk_assessment.assess", return_value=_sufficient()) as assess:
-            services.risk_assessment_for(self.tender)
-
+    def test_shared_evidence_is_used_regardless_of_filename_and_reused(self):
+        from types import SimpleNamespace
+        from tenders.models import TenderComputeJob
+        from .risk_assessment import refresh_risk_from_conditions
+        tender = Tender.objects.create(purchase_number="risk-1", review=Tender.INTERESTING, notification_raw=_notification())
+        job = TenderComputeJob.objects.create(tender=tender, version="v2-intake", status="running",
+            diagnostics={"source_reading": {"complete": True}})
+        excerpt = {"id": "1", "document": "Приложение №3.zip", "section": "п. 5", "quote": "Поставка в течение 5 календарных дней"}
+        rows = [{"facts": {"execution_days": 5}, "basis": {"execution_days": ["1"]}}]
+        enricher = SimpleNamespace(_use_context=lambda *args: None, ask_stage=lambda *args, **kwargs: (rows, {"state": "pending_validation", "cost_rub": "0"}))
+        with patch("tender_selection.risk_assessment.condition_excerpts", return_value=[excerpt]), \
+                patch.object(services, "documents_html") as fetch, \
+                patch.object(enricher, "ask_stage", wraps=enricher.ask_stage) as assess:
+            refresh_risk_from_conditions(job, enricher)
+            refresh_risk_from_conditions(job, enricher)
         fetch.assert_not_called()
-        self.assertIn("Пени 1/300", assess.call_args.args[0])
-        self.assertEqual(self.tender.risk_assessment_docs, ["Проект контракта.docx", "Описание объекта закупки.docx"])
+        assess.assert_called_once()
+        tender.refresh_from_db()
+        self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 5)
+        self.assertEqual(tender.risk_assessment_docs, ["Приложение №3.zip"])
 
-    def test_refresh_does_not_replace_full_assessment_with_worse_one(self):
-        with patch("tender_selection.risk_assessment.assess", return_value=_sufficient()):
-            services.risk_assessment_for(self.tender)
-        DocumentPreview.objects.all().delete()
+    def test_structured_first_pass_needs_no_second_model_call(self):
+        from types import SimpleNamespace
+        from tenders.models import TenderComputeJob
+        from .risk_assessment import refresh_risk_from_conditions, normalize_inline_risk
+        tender = Tender.objects.create(purchase_number="risk-inline", notification_raw=_notification())
+        job = TenderComputeJob.objects.create(tender=tender, version="v2-intake", status="running",
+            diagnostics={"source_reading": {"complete": True}})
+        excerpt = {"id": "1", "document": "Любое вложение.pdf", "section": "п. 5", "quote": "Срок исполнения 5 календарных дней."}
+        inline = normalize_inline_risk({"scope": "global", "purposes": ["conditions"],
+            "risk_values": {"execution_days": {"value": 5, "quote": "5 календарных дней"}}}, {"text": excerpt["quote"]})
+        excerpt["risk_values"] = inline["risk_values"]
+        with patch("tender_selection.risk_assessment.condition_excerpts", return_value=[excerpt]), \
+                patch.object(services, "documents_html") as fetch:
+            refresh_risk_from_conditions(job, SimpleNamespace())
+        fetch.assert_not_called()
+        tender.refresh_from_db()
+        self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 5)
+        self.assertTrue(job.diagnostics["stages"]["risk"]["first_pass"])
 
-        insufficient = {"data": {"risk_facts": {"documents_sufficient": "false"}, "legal_risks": "без документов"}}
-        with patch.object(services, "_fetch_doc_bytes", side_effect=services.DocumentError("ЕИС молчит")), \
-                patch("tender_selection.risk_assessment.assess", return_value=insufficient):
-            result = services.risk_assessment_for(self.tender, force=True)
-        self.tender.refresh_from_db()
-
-        self.assertEqual(result["legal_risks"], "по контракту")
-        self.assertEqual(self.tender.risk_assessment["legal_risks"], "по контракту")
+    def test_unreadable_conditions_keep_saved_assessment(self):
+        from types import SimpleNamespace
+        from tenders.models import TenderComputeJob
+        from .risk_assessment import refresh_risk_from_conditions
+        tender = Tender.objects.create(purchase_number="risk-2", notification_raw=_notification(),
+            risk_assessment={"risk_facts": {"documents_sufficient": True, "execution_days": 90}})
+        job = TenderComputeJob.objects.create(tender=tender, version="v2-intake", status="running",
+            diagnostics={"source_reading": {"complete": False}})
+        refresh_risk_from_conditions(job, SimpleNamespace())
+        tender.refresh_from_db()
+        self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 90)
+        self.assertTrue(tender.risk_error)
 
 
 class PrefetchDocumentsTests(TestCase):
@@ -147,7 +180,7 @@ class PrefetchDocumentsTests(TestCase):
             collecting_finished_at=timezone.now() + closes_in,
         )
 
-    def test_prefetches_contract_and_spec_of_open_tenders_nearest_deadline_first(self):
+    def test_prefetches_all_files_of_open_tenders_nearest_deadline_first(self):
         self._tender("later", closes_in=timedelta(days=5), prefix="?later")
         self._tender("sooner", closes_in=timedelta(days=1), prefix="?sooner")
         self._tender("closed", closes_in=-timedelta(days=1), prefix="?closed")
@@ -157,7 +190,7 @@ class PrefetchDocumentsTests(TestCase):
 
         fetched = [call.args[1] for call in read.call_args_list]
         self.assertEqual((attempted, succeeded), (3, 3))
-        self.assertEqual(fetched, [f"{CONTRACT_URL}?sooner", f"{SPEC_URL}?sooner", f"{CONTRACT_URL}?later"])
+        self.assertEqual(fetched, [f"{PRICE_URL}?sooner", f"{CONTRACT_URL}?sooner", f"{SPEC_URL}?sooner"])
 
     def test_already_cached_documents_are_skipped(self):
         self._tender("sooner", closes_in=timedelta(days=1), prefix="")
@@ -166,7 +199,7 @@ class PrefetchDocumentsTests(TestCase):
         with patch.object(services, "document_html", return_value="<p>ok</p>") as read:
             services.retry_pending_documents(limit=5, pause=0)
 
-        self.assertEqual([call.args[1] for call in read.call_args_list], [SPEC_URL])
+        self.assertEqual([call.args[1] for call in read.call_args_list], [PRICE_URL, SPEC_URL])
 
 
 class UnreadableDocumentTests(TestCase):
@@ -181,31 +214,7 @@ class UnreadableDocumentTests(TestCase):
         fetch.assert_not_called()
         with patch.object(services, "document_html", return_value="<p>ok</p>") as read:
             services.retry_pending_documents(limit=5, pause=0)
-        self.assertEqual([call.args[1] for call in read.call_args_list], [SPEC_URL])
-
-    def test_archives_are_not_picked_for_risk_assessment(self):
-        from .risk_assessment import select_documents
-
-        picked = select_documents([
-            {"name": "Проект контракта.rar", "kind": "Проект контракта", "url": "a"},
-            {"name": "Проект контракта.docx", "kind": "Проект контракта", "url": "b"},
-        ])
-        self.assertEqual([doc["url"] for doc in picked], ["b"])
-
-    def test_docx_wrapped_in_zip_is_still_picked(self):
-        """ЕИС часто отдаёт сам .docx обёрнутым в .zip («Проект контракта.docx.zip») —
-        это не архив-мусор, а тот же документ (распаковку умеет documents_html),
-        и раньше он ошибочно отбрасывался наравне с .rar/.7z."""
-        from .risk_assessment import select_documents
-
-        picked = select_documents([
-            {"name": "Проект ГПД.doc.zip", "kind": "Проект контракта", "url": "a"},
-            {"name": "Описание объекта закупки (товара).docx.zip", "kind": "Описание объекта закупки", "url": "b"},
-            {"name": "Требования к содержанию, составу заявки.docx.zip", "kind": "Требования к заявке", "url": "c"},
-            {"name": "НМЦК.xlsx.zip", "kind": "Обоснование начальной (максимальной) цены контракта", "url": "d"},
-        ])
-        self.assertEqual({doc["url"] for doc in picked}, {"a", "b"})
-
+        self.assertEqual([call.args[1] for call in read.call_args_list], [PRICE_URL, SPEC_URL])
 
 class TenderOfficePreviewTests(TenderDocumentExecutorTests):
     def test_pdf_preview_returns_inline_pdf_without_model_calls(self):
@@ -306,3 +315,35 @@ class ImageAttachmentTests(TestCase):
         result = documents.extract_preview(data.getvalue(), 'scan.tiff')
         self.assertNotIn('error', result)
         self.assertEqual(result['html'].count('data:image/jpeg;base64,'), 2)
+
+
+class OpenDocumentPreviewTests(TestCase):
+    def test_eis_odt_zip_name_is_read_as_odt_package(self):
+        with patch("tender_selection.office.convert_office", return_value=b"docx"), \
+                patch.object(documents, "_docx_html", return_value="<p>Требования</p>"):
+            result = documents.extract_preview(
+                _odt_container(), "Описание объекта закупки.odt.zip", read_archive=True,
+            )
+
+        self.assertEqual(result, {"kind": "odt", "html": "<p>Требования</p>"})
+
+    def test_odt_uses_office_conversion_instead_of_archive_reader(self):
+        document = Document()
+        document.add_heading('Техническое задание', level=1)
+        document.add_table(rows=2, cols=2).cell(1, 1).text = '100 мм'
+        converted = io.BytesIO()
+        document.save(converted)
+        odt = _odt_container()
+        with patch('tender_selection.office.convert_office', return_value=converted.getvalue()) as convert:
+            result = documents.extract_preview(odt, 'Приложение к ООЗ.odt', read_archive=True)
+        convert.assert_called_once_with(odt, 'Приложение к ООЗ.odt', 'docx')
+        self.assertEqual(result['kind'], 'odt')
+        self.assertIn('Техническое задание', result['html'])
+        self.assertIn('100 мм', result['html'])
+        self.assertNotIn('content.xml', result['html'])
+
+    def test_odt_conversion_error_is_explicit(self):
+        with patch('tender_selection.office.convert_office', side_effect=documents.DocumentError('conversion failed')):
+            result = documents.extract_preview(_odt_container(), 'spec.odt', read_archive=True)
+        self.assertEqual(result['kind'], 'odt')
+        self.assertIn('conversion failed', result['error'])

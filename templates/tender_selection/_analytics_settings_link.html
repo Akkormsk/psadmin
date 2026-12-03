@@ -1,0 +1,5 @@
+{% if request.user.is_superuser %}
+<a class="ts-analytics-settings" href="{% url 'tender_selection:evaluation_settings' %}" target="_blank" rel="noopener" title="Настройки аналитики" aria-label="Настройки аналитики (новая вкладка)">
+  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.6 1.8 1 2.6-.7 2 3.5-1.9 1.9v2.1l1.9 1.9-2 3.5-2.6-.7-1.8 1L14 21h-4l-.7-2.6-1.8-1-2.6.7-2-3.5 1.9-1.9v-2.1L2.9 9.7l2-3.5 2.6.7 1.8-1L10 3Z"/><circle cx="12" cy="12" r="3"/></svg>
+</a>
+{% endif %}

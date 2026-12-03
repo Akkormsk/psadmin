@@ -1,55 +1,68 @@
 {% load tender_selection_extras %}
 <div data-analysis-result="{{ tender.pk }}" data-analysis-revision="{{ analysis_status.revision }}">
-    {% if display_items %}
-    {% if v2_questions %}<div class="ts-question-indicator"><a href="#owner-question-{{ v2_questions.0.pk }}">Нужно уточнить · {{ v2_questions|length }}</a></div>{% endif %}
-    <h3 class="settings-subtitle" id="tender-items">Перечень товаров ({{ display_item_count }})</h3>
-    {% if document_item_count %}<div class="ts-derived-note">В извещении: {{ card.items|length }} позиц. · Сейчас: {{ display_item_count }} товаров и групп · <details class="ts-original-toggle"><summary>Показать исходную запись</summary><span>{{ original_source_texts|join:"; " }}</span></details></div>{% endif %}
-    {% if ungrouped_display_items %}{% include "tender_selection/_item_table.html" with items=ungrouped_display_items %}{% endif %}
-    {% for group in display_item_groups %}
-    <details class="ts-item-group" open>
-      <summary><span><strong>{% for part in group.name_parts %}<span{% if part.added %} class="ts-fact-added"{% endif %}>{{ part.text }}</span>{% endfor %}</strong><small>{% if group.supply_kind == "kit" %}Набор{% else %}Состав исходной позиции{% endif %} · {{ group.items|length }} составляющих · {{ group.original.quantity|floatformat:"-2" }} {{ group.original.unit }}</small></span><span><small>За 1 {% if group.supply_kind == "kit" %}набор{% else %}единицу поставки{% endif %}</small><strong>{{ group.original.price|rub_precise }}</strong><small>Итого{% if group.original.quantity %} за {{ group.original.quantity|floatformat:"-2" }} {{ group.original.unit }}{% endif %}: {{ group.original.sum|rub_precise }}</small></span></summary>
-      <div class="ts-group-body">{% include "tender_selection/_1875.html" with regime=group.national_regime %}
-      <p class="ts-sub">Цена группы не распределялась между составляющими.</p>
-      {% include "tender_selection/_item_table.html" with items=group.items components_only=True %}</div>
-    </details>
-    {% endfor %}
-    {% endif %}
-    {% if display_source_financials %}<section class="ts-derived-note"><strong>Стоимость исходных позиций по извещению</strong><p>Указаны исходные количества и суммы. Стоимость изменённого состава рассчитывается отдельно.</p><div class="table-wrapper"><table class="table"><thead><tr><th>Позиция</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>{% for source in display_source_financials %}<tr><td>{{ source.name }}</td><td>{{ source.quantity|floatformat:"-2" }} {{ source.unit }}</td><td>{% if source.price is not None %}{{ source.price|rub_precise }}{% else %}—{% endif %}</td><td>{% if source.sum is not None %}{{ source.sum|rub_precise }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+    {% if results.finance_update %}{{ results.finance_update|json_script:"ts-result-finance-data" }}{% endif %}
+    {% if product_calculation %}{{ product_calculation|json_script:"ts-product-calculation-data" }}{% endif %}
+    <div id="tender-items"></div>
     {% if document_proposal_groups %}
     <section class="ts-document-proposals">
-      <h3>{% if analysis_status.processing or document_proposals_incomplete or analysis_status.code == "ANALYSIS_INCOMPLETE" %}Предварительные изменения ТЗ{% else %}Изменения на согласование{% endif %}</h3>
-      {% if analysis_status.code == "ANALYSIS_INCOMPLETE" %}<p class="ts-sub">Ниже — предложения предыдущего разбора. Новый разбор не завершён.</p>{% endif %}
-      {% for group in document_proposal_groups %}
-      <div class="ts-document-proposal ts-review-changes">
-        {% if group.is_kit %}<div class="ts-group-head"><strong>{{ group.display_name }}</strong><span class="ts-sub">{{ group.parent_quantity|floatformat:"-2" }} {{ group.parent_unit }} · {{ group.original_values.price|rub_precise }} за набор · {{ group.original_values.sum|rub_precise }} всего</span></div>{% endif %}
-        {% for proposal in group.items %}
-        <article class="ts-review-item">
-          <strong{% if proposal.name_changed %} class="ts-fact-added"{% endif %}>{{ proposal.name }}</strong>
-          {% if proposal.relationship == "component" %}<span class="ts-sub"> · товар в составе {{ group.display_name }} · {{ proposal.quantity|floatformat:"-2" }} {{ proposal.unit }}</span>
-          {% elif proposal.structural_change %}<p>{% if proposal.supply_kind == "unclear" %}Нужно проверить состав: {{ proposal.structure_reason }}{% else %}Объединить прежние составляющие в один товар.{% endif %}</p>{% endif %}
-          {% if proposal.national_change %}<p class="ts-sub">Уточнён нацрежим товара:</p>{% include "tender_selection/_1875.html" with regime=proposal.national_change %}{% endif %}
-          {% if proposal.production_route %}<button type="button" class="ts-item-route" data-source-route="{% url 'tender_selection:item_route' tender.pk proposal.source_id %}" data-route-source="{{ proposal.source_id }}" data-route-tender="{{ tender.pk }}" data-route-state="{{ proposal.production_route.state }}">{{ proposal.production_route.label }}</button>{% endif %}
-          {% if proposal.analysis_incomplete %}<p class="ts-sub">Состав определён · ТЗ дополняется…</p>{% endif %}
-          {% if proposal.name_changed %}<p class="ts-sub">Уточнено название.</p>{% endif %}
-          {% if proposal.quantity_changed or proposal.unit_changed %}<p class="ts-fact-added">Количество: {{ proposal.quantity|floatformat:"-2" }} {{ proposal.unit }}</p>{% endif %}
-          {% if proposal.changed_rows %}<details class="ts-review-facts"{% if proposal.changed_rows|length < 5 and proposal.relationship != "component" %} open{% endif %}><summary>Дополнения и уточнения ТЗ · {{ proposal.changed_rows|length }}</summary><ul class="ts-chars">{% for ch in proposal.changed_rows %}<li>{% include "tender_selection/_characteristic.html" %}</li>{% endfor %}</ul></details>{% endif %}
-          {% if proposal.removed_rows %}<details class="ts-review-facts"><summary>Исключить из ТЗ · {{ proposal.removed_rows|length }}</summary><ul>{% for row in proposal.removed_rows %}<li>{{ row.name }}: {{ row.value }}</li>{% endfor %}</ul></details>{% endif %}
-          {% if proposal.review_error %}<p>{{ proposal.review_error }}</p>{% endif %}
-          {% if proposal.document and not proposal.changed_rows %}<button type="button" class="ts-doc-link ts-review-source" data-doc-preview="{{ proposal.document.index }}" data-doc-name="{{ proposal.document.name }}">Источник · {{ proposal.document.name }}</button>{% endif %}
-        </article>
-        {% endfor %}
-      </div>
-      {% endfor %}
+      <h3>Правки ТЗ <small class="ts-sub">· {{ document_proposal_ids|length }}</small></h3>
       {% if request.user.is_superuser %}
-      {% if analysis_status.processing %}
-      <p class="ts-sub" role="status">Сверяем ТЗ. После завершения проверки здесь появятся действия по согласованию.</p>
-      {% elif document_proposals_incomplete or analysis_status.code == "ANALYSIS_INCOMPLETE" %}
-      <p class="ts-warn" role="status">Сверка ТЗ не завершена. Черновик можно посмотреть, но принимать или отклонять его пока нельзя. Проверьте причину ошибки и повторите «Обновить».</p>
-      {% else %}
       <form class="ts-document-proposal__actions" data-document-review-actions method="post" action="{% url 'tender_selection:all_document_proposals_action' tender.pk %}{% if request.GET.workspace %}?workspace=1{% endif %}">{% csrf_token %}<input type="hidden" name="proposal_ids" value="{{ document_proposal_ids|join:',' }}"><button class="button-success" name="action" value="accept">Принять все правки</button><button class="button-secondary" name="action" value="reject">Отклонить все</button></form>
       {% endif %}
-      {% endif %}
+      <details class="ts-review-facts ts-review-overview"><summary>Посмотреть правки по товарам</summary>
+      {% for proposal_group in document_proposal_groups %}
+      <section class="ts-review-group" aria-label="{{ proposal_group.display_name }}">
+        <h4>{{ proposal_group.display_name }}</h4>
+        <div class="ts-review-compare"><div class="ts-review-before"><small>Было</small><strong>{{ proposal_group.parent.original_text }}</strong><span>{{ proposal_group.parent_quantity|floatformat:"-2" }} {{ proposal_group.parent_unit }}{% if proposal_group.is_kit %} · {{ proposal_group.original_values.price|rub_precise }} за набор · {{ proposal_group.original_values.sum|rub_precise }} всего{% endif %}</span></div>
+        <div class="ts-review-after"><small>Стало</small>
+        {% for proposal in proposal_group.items %}{% include "tender_selection/_document_proposal.html" %}{% endfor %}
+        </div></div>
+      </section>
+      {% endfor %}
+      </details>
     </section>
     {% endif %}
+    {% if display_items %}
+    {% if v2_questions %}<div class="ts-question-indicator"><a href="#owner-question-{{ v2_questions.0.pk }}">Нужно уточнить · {{ v2_questions|length }}</a></div>{% endif %}
+    {% endif %}
+    {% include "tender_selection/_product_editor.html" %}
+    {% if not product_editor and display_items %}<h3 class="settings-subtitle">Перечень товаров ({{ display_item_count }})</h3>{% endif %}
+    {% if display_items or product_editor %}
+    <div class="ts-products-workspace" data-products-workspace>
+      <div class="ts-products-list" data-products-list aria-label="Список товаров">
+        <div class="ts-products-columns"><span>Товар</span><span class="ts-quantity-heading">Количество <i class="ts-column-lock"></i></span><span>Ед. ОКЕИ</span><span class="ts-finance-values"><span>НМЦК, ₽ <i class="ts-column-lock"></i></span><span>РРЦ <span data-rrp-info title="{% if tender_economy.actual %}По цене контракта{% else %}Плановое снижение {{ planned_reduction|floatformat:'-2' }}%{% endif %}" aria-label="Основание РРЦ" tabindex="0">ⓘ</span></span><span>Себестоимость</span><span>Прибыль <span title="До НДС и общих расходов. Цена и прибыль набора не распределяются между компонентами." tabindex="0" aria-label="Прибыль до НДС и общих расходов">ⓘ</span></span></span><span></span></div>
+        {% for item in ungrouped_display_items %}{% include "tender_selection/_product_entry.html" with entry_prefix="single" finance_key=item.finance_key %}
+        {% if item.components_detail %}<div class="ts-products-children">{% for component in item.components_detail %}{% include "tender_selection/_product_entry.html" with item=component entry_prefix=component.finance_key finance_key=component.finance_key components_only=True %}{% endfor %}</div>{% endif %}{% endfor %}
+        {% for group in display_item_groups %}
+        <section class="ts-products-group" aria-label="{{ group.name }}">
+          <article class="ts-product-entry" data-product-key="group-{{ group.key }}">
+            <button type="button" class="ts-product-select" data-product-select aria-expanded="false"><span class="ts-product-name"><strong>{% for part in group.name_parts %}<span{% if part.added %} class="ts-fact-added"{% endif %}>{{ part.text }}</span>{% endfor %}</strong>{% include "tender_selection/_regime_indicator.html" with regime=group.national_regime %}<small>{% if group.supply_kind == "kit" %}Набор{% else %}Состав исходной позиции{% endif %} · {{ group.items|length }} составляющих</small></span><span class="ts-product-quantity">{{ group.original.quantity|floatformat:"-2"|default:"—" }}</span><span class="ts-product-unit">{{ group.original.unit|friendly_unit }}</span>{% include "tender_selection/_product_financials.html" with finance=group.finance finance_key=group.finance_key finance_view="row" %}<span aria-hidden="true">›</span></button>
+            <div class="ts-product-content" data-product-content hidden>
+              <header class="ts-product-heading"><h3>{{ group.name }}</h3><button type="button" class="ts-quiet" data-product-close>← К списку товаров</button></header>
+              <p class="ts-sub">{{ group.original.quantity|floatformat:"-2"|default:"—" }} {{ group.original.unit }}</p>
+              {% include "tender_selection/_product_financials.html" with finance=group.finance finance_key=group.finance_key finance_view="detail" %}
+              
+              <p class="ts-sub">Цена группы не распределялась между составляющими.</p>
+              {% include "tender_selection/_product_proposals.html" with proposal_groups=group.document_proposal_groups %}
+              <h4>Состав</h4>
+              {% for item in group.items %}<button type="button" class="ts-product-component" data-product-target="{% if item.source_id %}source-{{ item.source_id }}{% else %}group-{{ group.key }}-{{ forloop.counter0 }}{% endif %}">{{ item.name }} · {{ item.quantity|floatformat:"-2"|default:"—" }} {{ item.unit }} ›</button>{% endfor %}
+              {% include "tender_selection/_product_financials.html" with finance=group.finance finance_key=group.finance_key finance_view="footer" %}
+              {% include "tender_selection/_1875.html" with regime=group.national_regime %}
+              {% include "tender_selection/_gisp_placeholder.html" with regime=group.national_regime %}
+            </div>
+          </article>
+          <div class="ts-products-children">
+            {% for item in group.items %}{% with group_id=group.key|stringformat:"s" %}{% with prefix="group-"|add:group_id %}{% include "tender_selection/_product_entry.html" with components_only=True entry_prefix=prefix finance_key=item.finance_key %}{% if item.components_detail %}<div class="ts-products-children">{% for component in item.components_detail %}{% include "tender_selection/_product_entry.html" with item=component components_only=True entry_prefix=component.finance_key finance_key=component.finance_key %}{% endfor %}</div>{% endif %}{% endwith %}{% endwith %}{% endfor %}
+          </div>
+        </section>
+        {% endfor %}
+      </div>
+      <section class="ts-product-inspector" data-product-inspector aria-label="Рабочая область товара" hidden></section>
+    </div>
+    {% if product_finance_totals %}<div class="ts-products-total"><strong>Итого</strong>{% include "tender_selection/_product_financials.html" with finance=product_finance_totals finance_key="total" finance_view="total" %}</div>{% endif %}
+    {% include "tender_selection/_finance_note.html" %}
+    {% endif %}
+    {% if display_items or product_calculation %}{% include "tender_selection/_tender_economy.html" %}{% endif %}
+    {% if display_source_financials %}<section class="ts-derived-note"><strong>Стоимость исходных позиций по извещению</strong><p>Указаны исходные количества и суммы. Стоимость изменённого состава рассчитывается отдельно.</p><div class="table-wrapper"><table class="table"><thead><tr><th>Позиция</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>{% for source in display_source_financials %}<tr><td>{{ source.name }}</td><td>{{ source.quantity|floatformat:"-2" }} {{ source.unit }}</td><td>{% if source.price is not None %}{{ source.price|rub_precise }}{% else %}—{% endif %}</td><td>{% if source.sum is not None %}{{ source.sum|rub_precise }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
 
 </div>

@@ -304,8 +304,9 @@ class ProtocolCardTests(TestCase):
 
         response = self._card()
 
-        self.assertContains(response, "Победитель: ИНН 771978661830 · мы.")
-        self.assertContains(response, "Исполнение контракта: с 01.11.2026 по 31.12.2026.")
+        self.assertContains(response, "ИНН победителя")
+        self.assertContains(response, "771978661830")
+        self.assertContains(response, "01.11.2026 — 31.12.2026")
 
     def test_saving_bid_amount_decides_status(self):
         self.tender.bid_number = ""

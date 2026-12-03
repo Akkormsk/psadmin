@@ -255,7 +255,7 @@ def _tender_keywords(tender, card=None) -> set[str]:
     return kws
 
 
-def price_stats_for(tender, card=None, *, diag: dict | None = None, exclude_purchase_number: str | None = None) -> dict | None:
+def price_stats_for(tender, card=None, *, diag: dict | None = None, exclude_purchase_number: str | None = None, include_charts: bool = False) -> dict | None:
     """Сводка по снижению цен на похожих закупках — для раздела карточки.
 
     Источник один — своя воронка (ContractStat, own_funnel=True: любой
@@ -317,7 +317,7 @@ def price_stats_for(tender, card=None, *, diag: dict | None = None, exclude_purc
     median = statistics.median(discounts)
     display = matches[: settings.stats_target_count]
 
-    return {
+    result = {
         "count": len(matches),
         "displayed_count": len(display),
         "won_count": sum(1 for row in matches if row.is_ours),
@@ -330,9 +330,23 @@ def price_stats_for(tender, card=None, *, diag: dict | None = None, exclude_purc
         "examples": [
             {
                 "subject": row.subject, "region": row.region, "nmck": row.nmck,
+                "purchase_number": row.purchase_number, "participants_count": row.participants_count,
+                "same_customer": bool(tender.customer_inn and row.customer_inn == tender.customer_inn),
                 "final_price": row.final_price, "discount_pct": row.discount_pct,
                 "contract_date": row.contract_date, "is_ours": row.is_ours,
             }
             for row in display
         ],
     }
+    if include_charts:
+        from .market_presentation import market_charts
+        from .models import TenderHistory
+        result["charts"] = market_charts(matches, tender)
+        histories = TenderHistory.objects.filter(pk__in=[row.history_id for row in display if row.history_id])
+        history_by_id = {row["id"]: row for row in histories.values("id", "tender_id", "source_url")}
+        for example, row in zip(result["examples"], display):
+            history = history_by_id.get(row.history_id, {})
+            example["history_tender_id"] = history.get("tender_id")
+            source_url = history.get("source_url") or ""
+            example["source_url"] = source_url if source_url.startswith(("https://", "http://")) else ""
+    return result

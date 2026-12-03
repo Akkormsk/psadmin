@@ -67,7 +67,7 @@ class ItemRiskTests(TestCase):
         review = self.tender.review
         result = risk_projection(self.tender, original)
         self.assertEqual(result["risk_level"], "high")
-        self.assertEqual({factor["code"] for factor in result["risk_factors"]}, {"item_1875_ban", "item_1875_confirmation", "item_1875_unknown"})
+        self.assertEqual({factor["code"] for factor in result["risk_factors"]}, {"item_1875_ban", "item_1875_confirmation"})
         ban = next(factor for factor in result["risk_factors"] if factor["code"] == "item_1875_ban")
         self.assertIn("Ручка", ban["text"])
         self.assertTrue(ban["items"][0]["regime"]["basis"])
@@ -80,6 +80,148 @@ class ItemRiskTests(TestCase):
         result = risk_projection(self.tender, {"risk_level": "high", "risk_facts": {"documents_sufficient": True}, "risk_factors": [{"code": "national_regime", "level": "high", "text": "Догадка по ОКПД2"}]})
         self.assertEqual(result["risk_level"], "unknown")
         self.assertFalse(any(factor["level"] in {"high", "medium"} for factor in result["risk_factors"]))
+
+    def test_checked_absence_is_one_quiet_summary_without_unknown_risk_factor(self):
+        from tenders.models import TenderComputeJob
+        from .services import _document_input_fingerprint
+        self.tender.notification_raw = {'source': {'notificationInfo': {'purchaseObjectsInfo': {
+            'notDrugPurchaseObjectsInfo': {'purchaseObject': [{'name': 'Блокнот'}, {'name': 'Ручка'}]}}}}}
+        self.tender.save(update_fields=['notification_raw'])
+        self.tender.notification_raw['source']['attachmentsInfo'] = {'attachmentInfo': [{'url': 'https://zakupki.gov.ru/spec', 'fileName': 'ТЗ.docx'}]}
+        self.tender.save(update_fields=['notification_raw'])
+        job = TenderComputeJob.objects.create(tender=self.tender, version='v2-intake', status='needs_review', diagnostics={
+            'document_input_fingerprint': _document_input_fingerprint(self.tender),
+            'stages': {'documents': {'state': 'complete'}, 'national_regime': {'state': 'complete'}},
+        })
+        result = risk_projection(self.tender, {'risk_facts': {'documents_sufficient': True}})
+        self.assertTrue(result['national_regime_checked'])
+        self.assertEqual(result['national_regime'], 'Требования по ПП №1875 в проверенных материалах не указаны.')
+        self.assertFalse(result['risk_factors'])
+        from django.template.loader import render_to_string
+        rendered = render_to_string('tender_selection/_risk_block.html', {'risk': result})
+        self.assertNotIn('По товарам и источникам', rendered)
+        self.assertNotIn('требует проверки', rendered)
+        self.assertEqual(result['risk_level'], 'unknown')
+        self.assertEqual(result['risk_categories']['national'], 'low')
+        self.assertTrue(all(item['regime']['status'] == 'unknown' for item in result['risk_facts']['national_regime_items']))
+        stale_risk = risk_projection(self.tender, {'stale': True, 'risk_facts': {'documents_sufficient': True}})
+        self.assertTrue(stale_risk['stale'])
+        self.assertTrue(stale_risk['national_regime_checked'])
+        self.assertNotIn('Проверка документов не завершена', stale_risk['national_regime'])
+        job.diagnostics['source_reading'] = {'read': 2, 'total': 2, 'complete': True}
+        job.save(update_fields=['diagnostics'])
+        self.assertTrue(risk_projection(self.tender, {'stale': True})['national_regime_checked'])
+        job.diagnostics['source_reading'] = {'read': 1, 'total': 2, 'complete': False}
+        job.save(update_fields=['diagnostics'])
+        self.assertFalse(risk_projection(self.tender)['national_regime_checked'])
+        job.diagnostics.pop('source_reading')
+        job.diagnostics['analysis_gaps'] = [{'stage': 'documents', 'reason': 'Файл недоступен'}]
+        job.save(update_fields=['diagnostics'])
+        incomplete = risk_projection(self.tender, {'risk_facts': {'documents_sufficient': True}})
+        self.assertFalse(incomplete['national_regime_checked'])
+        self.assertIn('Проверка документов не завершена', incomplete['national_regime'])
+        self.assertEqual(incomplete['risk_level'], 'unknown')
+        job.diagnostics.pop('analysis_gaps')
+        job.diagnostics['document_input_fingerprint'] = 'old-inputs'
+        job.save(update_fields=['diagnostics'])
+        self.assertFalse(risk_projection(self.tender)['national_regime_checked'])
+
+    def test_unknown_item_has_no_repeated_expander_but_conflicting_evidence_remains_visible(self):
+        from django.template.loader import render_to_string
+        from .national_regime import annotation
+        quiet = render_to_string('tender_selection/_1875.html', {'regime': annotation()})
+        self.assertNotIn('<details', quiet)
+        self.assertIn('1875: не указано', quiet)
+        conflict = render_to_string('tender_selection/_1875.html', {'regime': annotation(basis=[{'quote': 'Источники расходятся'}])})
+        self.assertIn('<details', conflict)
+
+    def test_import_reuses_notice_and_keeps_previous_item_evidence(self):
+        from tenders.calculation_v2_pipeline import ingest_source_items
+        from .national_regime import source_item_status, tender_items
+        sources = ingest_source_items(self.tender)
+        self.assertEqual([row.pk for row in ingest_source_items(self.tender)], [row.pk for row in sources])
+        pen = sources[0]
+        raw = deepcopy(self.tender.notification_raw)
+        raw['source']['notificationInfo']['purchaseObjectsInfo']['notDrugPurchaseObjectsInfo']['purchaseObject'][0]['restrictionsInfo'] = {'isRestrictForeignPurchaseObjects': True}
+        self.tender.notification_raw = raw
+        self.tender.save(update_fields=['notification_raw'])
+        # A different current notice must not rewrite the saved position's origin.
+        self.assertEqual(source_item_status(pen)['status'], 'ban')
+        self.assertEqual(tender_items(self.tender)[0]['regime']['status'], 'ban')
+        updated = ingest_source_items(self.tender)
+        self.assertNotEqual(updated[0].pk, pen.pk)
+        self.assertEqual(updated[0].supersedes_id, pen.pk)
+        self.assertEqual(source_item_status(updated[0])['status'], 'restriction')
+        self.assertEqual(source_item_status(pen)['status'], 'ban')
+
+    def test_known_risk_without_documents_does_not_call_ai(self):
+        from .services import risk_assessment_for
+        with patch('tender_selection.services.documents_html') as ai:
+            result = risk_assessment_for(self.tender)
+        ai.assert_not_called()
+        self.assertEqual(result['risk_level'], 'high')
+        self.assertTrue(result['preliminary'])
+        self.assertEqual(result['risk_facts']['national_regime_items'][0]['regime']['status'], 'ban')
+        self.assertNotEqual(result['risk_facts'].get('documents_sufficient'), True)
+        from django.template.loader import render_to_string
+        html = render_to_string('tender_selection/_risk_block.html', {'risk': result, 'risk_error': self.tender.risk_error})
+        self.assertIn('Ручка', html)
+        self.assertNotIn('data-risk-refresh', html)
+        self.assertNotIn('Для полной оценки нужны доступные документы', html)
+
+    def test_existing_position_gains_saved_evidence_without_replacing_accepted_changes(self):
+        from tenders.calculation_v2_pipeline import ingest_source_items, _fingerprint, _notification_rows
+        from tenders.models import TenderSourceItem
+        from .national_regime import source_item_status
+        source = ingest_source_items(self.tender)[0]
+        row = _notification_rows(self.tender)[0]
+        source.metadata.pop('notification_national_regime')
+        source.metadata['source_fingerprint'] = _fingerprint({'name': row['name'], 'quantity': row['quantity'],
+            'unit': row['unit'], 'requirements': {'characteristics': row.get('characteristics') or []}, 'code': row.get('code') or ''})
+        source.is_active = False
+        source.save(update_fields=['metadata', 'is_active'])
+        accepted = TenderSourceItem.objects.create(tender=self.tender, source_key='accepted-pen',
+            source_type='document_enrichment', parent=source, original_text='Ручка синяя', metadata={'relationship': 'enrich'})
+        self.assertEqual(ingest_source_items(self.tender)[0].pk, source.pk)
+        source.refresh_from_db()
+        accepted.refresh_from_db()
+        self.assertFalse(source.is_active)
+        self.assertTrue(accepted.is_active)
+        self.assertEqual(source_item_status(accepted)['status'], 'ban')
+
+    def test_read_preserves_known_risk_without_asking_for_documents(self):
+        from .services import risk_assessment_for
+        with patch("tender_selection.services.documents_html") as fetch:
+            result = risk_assessment_for(self.tender, force=True)
+        fetch.assert_not_called()
+        self.assertEqual(result["risk_level"], "high")
+
+    def test_read_preserves_previous_assessment(self):
+        from .services import risk_assessment_for
+        previous = {'risk_factors': [{'code': 'short_deadline', 'level': 'high', 'text': 'Короткий срок'}], 'risk_facts': {'documents_sufficient': True}}
+        self.tender.risk_assessment = previous
+        self.tender.save(update_fields=['risk_assessment'])
+        result = risk_assessment_for(self.tender, force=True)
+        self.assertIn('item_1875_ban', {factor['code'] for factor in result['risk_factors']})
+        self.assertIn('short_deadline', {factor['code'] for factor in result['risk_factors']})
+        self.tender.refresh_from_db()
+        self.assertEqual(self.tender.risk_assessment, previous)
+
+    def test_all_saved_states_are_shared_with_assistant_without_current_notice(self):
+        from tenders.calculation_v2_pipeline import ingest_source_items
+        from .national_regime import source_item_status, tender_items, FIELDS
+        rows = self.tender.notification_raw['source']['notificationInfo']['purchaseObjectsInfo']['notDrugPurchaseObjectsInfo']['purchaseObject']
+        rows.extend([{'name': 'Открытка', 'restrictionsInfo': {'isPreferenseRFPurchaseObjects': True}}, {'name': 'Коробка', 'restrictionsInfo': dict.fromkeys(FIELDS, False)}])
+        self.tender.save(update_fields=['notification_raw'])
+        sources = ingest_source_items(self.tender)
+        self.tender.notification_raw = {}
+        self.tender.save(update_fields=['notification_raw'])
+        expected = ['ban', 'restriction', 'unknown', 'advantage', 'none']
+        self.assertEqual({row['source_id']: row['regime']['status'] for row in tender_items(self.tender)},
+                         {source.pk: status for source, status in zip(sources, expected)})
+        for source, status in zip(sources, expected):
+            self.assertEqual(source_item_status(source)['status'], status)
+            self.assertIn(source_item_status(source)['label'], source.national_regime())
 
 
 class NationalReviewTests(TestCase):
@@ -105,12 +247,15 @@ class NationalReviewTests(TestCase):
         parent.refresh_from_db(); self.tender.refresh_from_db()
         self.assertTrue(parent.is_active)
         self.assertEqual(self.tender.review, initial_review)
-        self.assertFalse(TenderSourceItem.objects.filter(pk=proposal.pk).exists())
+        proposal.refresh_from_db()
+        self.assertEqual(proposal.source_type, 'document_rejected')
+        self.assertFalse(proposal.is_active)
         proposal = self.stage([row])["created"][0]
         decide_document_proposals(self.admin, self.tender.pk, parent.pk, "accept")
         proposal.refresh_from_db()
         self.assertEqual(source_item_status(proposal)["color"], "red")
         self.assertEqual(source_item_status(proposal)["basis"][0]["quote"], quote)
+        self.assertEqual([row['decision'] for row in proposal.metadata['review_history']], ['reject', 'accept'])
 
     def test_complete_response_wrappers_keep_validation_and_use_one_gateway_call(self):
         from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality
@@ -122,7 +267,7 @@ class NationalReviewTests(TestCase):
             self.assertEqual(len(output), 1)
             self.assertEqual(gateway.call_count, 1)
             self.assertIn("response_contract", gateway.call_args.kwargs)
-        self.assertIn("1875: требуется проверка", self.parents[0].national_regime())
+        self.assertIn("1875: не указано", self.parents[0].national_regime())
 
     def test_card_renders_separate_item_statuses_and_exact_structured_evidence(self):
         from django.urls import reverse
@@ -143,7 +288,7 @@ class NationalReviewTests(TestCase):
         self.assertContains(response, "Запрет на иностранные товары: да")
         self.assertNotContains(response, "isProhibitionForeignPurchaseObjects")
         self.assertNotContains(response, "$.source.notificationInfo")
-        self.assertContains(response, "Товары и основания")
+        self.assertContains(response, "По товарам и источникам")
 
     def test_assistant_read_uses_same_item_evidence_service(self):
         from tenders.assistant_tools import execute_tool

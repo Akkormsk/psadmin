@@ -103,7 +103,9 @@ def sync_contract_stat(stat, *, using="default"):
     if not history.tender_id and stat.is_ours:
         history.outcome_status = Tender.OUTCOME_WON
     history.updated_at = timezone.now()
-    history.save(using=using)
+    # A statistics refresh must not overwrite a concurrent result comment or financial snapshot.
+    history.save(using=using, update_fields=[*mapping.values(), "forecast_included", "shared_purchase",
+                                           "own_funnel", "legacy_data", "outcome_status", "updated_at"])
     ContractStat.objects.using(using).filter(pk=stat.pk).update(history_id=history.pk)
     stat.history_id = history.pk
 

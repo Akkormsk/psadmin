@@ -4,6 +4,7 @@ import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.dispatch import receiver
 from django.utils import timezone
 
 
@@ -510,6 +511,12 @@ class TenderEstimate(models.Model):
     пересчитать или удалить, а факт того, что случилось с тендером, должен
     остаться."""
 
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Черновик"
+        FINALIZED = "finalized", "Зафиксирован"
+
+    status = models.CharField("Состояние версии расчёта", max_length=16, choices=Status.choices, default=Status.DRAFT)
+    supersedes = models.ForeignKey("self", verbose_name="Предыдущий расчёт", null=True, blank=True, on_delete=models.PROTECT, related_name="revisions")
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tender_estimates", verbose_name="Ответственный")
     tender = models.ForeignKey(
         "tender_selection.Tender", on_delete=models.SET_NULL, null=True, blank=True,
@@ -534,18 +541,30 @@ class TenderEstimate(models.Model):
     def __str__(self):
         return f"{self.tender_number} — {self.name}"
 
+    def clean(self):
+        super().clean()
+        if self.supersedes_id and (self.supersedes_id == self.pk or self.supersedes.tender_id != self.tender_id):
+            raise ValidationError({"supersedes": "Предыдущий расчёт должен принадлежать тому же тендеру."})
+
     def display_status(self):
-        """Черновик/Готово — не хранимый статус, а вид по полноте ЭТОГО расчёта
-        (тендер может иметь несколько просчётов); дальше стадия сделки — общая
-        для тендера, берём с него."""
+        """Черновик/Готово — вид по полноте рабочего расчёта; стадия сделки
+        остаётся общей для тендера и берётся с него."""
         from tender_selection.models import Tender
 
         if self.tender_id and self.tender.outcome_status != Tender.OUTCOME_DRAFT:
             return self.tender.get_outcome_status_display()
-        return "Готово" if not self.summary_snapshot.get("is_incomplete", True) else "Черновик"
+        if self.summary_snapshot.get("is_incomplete", True):
+            return "Черновик"
+        from .input_freshness import estimate_input_status
+        return "Требует проверки" if estimate_input_status(self)['financial_state'] != 'current' else "Готово"
+
+    def input_status_label(self):
+        from .input_freshness import estimate_input_status
+        return estimate_input_status(self)['label']
 
     assistant_read_computed_fields = {
         "display_status": models.CharField("Статус расчёта", help_text="Статус расчёта как на сайте; не статус связанного тендера."),
+        "input_status_label": models.CharField("Актуальность требований и условий расчёта"),
     }
     assistant_read_computed_related = ("tender",)
 
@@ -556,11 +575,18 @@ class TenderEstimate(models.Model):
         incomplete = self.summary_snapshot.get("is_incomplete", True)
         if not self.tender_id:
             return incomplete
-        return self.tender.outcome_status == Tender.OUTCOME_DRAFT and incomplete
+        if self.tender.outcome_status != Tender.OUTCOME_DRAFT:
+            return False
+        if incomplete:
+            return True
+        from .input_freshness import estimate_input_status
+        return estimate_input_status(self)['state'] == 'stale'
 
 
 class TenderLine(models.Model):
     estimate = models.ForeignKey(TenderEstimate, verbose_name="Расчёт тендера", on_delete=models.CASCADE, related_name="lines")
+    commercial_item = models.ForeignKey("TenderCommercialItem", verbose_name="Рабочий товар", null=True, blank=True, on_delete=models.PROTECT, related_name="estimate_lines")
+    component = models.ForeignKey("CalculationComponent", verbose_name="Компонент", null=True, blank=True, on_delete=models.PROTECT, related_name="estimate_lines")
     name = models.CharField("Наименование", max_length=500)
     quantity = models.DecimalField("Количество", max_digits=14, decimal_places=2)
     nmck_unit = models.DecimalField("НМЦК за единицу", max_digits=14, decimal_places=2)
@@ -578,9 +604,18 @@ class TenderLine(models.Model):
         ordering = ["sort_order", "pk"]
         verbose_name = "Товар"
         verbose_name_plural = "Товары"
+        constraints = [models.CheckConstraint(condition=models.Q(commercial_item__isnull=True) | models.Q(component__isnull=True), name="tender_line_one_subject")]
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        super().clean()
+        if self.commercial_item_id and self.component_id:
+            raise ValidationError("У строки расчёта должен быть один предмет расчёта.")
+        subject = self.component.commercial_item if self.component_id else self.commercial_item
+        if subject and self.estimate_id and subject.tender_id != self.estimate.tender_id:
+            raise ValidationError("Предмет расчёта должен принадлежать тендеру расчёта.")
 
 
 class Order(models.Model):
@@ -1039,6 +1074,7 @@ class TenderComputeLine(models.Model):
     source_item=models.ForeignKey(TenderSourceItem,on_delete=models.PROTECT,related_name="compute_lines")
     commercial_item=models.ForeignKey("TenderCommercialItem",null=True,blank=True,on_delete=models.SET_NULL,related_name="compute_lines")
     component=models.ForeignKey("CalculationComponent",null=True,blank=True,on_delete=models.SET_NULL,related_name="compute_lines")
+    provider_quote = models.ForeignKey(ProviderCalculationQuote, verbose_name="Расчёт исполнителя", null=True, blank=True, on_delete=models.PROTECT, related_name="compute_lines")
     input_snapshot=models.JSONField(default=dict,blank=True); route_key=models.CharField(max_length=100,blank=True); engine_key=models.CharField(max_length=100,blank=True); route_confidence=models.DecimalField(max_digits=5,decimal_places=4,null=True,blank=True); route_metadata=models.JSONField(default=dict,blank=True)
     status=models.CharField(max_length=32,default="queued"); result=models.JSONField(default=dict,blank=True); diagnostics=models.JSONField(default=dict,blank=True)
     class Meta: constraints=[models.UniqueConstraint(fields=["job","source_item"],name="unique_v2_compute_line")]
@@ -1047,6 +1083,7 @@ class TenderComputeWorkUnit(models.Model):
     job=models.ForeignKey(TenderComputeJob,on_delete=models.CASCADE,related_name="work_units")
     component=models.ForeignKey("CalculationComponent",null=True,blank=True,on_delete=models.SET_NULL,related_name="work_units")
     operation_step=models.ForeignKey("ComponentOperationStep",null=True,blank=True,on_delete=models.SET_NULL,related_name="work_units")
+    provider_quote = models.ForeignKey(ProviderCalculationQuote, verbose_name="Расчёт исполнителя", null=True, blank=True, on_delete=models.PROTECT, related_name="work_units")
     engine_key=models.CharField(max_length=100); dedupe_key=models.CharField(max_length=128); input_fingerprint=models.CharField(max_length=128); status=models.CharField(max_length=32,default="queued")
     lines=models.ManyToManyField(TenderComputeLine,related_name="work_units"); result=models.JSONField(default=dict,blank=True); diagnostics=models.JSONField(default=dict,blank=True); attempt_count=models.PositiveIntegerField(default=0); error=models.JSONField(default=dict,blank=True)
     operation_steps=models.ManyToManyField("ComponentOperationStep", related_name="preparation_work_units", blank=True)
@@ -1081,17 +1118,162 @@ class ConversationAttachment(models.Model):
 class KnowledgeRecord(models.Model):
     feedback_event=models.ForeignKey(OwnerFeedbackEvent,null=True,blank=True,on_delete=models.SET_NULL); scope_type=models.CharField(max_length=64); scope_context=models.JSONField(default=dict,blank=True); applicability=models.JSONField(default=dict,blank=True); payload=models.JSONField(default=dict,blank=True); confidence=models.DecimalField(max_digits=5,decimal_places=4,null=True,blank=True); status=models.CharField(max_length=24,default="draft"); supersedes=models.ForeignKey("self",null=True,blank=True,on_delete=models.SET_NULL); created_at=models.DateTimeField(auto_now_add=True); updated_at=models.DateTimeField(auto_now=True)
 
+class Task(models.Model):
+    name = models.CharField("Название", max_length=300)
+    description = models.TextField("Описание", blank=True)
+    created_at = models.DateTimeField("Создана", auto_now_add=True)
+
+    def __str__(self):
+        return self.name
+
+
+class WorkBoard(models.Model):
+    name = models.CharField("Название", max_length=200)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="Создал",
+        on_delete=models.PROTECT, related_name="workboards",
+    )
+    created_at = models.DateTimeField("Создана", auto_now_add=True)
+    updated_at = models.DateTimeField("Обновлена", auto_now=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+        verbose_name = "Доска"
+        verbose_name_plural = "Доски"
+
+    def __str__(self):
+        return self.name
+
+
+class WorkBoardColumn(models.Model):
+    class Kind(models.TextChoices):
+        QUEUE = "queue", "В очереди"
+        STANDARD = "standard", "Обычная"
+        DONE = "done", "Готово"
+
+    DEFAULT_QUEUE_NAME = "В очереди"
+    DEFAULT_DONE_NAME = "Готово"
+
+    board = models.ForeignKey(
+        WorkBoard, verbose_name="Доска", on_delete=models.CASCADE, related_name="columns",
+    )
+    name = models.CharField("Название", max_length=120)
+    kind = models.CharField("Назначение", max_length=16, choices=Kind.choices, default=Kind.STANDARD)
+    position = models.PositiveIntegerField("Порядок")
+    created_at = models.DateTimeField("Создана", auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        verbose_name = "Колонка доски"
+        verbose_name_plural = "Колонки доски"
+        constraints = [
+            models.UniqueConstraint(fields=["board", "position"], name="unique_workboard_column_position"),
+            models.UniqueConstraint(
+                fields=["board", "kind"], condition=models.Q(kind="queue"),
+                name="unique_workboard_queue_column",
+            ),
+            models.UniqueConstraint(
+                fields=["board", "kind"], condition=models.Q(kind="done"),
+                name="unique_workboard_done_column",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.board}: {self.name}"
+
+
+class WorkBoardCard(models.Model):
+    board = models.ForeignKey(
+        WorkBoard, verbose_name="Доска", on_delete=models.CASCADE, related_name="cards",
+    )
+    column = models.ForeignKey(
+        WorkBoardColumn, verbose_name="Колонка", on_delete=models.PROTECT, related_name="cards",
+    )
+    task = models.OneToOneField(
+        Task, verbose_name="Задача", null=True, blank=True,
+        on_delete=models.CASCADE, related_name="workboard_card",
+    )
+    tender = models.OneToOneField(
+        "tender_selection.Tender", verbose_name="Тендер", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="workboard_card",
+    )
+    position = models.PositiveIntegerField("Порядок", default=0)
+    completed_at = models.DateTimeField("Завершена", null=True, blank=True)
+    import_key = models.CharField("Ключ импорта", max_length=64, null=True, blank=True, editable=False)
+    created_at = models.DateTimeField("Создана", auto_now_add=True)
+    updated_at = models.DateTimeField("Обновлена", auto_now=True)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        verbose_name = "Карточка доски"
+        verbose_name_plural = "Карточки доски"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(task__isnull=False, tender__isnull=True)
+                    | models.Q(task__isnull=True, tender__isnull=False)
+                ),
+                name="workboard_card_exactly_one_subject",
+            ),
+            models.UniqueConstraint(fields=["board", "import_key"], name="unique_workboard_import_key"),
+        ]
+
+    def _column_kind(self, using):
+        column = WorkBoardColumn.objects.using(using).filter(pk=self.column_id).values("board_id", "kind").first()
+        if column is None:
+            return None
+        if column["board_id"] != self.board_id:
+            raise ValidationError({"column": "Колонка должна принадлежать выбранной доске."})
+        return column["kind"]
+
+    def _validate_subject(self, using):
+        if bool(self.task_id) == bool(self.tender_id):
+            raise ValidationError("Карточка должна относиться к одной задаче или одному тендеру.")
+        if self.tender_id:
+            from tender_selection.models import Tender
+
+            if not Tender.objects.using(using).filter(
+                pk=self.tender_id, outcome_status=Tender.OUTCOME_WON,
+            ).exists():
+                raise ValidationError({"tender": "На доску исполнения можно добавить только выигранный тендер."})
+
+    def clean(self):
+        super().clean()
+        using = self._state.db or "default"
+        self._validate_subject(using)
+        self._column_kind(using)
+
+    def save(self, *args, **kwargs):
+        from django.db import router
+
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        self._validate_subject(using)
+        kind = self._column_kind(using)
+        self.completed_at = timezone.now() if kind == WorkBoardColumn.Kind.DONE else None
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"completed_at"}
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        subject = self.task if self.task_id else self.tender
+        return str(subject)
+
+
 class TenderCommercialItem(models.Model):
     class Structure(models.TextChoices):
         SIMPLE = "simple", "Simple"
         AGGREGATE = "aggregate", "Aggregate"
         COMPOSITE = "composite", "Composite"
 
-    tender = models.ForeignKey("tender_selection.Tender", on_delete=models.CASCADE, related_name="v2_commercial_items")
+    tender = models.ForeignKey("tender_selection.Tender", on_delete=models.CASCADE, related_name="v2_commercial_items", null=True, blank=True)
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="commercial_items", null=True, blank=True)
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="commercial_items", null=True, blank=True)
     job = models.ForeignKey(TenderComputeJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="commercial_items")
     source_items = models.ManyToManyField(TenderSourceItem, related_name="commercial_items")
     source_key = models.CharField(max_length=160)
     display_name = models.TextField()
+    description = models.TextField("Описание", blank=True)
+    position = models.PositiveIntegerField("Порядок", default=0)
     quantity = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     unit = models.CharField(max_length=64, blank=True)
     requirements = models.JSONField(default=dict, blank=True)
@@ -1102,8 +1284,55 @@ class TenderCommercialItem(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["tender", "source_key"], name="unique_v2_commercial_item")]
+        constraints = [
+            models.UniqueConstraint(fields=["tender", "source_key"], name="unique_v2_commercial_item"),
+            models.UniqueConstraint(fields=["order", "source_key"], name="unique_order_commercial_item"),
+            models.UniqueConstraint(fields=["task", "source_key"], name="unique_task_commercial_item"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(tender__isnull=False, order__isnull=True, task__isnull=True)
+                    | models.Q(tender__isnull=True, order__isnull=False, task__isnull=True)
+                    | models.Q(tender__isnull=True, order__isnull=True, task__isnull=False)
+                ),
+                name="commercial_item_exactly_one_owner",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(tender__isnull=False) | models.Q(job__isnull=True),
+                name="commercial_item_tender_job_only",
+            ),
+        ]
         ordering = ["pk"]
+
+    def _validate_tender_links(self, using):
+        if self.job_id and (
+            not self.tender_id
+            or not TenderComputeJob.objects.using(using).filter(pk=self.job_id, tender_id=self.tender_id).exists()
+        ):
+            raise ValidationError({"job": "Задание должно принадлежать тому же тендеру."})
+        if self.pk and self.source_items.using(using).exclude(tender_id=self.tender_id).exists():
+            raise ValidationError({"source_items": "Исходные позиции должны принадлежать тому же тендеру."})
+
+    def clean(self):
+        super().clean()
+        self._validate_tender_links(self._state.db or "default")
+
+    def save(self, *args, **kwargs):
+        from django.db import router
+
+        self._validate_tender_links(kwargs.get("using") or router.db_for_write(type(self), instance=self))
+        return super().save(*args, **kwargs)
+
+
+@receiver(models.signals.m2m_changed, sender=TenderCommercialItem.source_items.through)
+def _validate_commercial_item_sources(sender, instance, action, reverse, model, pk_set, using, **kwargs):
+    if action != "pre_add" or not pk_set:
+        return
+    if reverse:
+        invalid = TenderCommercialItem.objects.using(using).filter(pk__in=pk_set).exclude(tender_id=instance.tender_id).exists()
+    else:
+        invalid = not instance.tender_id or TenderSourceItem.objects.using(using).filter(pk__in=pk_set).exclude(tender_id=instance.tender_id).exists()
+    if invalid:
+        raise ValidationError("Исходные позиции должны принадлежать тому же тендеру.")
 
 
 class CalculationComponent(models.Model):
@@ -1111,7 +1340,11 @@ class CalculationComponent(models.Model):
     source_item = models.ForeignKey(TenderSourceItem, null=True, blank=True, on_delete=models.SET_NULL, related_name="calculation_components")
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="children")
     name = models.TextField()
-    quantity_per_parent = models.DecimalField(max_digits=14, decimal_places=4, default=1)
+    description = models.TextField("Описание", blank=True)
+    quantity_per_parent = models.DecimalField(
+        "Количество на единицу родителя", max_digits=14, decimal_places=4,
+        default=1, null=True, blank=True,
+    )
     unit = models.CharField(max_length=64, blank=True)
     requirements = models.JSONField(default=dict, blank=True)
     provenance = models.JSONField(default=dict, blank=True)
@@ -1123,8 +1356,72 @@ class CalculationComponent(models.Model):
     class Meta:
         ordering = ["sort_order", "pk"]
 
+    def _validate_working_item_links(self, using):
+        if not self.commercial_item_id:
+            return
+        item = TenderCommercialItem.objects.using(using).filter(pk=self.commercial_item_id).values(
+            "tender_id", "order_id", "task_id",
+        ).first()
+        if item is None:
+            return
+        if self.quantity_per_parent is None and item["task_id"] is None:
+            raise ValidationError({"quantity_per_parent": "Количество можно не указывать только для задачи."})
+
+        if self.parent_id:
+            ancestor_id = self.parent_id
+            seen = set()
+            while ancestor_id:
+                if ancestor_id == self.pk or ancestor_id in seen:
+                    raise ValidationError({"parent": "Компонент не может входить сам в себя."})
+                seen.add(ancestor_id)
+                ancestor = CalculationComponent.objects.using(using).filter(pk=ancestor_id).values(
+                    "commercial_item_id", "parent_id",
+                ).first()
+                if ancestor is None or ancestor["commercial_item_id"] != self.commercial_item_id:
+                    raise ValidationError({"parent": "Родитель должен относиться к той же рабочей позиции."})
+                ancestor_id = ancestor["parent_id"]
+
+        if self.source_item_id:
+            if item["tender_id"] is None:
+                raise ValidationError({"source_item": "Исходная позиция доступна только для товара тендера."})
+            allowed = set(
+                TenderCommercialItem.objects.using(using)
+                .filter(pk=self.commercial_item_id, source_items__isnull=False)
+                .values_list("source_items__pk", flat=True)
+            )
+            source_id = self.source_item_id
+            seen = set()
+            while source_id and source_id not in allowed:
+                if source_id in seen:
+                    source_id = None
+                    break
+                seen.add(source_id)
+                source = TenderSourceItem.objects.using(using).filter(pk=source_id).values(
+                    "tender_id", "parent_id",
+                ).first()
+                if source is None or source["tender_id"] != item["tender_id"]:
+                    source_id = None
+                    break
+                source_id = source["parent_id"]
+            if source_id not in allowed:
+                raise ValidationError({"source_item": "Источник должен относиться к той же рабочей позиции."})
+
+    def clean(self):
+        super().clean()
+        self._validate_working_item_links(self._state.db or "default")
+
+    def save(self, *args, **kwargs):
+        from django.db import router
+
+        self._validate_working_item_links(kwargs.get("using") or router.db_for_write(type(self), instance=self))
+        return super().save(*args, **kwargs)
+
     @property
     def effective_quantity(self):
+        if self.commercial_item.task_id and (
+            self.commercial_item.quantity is None or self.quantity_per_parent is None
+        ):
+            return None
         return (self.commercial_item.quantity or 0) * self.quantity_per_parent
 
 
@@ -1139,6 +1436,7 @@ class ComponentRoutePlan(models.Model):
     scope = models.CharField(max_length=16, choices=Scope.choices, default=Scope.COMPONENT)
     status = models.CharField(max_length=32, default="planned")
     metadata = models.JSONField(default=dict, blank=True)
+    supersedes = models.ForeignKey("self", verbose_name="Предыдущий маршрут", null=True, blank=True, on_delete=models.PROTECT, related_name="revisions")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1150,12 +1448,92 @@ class ComponentOperationStep(models.Model):
     должны исполняться последовательно; один step является полным valid route.
     """
     route_plan = models.ForeignKey(ComponentRoutePlan, on_delete=models.CASCADE, related_name="steps")
-    process = models.ForeignKey(ProcessDefinition, on_delete=models.PROTECT, related_name="v2_operation_steps")
+    process = models.ForeignKey(ProcessDefinition, on_delete=models.PROTECT, related_name="v2_operation_steps", null=True, blank=True)
+    manual_name = models.CharField("Название ручного этапа", max_length=300, blank=True, default="")
     position = models.PositiveIntegerField()
     details = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=32, default="planned")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["route_plan", "position"], name="unique_v2_route_step_position")]
+        constraints = [
+            models.UniqueConstraint(fields=["route_plan", "position"], name="unique_v2_route_step_position"),
+            models.CheckConstraint(condition=(
+                models.Q(process__isnull=False, manual_name="") |
+                (models.Q(process__isnull=True) & ~models.Q(manual_name=""))
+            ), name="v2_step_process_or_manual_name"),
+        ]
         ordering = ["position", "pk"]
+
+    @property
+    def display_name(self):
+        return self.manual_name or self.process.name
+
+    def save(self, *args, **kwargs):
+        if self.process_id is None:
+            self.manual_name = self.manual_name.strip()
+            if not self.manual_name or not self.route_plan.commercial_item.task_id:
+                raise ValidationError("Ручной этап без техоперации допустим только для задачи.")
+        elif self.manual_name:
+            raise ValidationError("У этапа должна быть техоперация или ручное название, не оба.")
+        return super().save(*args, **kwargs)
+
+
+class WorkCheckpoint(models.Model):
+    step = models.ForeignKey(ComponentOperationStep, on_delete=models.PROTECT, related_name="checkpoints", verbose_name="Этап")
+    name = models.CharField("Критерий выполнения", max_length=300)
+    required = models.BooleanField("Обязательный", default=True)
+    position = models.PositiveIntegerField("Порядок")
+    completed_at = models.DateTimeField("Выполнен", null=True, blank=True)
+    completed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+", verbose_name="Кто выполнил")
+
+    class Meta:
+        ordering = ["position", "pk"]
+        constraints = [models.UniqueConstraint(fields=["step", "position"], name="unique_work_checkpoint_position")]
+
+
+class WorkCheckpointEvent(models.Model):
+    checkpoint = models.ForeignKey(WorkCheckpoint, on_delete=models.PROTECT, related_name="events", verbose_name="Критерий")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+", verbose_name="Пользователь")
+    completed = models.BooleanField("Отметка выполнения")
+    created_at = models.DateTimeField("Время", auto_now_add=True)
+
+
+class TenderAnalysis(models.Model):
+    tender = models.ForeignKey("tender_selection.Tender", verbose_name="Тендер", on_delete=models.PROTECT, related_name="analyses")
+    commercial_item = models.ForeignKey(TenderCommercialItem, verbose_name="Рабочий товар", null=True, blank=True, on_delete=models.PROTECT, related_name="analyses")
+    component = models.ForeignKey(CalculationComponent, verbose_name="Компонент", null=True, blank=True, on_delete=models.PROTECT, related_name="analyses")
+    kind = models.CharField("Вид анализа", max_length=64)
+    input_fingerprint = models.CharField("Отпечаток входных данных", max_length=128, blank=True)
+    result = models.JSONField("Результат", default=dict, blank=True)
+    basis = models.JSONField("Ссылки на основания", default=list, blank=True)
+    is_current = models.BooleanField("Текущий результат", default=True)
+    supersedes = models.ForeignKey("self", verbose_name="Предыдущий результат", null=True, blank=True, on_delete=models.PROTECT, related_name="revisions")
+    job = models.ForeignKey(TenderComputeJob, verbose_name="Задание обработки", null=True, blank=True, on_delete=models.SET_NULL, related_name="analyses")
+    created_at = models.DateTimeField("Создано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Результат анализа тендера"
+        verbose_name_plural = "Результаты анализа тендера"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(commercial_item__isnull=True) | models.Q(component__isnull=True), name="tender_analysis_one_subject"),
+            models.UniqueConstraint(fields=["tender", "kind"], condition=models.Q(is_current=True, commercial_item__isnull=True, component__isnull=True), name="unique_current_tender_analysis"),
+            models.UniqueConstraint(fields=["commercial_item", "kind"], condition=models.Q(is_current=True, commercial_item__isnull=False), name="unique_current_item_analysis"),
+            models.UniqueConstraint(fields=["component", "kind"], condition=models.Q(is_current=True, component__isnull=False), name="unique_current_component_analysis"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.commercial_item_id and self.component_id:
+            raise ValidationError("У результата анализа должна быть одна область действия.")
+        subject = self.component.commercial_item if self.component_id else self.commercial_item
+        if subject and subject.tender_id != self.tender_id:
+            raise ValidationError("Область анализа должна принадлежать этому тендеру.")
+        if self.job_id and self.job.tender_id != self.tender_id:
+            raise ValidationError({"job": "Задание должно принадлежать этому тендеру."})
+        if self.supersedes_id:
+            previous = self.supersedes
+            if (self.supersedes_id == self.pk or
+                    (previous.tender_id, previous.kind, previous.commercial_item_id, previous.component_id) !=
+                    (self.tender_id, self.kind, self.commercial_item_id, self.component_id)):
+                raise ValidationError({"supersedes": "Предыдущий результат должен иметь тот же вид и область анализа."})
