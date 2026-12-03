@@ -180,13 +180,17 @@ def decode_nsi_response(raw, request_id):
     response = responses[0]
     if p.uid(p.val(p.one(response, "index"), "refId")) != p.uid(request_id):
         raise p.SafeError("EIS NSI response refId mismatch")
-    info = p.one(response, "dataInfo")
-    errors = p.children(info, "errorInfo")
-    if len(errors) == 1 and len(info) == 1:
+    errors = [node for node in response.iter() if p.name(node) == "errorInfo"]
+    if len(errors) == 1:
         return [], p.error_code(errors[0])
-    urls = [(node.text or "").strip() for node in p.children(info, "archiveUrl")]
-    if not urls or len(urls) != len(info) or any(not url for url in urls):
-        raise p.SafeError("invalid EIS NSI archive response")
+    urls = [(node.text or "").strip() for node in response.iter() if p.name(node) == "archiveUrl"]
+    if errors or not urls or any(not url for url in urls):
+        codes = [(child.text or "").strip() for node in errors for child in node.iter()
+                 if p.name(child) == "code"]
+        codes = [code for code in codes if re.fullmatch(r"[0-9]{1,3}", code)]
+        children = [p.name(node) for node in response]
+        raise p.SafeError(f"invalid EIS NSI archive response; urls={len(urls)} errors={len(errors)} "
+                          f"codes={codes} children={children[:12]}")
     return urls, None
 
 
