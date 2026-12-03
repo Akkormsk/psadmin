@@ -19,7 +19,7 @@ class AnalysisUpdatesTests(TestCase):
         self.job = TenderComputeJob.objects.create(tender=self.tender, version='v2-document-manual', status='preparing_input')
         self.url = reverse('tender_selection:analysis_status') + '?ids=' + str(self.tender.pk)
 
-    @override_settings(CALCULATION_V2_INTAKE_HEARTBEAT_TIMEOUT_SECONDS=900)
+    @override_settings(CALCULATION_V2_INTAKE_HEARTBEAT_TIMEOUT_SECONDS=300)
     def test_interrupted_manual_refresh_is_terminal_without_writes_or_paid_retry(self):
         self.job.trigger = 'manual_document_refresh'
         self.job.started_at = timezone.now() - timedelta(minutes=20)
@@ -32,7 +32,7 @@ class AnalysisUpdatesTests(TestCase):
             'source_reading': {'read': 392, 'total': 392, 'complete': True},
         }
         self.job.save()
-        last_seen = timezone.now() - timedelta(minutes=16)
+        last_seen = timezone.now() - timedelta(minutes=5, seconds=1)
         TenderComputeJob.objects.filter(pk=self.job.pk).update(updated_at=last_seen)
         with CaptureQueriesContext(connection) as queries, patch('tenders.services._ai_gateway_json') as gateway:
             status = self.client.get(self.url).json()['statuses'][0]
@@ -52,10 +52,12 @@ class AnalysisUpdatesTests(TestCase):
         self.assertEqual(self.job.diagnostics['stages']['structure']['result'], [{'source_id': 1}])
         self.assertEqual(TenderComputeJob.objects.count(), 1)
 
+    @override_settings(CALCULATION_V2_INTAKE_HEARTBEAT_TIMEOUT_SECONDS=300)
     def test_recent_heartbeat_keeps_manual_refresh_running(self):
         self.job.started_at = timezone.now() - timedelta(hours=1)
         self.job.diagnostics = {'intake_refresh': True, 'stages': {'tz': {'state': 'running'}}}
         self.job.save()
+        TenderComputeJob.objects.filter(pk=self.job.pk).update(updated_at=timezone.now() - timedelta(minutes=4, seconds=55))
         self.assertTrue(self.client.get(self.url).json()['statuses'][0]['processing'])
 
     def test_status_is_read_only_and_reports_running_then_failure_reason(self):

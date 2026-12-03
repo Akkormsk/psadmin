@@ -1,7 +1,6 @@
 """Explicit operator stop of one stale TEST intake; no model calls or continuation."""
 import json
 import os
-from datetime import timedelta
 from decimal import Decimal
 
 import django
@@ -12,6 +11,7 @@ django.setup()
 from django.db import connection, transaction
 from django.utils import timezone
 from tenders.analysis_presentation import _job_analysis_cost
+from tenders.intake_worker import intake_heartbeat_timeout
 from tenders.models import TenderComputeJob
 
 number = os.environ['INSPECT_TENDER_NUMBER']
@@ -28,7 +28,7 @@ with transaction.atomic():
     before = job.status
     if job.status in {'preparing_input', 'running', 'routing', 'preparing'}:
         now = timezone.now()
-        timeout = timedelta(seconds=int(os.getenv('CALCULATION_V2_INTAKE_HEARTBEAT_TIMEOUT_SECONDS', '900')))
+        timeout = intake_heartbeat_timeout()
         if job.updated_at >= now - timeout:
             raise ValueError('Heartbeat is recent; refusing to stop a potentially live process')
         stages = job.diagnostics.get('stages') or {}
