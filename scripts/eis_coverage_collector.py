@@ -83,7 +83,7 @@ def init(db):
 def plan(db, config, now):
     start=dt.date.fromisoformat(config["start"])
     # UTC, completed calendar days only; keep yesterday for late publications.
-    last=now.date()-dt.timedelta(days=1)
+    last=(now-dt.timedelta(hours=3)).date()-dt.timedelta(days=1)
     rows=[]
     for offset in range((last-start).days+1):
         day=start+dt.timedelta(days=offset)
@@ -93,7 +93,7 @@ def plan(db, config, now):
     # Hourly queries must lag by strictly more than two hours.
     cutoff=(now-dt.timedelta(hours=3)).replace(minute=0,second=0,microsecond=0)
     for hour in range(24):
-        instant=dt.datetime.combine(now.date(),dt.time(hour),UTC)
+        instant=dt.datetime.combine(cutoff.date(),dt.time(hour),UTC)
         if instant<=cutoff:
             for region in config["regions"]:
                 for target in config["types"]:
@@ -111,6 +111,8 @@ def summary(db):
         unique_notices=db.execute("SELECT count(*) FROM notices").fetchone()[0],
         requests=dict(db.execute("SELECT kind,count(*) FROM requests GROUP BY kind")),
         elapsed_seconds=round(time.time()-float(first[0]),1) if first else 0,
+        initial_daily=dict(db.execute("SELECT status,count(*) FROM cells WHERE hour='day' AND day < date((SELECT value FROM meta WHERE key='started'),'unixepoch') GROUP BY status")),
+        errors=dict(db.execute("SELECT error,count(*) FROM cells WHERE status='retry' GROUP BY error")),
         worker_seconds=round(db.execute("SELECT coalesce(sum(elapsed),0) FROM cells").fetchone()[0],1))
 
 def process(key, limiter):
@@ -188,6 +190,13 @@ def main():
         p.paced_open=limiter.open
         # Keep only aggregate progress in stdout; detailed errors are persisted.
         p.emit=lambda **fields: None
+        original_call=p.call
+        local=threading.local()
+        def bounded_call(method,payload,original_uid=None):
+            if method=="getDocsByOrgRegion": local.started=time.monotonic()
+            elif time.monotonic()-local.started>900: raise p.SafeError("preparation timeout")
+            return original_call(method,payload,original_uid)
+        p.call=bounded_call
         last_plan=last_report=0
         pending={}
         with cf.ThreadPoolExecutor(max_workers=config["workers"]) as pool:
@@ -201,7 +210,7 @@ def main():
                     last_report=now
                 room=config["workers"]-len(pending)
                 if room:
-                    rows=db.execute("SELECT day,hour,region,target FROM cells WHERE status IN ('pending','retry') AND retry<=? ORDER BY CASE WHEN hour='day' THEN 1 ELSE 0 END, day DESC,attempts,region,target",(now,))
+                    rows=db.execute("SELECT day,hour,region,target FROM cells WHERE status IN ('pending','retry') AND retry<=? ORDER BY CASE WHEN hour='day' THEN 0 ELSE 1 END, day DESC,attempts,region,target",(now,))
                     active=set(pending.values())
                     for row in rows:
                         if row in active: continue
