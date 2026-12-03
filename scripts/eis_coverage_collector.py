@@ -341,6 +341,26 @@ def init(db):
     """)
     db.commit()
 
+def recover_interrupted_cells(db):
+    with db:
+        db.execute("UPDATE cells SET status='retry',attempts=attempts+1,error='interrupted',retry=0 "
+                   "WHERE status='in_progress'")
+
+def persist_notices(db, records):
+    if records:
+        with db:
+            db.executemany("INSERT OR IGNORE INTO notices VALUES (?,?)", records)
+
+def persist_fetch_progress(fetch, db, lock):
+    def wrapped(url,request_id,target,records):
+        before=set(records)
+        try:
+            return fetch(url,request_id,target,records)
+        finally:
+            with lock:
+                persist_notices(db,records-before)
+    return wrapped
+
 def plan(db, config, now):
     start=dt.date.fromisoformat(config["start"])
     # UTC, completed calendar days only; keep yesterday for late publications.
@@ -492,6 +512,7 @@ def main():
         with db:
             db.execute("INSERT OR IGNORE INTO meta VALUES ('config',?)",(frozen,))
             db.execute("INSERT OR IGNORE INTO meta VALUES ('started',?)",(str(time.time()),))
+        recover_interrupted_cells(db)
         quota=sqlite3.connect(args.state/"coverage.sqlite",timeout=60,check_same_thread=False)
         quota.execute("PRAGMA busy_timeout=60000")
         limiter=Limiter(config["minute"],config["hour"],quota)
@@ -509,6 +530,7 @@ def main():
             elif time.monotonic()-local.started>900: raise p.SafeError("preparation timeout")
             return original_call(method,payload,original_uid)
         p.call=bounded_call
+        p.fetch=persist_fetch_progress(p.fetch,quota,limiter.lock)
         last_plan=last_report=0
         pending={}
         print(json.dumps(summary(db),ensure_ascii=False),flush=True)
@@ -523,14 +545,11 @@ def main():
                     last_report=now
                 room=config["workers"]-len(pending)
                 if room:
-                    rows=db.execute("SELECT day,hour,region,target FROM cells WHERE status IN ('pending','retry') AND retry<=? ORDER BY CASE WHEN hour='day' THEN 0 ELSE 1 END, day DESC,attempts,region,target",(now,))
-                    active=set(pending.values())
-                    for row in rows:
-                        if row in active: continue
-                        pending[pool.submit(process,row,limiter)]=row
-                        active.add(row)
-                        room-=1
-                        if not room: break
+                    rows=db.execute("SELECT day,hour,region,target FROM cells WHERE status IN ('pending','retry') AND retry<=? ORDER BY CASE WHEN hour='day' THEN 0 ELSE 1 END, day DESC,attempts,region,target LIMIT ?",(now,room)).fetchall()
+                    with db:
+                        for row in rows:
+                            db.execute("UPDATE cells SET status='in_progress' WHERE day=? AND hour=? AND region=? AND target=?",row)
+                            pending[pool.submit(process,row,limiter)]=row
                 if not pending:
                     time.sleep(5)
                     continue

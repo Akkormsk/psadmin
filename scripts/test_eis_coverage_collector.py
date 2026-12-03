@@ -1,5 +1,6 @@
 import datetime as dt
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -106,6 +107,28 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(status["archive_bytes"],1536)
         self.assertEqual(status["xml_files"],3)
         self.assertEqual(status["archive_notice_occurrences"],7)
+    def test_archive_records_survive_incomplete_cell(self):
+        records=set()
+        def partial_fetch(url,request_id,target,found):
+            found.add(("123","archive-digest"))
+            raise RuntimeError("archive failed after parsing")
+        fetch=c.persist_fetch_progress(partial_fetch,self.db,threading.Lock())
+        with self.assertRaises(RuntimeError):
+            fetch("url","request","target",records)
+        c.plan(self.db,self.cfg,dt.datetime(2026,12,2,12,tzinfo=c.UTC))
+        key=self.db.execute("SELECT day,hour,region,target FROM cells LIMIT 1").fetchone()
+        c.finish(self.db,key,(None,"preparation timeout",1),now=100)
+        status=c.summary(self.db)
+        self.assertEqual(status["unique_tenders"],1)
+        self.assertEqual(status["unique_notices"],1)
+    def test_restart_requeues_interrupted_cells(self):
+        c.plan(self.db,self.cfg,dt.datetime(2026,12,2,12,tzinfo=c.UTC))
+        key=self.db.execute("SELECT day,hour,region,target FROM cells LIMIT 1").fetchone()
+        self.db.execute("UPDATE cells SET status='in_progress' WHERE day=? AND hour=? AND region=? AND target=?",key)
+        self.db.commit()
+        c.recover_interrupted_cells(self.db)
+        row=self.db.execute("SELECT status,attempts,error FROM cells WHERE day=? AND hour=? AND region=? AND target=?",key).fetchone()
+        self.assertEqual(row,("retry",1,"interrupted"))
     def test_http_rate_limit_pauses_global_limiter(self):
         limiter=c.Limiter(80,3600,self.db)
         original=c.p.cell
