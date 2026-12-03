@@ -1,7 +1,13 @@
-"""One direct EIS notice read from TEST; no application writes or AI calls."""
+"""Read-only TEST proof of EIS notice, regional discovery, document and result paths."""
+import datetime
+import io
 import json
 import os
+import uuid
+import zipfile
+from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
 
 import django
 
@@ -12,6 +18,69 @@ from django.db import connection, transaction
 from tender_selection import eis_docs, eis_source
 from tender_selection.models import Tender
 from tender_selection.notification import parse_notification
+from tender_selection import protocols
+
+
+def local_name(node):
+    return node.tag.rsplit('}', 1)[-1]
+
+
+def inspect_regional_archive(tender, document_type):
+    if not tender.region or not tender.published_at:
+        return {'error': 'В сохранённой карточке нет региона или даты публикации'}
+    published_day = tender.published_at.date().isoformat()
+    body = f'''<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+        xmlns:ws="http://zakupki.gov.ru/fz44/get-docs-ip/ws">
+      <soapenv:Header><individualPerson_token>{eis_docs.token()}</individualPerson_token></soapenv:Header>
+      <soapenv:Body><ws:getDocsByOrgRegionRequest>
+        <index><id>{uuid.uuid4()}</id><createDateTime>{datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')}</createDateTime><mode>PROD</mode></index>
+        <selectionParams><orgRegion>{tender.region}</orgRegion><subsystemType>PRIZ</subsystemType>
+          <documentType44>{document_type}</documentType44><periodInfo><exactDate>{published_day}</exactDate></periodInfo>
+        </selectionParams>
+      </ws:getDocsByOrgRegionRequest></soapenv:Body>
+    </soapenv:Envelope>'''.encode()
+    request = Request(eis_docs.SOAP_URL, data=body, headers={'Content-Type': 'text/xml; charset=utf-8'})
+    with urlopen(request, timeout=eis_docs.REQUEST_TIMEOUT) as response:
+        root = ET.fromstring(response.read())
+    errors = [{local_name(child): child.text for child in node}
+              for node in root.iter() if local_name(node) == 'errorInfo']
+    urls = [node.text.strip() for node in root.iter()
+            if local_name(node) == 'archiveUrl' and node.text and node.text.strip()]
+    report = {'region': tender.region, 'date': published_day, 'type': document_type,
+              'archive_count': len(urls), 'errors': errors, 'xml_files': 0,
+              'notices': 0, 'known_number_found': False, 'fields_present': {}}
+    for url in urls:
+        parsed = urlsplit(url)
+        if parsed.scheme != 'https' or not (parsed.hostname or '').endswith('.zakupki.gov.ru'):
+            raise ValueError('ЕИС вернул архив вне доверенного домена')
+        data = eis_docs.download_archive(url)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for info in archive.infolist():
+                if not info.filename.lower().endswith('.xml'):
+                    continue
+                report['xml_files'] += 1
+                xml = ET.fromstring(archive.read(info))
+                for node in xml.iter():
+                    if local_name(node) != document_type:
+                        continue
+                    common = next((child for child in node if local_name(child) == 'commonInfo'), None)
+                    if common is None:
+                        continue
+                    fields = {local_name(child): child.text for child in common}
+                    report['notices'] += 1
+                    if fields.get('purchaseNumber') == number:
+                        report['known_number_found'] = True
+                        mass_card = parse_notification({
+                            'doc_type': document_type, 'source': eis_source._object(node),
+                        })
+                        report['fields_present'] = {
+                            'number': True,
+                            'title': bool(mass_card.get('title')),
+                            'price': bool((mass_card.get('money') or {}).get('max_price')),
+                            'deadline': bool((mass_card.get('dates') or {}).get('collect_end')),
+                            'customer': bool((mass_card.get('customer') or {}).get('name')),
+                        }
+    return report
 
 number = os.environ['INSPECT_TENDER_NUMBER']
 if len(number) != 19 or not number.isascii() or not number.isdigit():
@@ -32,7 +101,27 @@ with transaction.atomic():
         report.update(direct_eis='ok', document_type=payload.get('doc_type'),
                       items=len(card.get('items') or []),
                       documents=len(card.get('documents') or []),
-                      customer_present=bool((card.get('customer') or {}).get('name')))
+              customer_present=bool((card.get('customer') or {}).get('name')),
+              intake_fields={key: bool(value) for key, value in {
+                  'number': (payload.get('source') or {}).get('commonInfo', {}).get('purchaseNumber'),
+                  'title': card.get('title'),
+                  'price': (card.get('money') or {}).get('max_price'),
+                  'deadline': (card.get('dates') or {}).get('collect_end'),
+                  'customer': (card.get('customer') or {}).get('name'),
+              }.items()})
+        if card.get('documents'):
+            try:
+                doc = card['documents'][0]
+                data = eis_docs.fetch_document_via_eis(number, doc['name'])
+                report['document_read'] = {'bytes': len(data),
+                                           'nonempty': bool(data)}
+            except eis_docs.EisDocsError as exc:
+                report['document_read'] = {'error': eis_docs._redact(str(exc))}
+        try:
+            report['regional_archive'] = inspect_regional_archive(tender, payload['doc_type'])
+        except Exception as exc:
+            report['regional_archive'] = {'error': eis_docs._redact(str(exc)),
+                                          'kind': type(exc).__name__}
     except eis_docs.EisDocsError as exc:
         report.update(direct_eis='error', error=eis_docs._redact(str(exc)))
         if 'за пределами доверенного домена' in str(exc):
@@ -40,4 +129,17 @@ with transaction.atomic():
                 {'scheme': urlsplit(url).scheme, 'host': urlsplit(url).hostname}
                 for url in eis_docs.fetch_archive_urls(number)
             ]
-    print(json.dumps(report, ensure_ascii=False))
+    try:
+        candidate = (Tender.objects.filter(law='fz44').exclude(protocol={}).exclude(eis_url='')
+                     .order_by('-protocol_checked_at').first())
+        if candidate:
+            current = protocols.fetch_protocol(candidate.eis_url)
+            report['results'] = {'number': candidate.purchase_number,
+                                 'saved_participants': len((candidate.protocol or {}).get('participants') or []),
+                                 'live_participants': len((current or {}).get('participants') or []),
+                                 'live_protocol_found': bool(current)}
+        else:
+            report['results'] = {'error': 'На TEST нет сохранённого итогового протокола 44-ФЗ'}
+    except protocols.ProtocolError as exc:
+        report['results'] = {'error': str(exc)}
+    print(json.dumps(report, ensure_ascii=False, default=str))
