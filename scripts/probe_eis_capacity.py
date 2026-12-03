@@ -164,6 +164,18 @@ def nsi_probe():
                     if node.text and 'notification' in node.text.lower() and len(node.text) < 100:
                         codes.add(node.text.strip())
     report['notification_codes'] = sorted(codes)
+    if os.environ.get('EIS_PROBE_MODE') == 'nsi_details':
+        samples = []
+        for url in urls:
+            with zipfile.ZipFile(io.BytesIO(eis_docs.download_archive(url))) as archive:
+                for info in archive.infolist():
+                    if not info.filename.lower().endswith('.xml'):
+                        continue
+                    xml = ET.fromstring(archive.read(info))
+                    samples.append({'root_children': [name(child) for child in xml][:15],
+                                    'first_record': ET.tostring(next(iter(xml)), encoding='unicode')[:3000]})
+                    break
+        report['samples'] = samples[:1]
     print(json.dumps(report, ensure_ascii=False), flush=True)
 
 
@@ -254,7 +266,7 @@ with transaction.atomic():
         size_probe()
     elif mode == 'schema':
         schema_probe()
-    elif mode == 'nsi':
+    elif mode in ('nsi', 'nsi_details'):
         nsi_probe()
     elif mode == 'rate':
         rate_probe(((1.0, 30), (0.5, 30), (0.25, 20)))
