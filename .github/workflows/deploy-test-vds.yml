@@ -167,6 +167,21 @@ jobs:
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
+      - name: Configure EIS token on TEST only
+        env:
+          EIS_TOKEN: ${{ secrets.EIS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EIS_TOKEN" ]; then
+            echo "::error::EIS_TOKEN secret is missing"
+            exit 1
+          fi
+          {
+            printf '%s\n' "import json,os,subprocess,sys; from pathlib import Path; token=sys.stdin.read(); assert token and '\n' not in token and '\r' not in token; p=Path('/home/deploy/psadmin-test.env'); assert p.is_file(); lines=[line for line in p.read_text().splitlines() if not line.startswith('EIS_TOKEN=')]; lines.append('EIS_TOKEN='+json.dumps(token)); tmp=p.with_suffix('.eis-tmp'); fd=os.open(str(tmp),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); os.write(fd,('\n'.join(lines)+'\n').encode()); os.close(fd); os.replace(tmp,p); os.chmod(p,0o600); compose=['docker','compose','-f','/home/deploy/psadmin-test/deploy/vds/compose.test.yml']; subprocess.run(compose+['up','-d','--no-deps','--force-recreate','test-web'],check=True,stdin=subprocess.DEVNULL); check='import hmac,os,sys; assert hmac.compare_digest(os.environ[sys.argv[1]], sys.stdin.read())'; subprocess.run(compose+['exec','-T','test-web','python','-c',check,'EIS_TOKEN'],input=token,text=True,check=True); print('EIS TEST token configured and verified (redacted)')"
+            printf '%s' "$EIS_TOKEN"
+          } | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "$SSH_HOST" 'python3 -c "import sys; exec(sys.stdin.readline())"'
       - name: Read-only EIS manifest diagnostic
         run: |
           set -euo pipefail
