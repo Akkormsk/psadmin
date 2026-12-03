@@ -86,16 +86,25 @@ def region_code(value):
 def parse_regions(html):
     parser = RegionOptions()
     parser.feed(html)
-    result = {}
-    for raw_code, name in parser.options:
-        if not raw_code or not name:
-            continue
-        code = region_code(raw_code)
-        if code == "00":
-            continue
-        if code in result and result[code] != name:
-            raise ValueError("conflicting duplicate region codes")
-        result[code] = name
+    def normalized(entries):
+        result = {}
+        for raw_code, name in entries:
+            if not raw_code or not name:
+                continue
+            try:
+                code = region_code(raw_code)
+            except ValueError:
+                continue
+            if code == "00":
+                continue
+            if code in result and result[code] != name:
+                raise ValueError("conflicting duplicate region codes")
+            result[code] = name
+        return result
+    result = normalized(parser.options)
+    if len(result) < 80:
+        result = normalized([(attrs.get("id", ""), name)
+                             for attrs, name in parser.list_items])
     if len(result) < 80:
         raise ValueError(f"incomplete EIS region directory; parsed={len(result)} options={len(parser.options)} "
                          f"list_items={len(parser.list_items)} tags={dict(parser.tag_counts)} "
