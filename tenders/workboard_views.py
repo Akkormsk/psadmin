@@ -162,8 +162,11 @@ def workboard_card_move(request, card_id):
 def workboard_task_detail(request, card_id):
     card = get_object_or_404(WorkBoardCard.objects.select_related("task", "board", "column"), pk=card_id, task__isnull=False)
     _board_for_user(request.user, card.board_id)
+    columns = list(card.board.columns.order_by("position", "pk"))
+    current_index = next(i for i, column in enumerate(columns) if column.pk == card.column_id)
     return render(request, "tenders/workboard_task.html", {
-        "card": card, "progress": task_progress(card.task), "columns": card.board.columns.all(),
+        "card": card, "progress": task_progress(card.task), "columns": columns,
+        "next_column": columns[current_index + 1] if current_index + 1 < len(columns) else None,
     })
 
 

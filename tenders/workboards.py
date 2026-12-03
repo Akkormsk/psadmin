@@ -162,18 +162,29 @@ def _save_order(rows):
     model.objects.bulk_update(rows, ["position"])
 
 
-def _move_in_order(queryset, target_id, direction):
-    if direction not in ("up", "down"):
+def _move_in_order(queryset, target_id, direction, anchor_id=None):
+    if direction not in ("up", "down", "before", "after"):
         raise ValidationError("Неизвестное направление перемещения.")
     rows = list(queryset.select_for_update().order_by("position", "pk"))
     try:
         index = next(index for index, row in enumerate(rows) if row.pk == int(target_id))
     except (StopIteration, TypeError, ValueError) as error:
         raise ValidationError("Элемент не найден в этой задаче.") from error
-    destination = index - 1 if direction == "up" else index + 1
-    if destination < 0 or destination >= len(rows):
-        return
-    rows[index], rows[destination] = rows[destination], rows[index]
+    if direction in ("before", "after"):
+        try:
+            anchor = next(row for row in rows if row.pk == int(anchor_id))
+        except (StopIteration, TypeError, ValueError) as error:
+            raise ValidationError("Место перемещения не найдено в этом списке.") from error
+        if anchor.pk == rows[index].pk:
+            return
+        moved = rows.pop(index)
+        destination = rows.index(anchor) + (direction == "after")
+        rows.insert(destination, moved)
+    else:
+        destination = index - 1 if direction == "up" else index + 1
+        if destination < 0 or destination >= len(rows):
+            return
+        rows[index], rows[destination] = rows[destination], rows[index]
     _save_order(rows)
 
 
@@ -235,14 +246,14 @@ def edit_task_work(card, actor, action, data):
         _move_in_order(
             card.task.commercial_items.filter(status="active"),
             data.get("item_id"),
-            data.get("direction"),
+            data.get("direction"), data.get("anchor_id"),
         )
     elif action == "move_step":
         step = _task_step(card, data.get("step_id"))
-        _move_in_order(step.route_plan.steps.all(), step.pk, data.get("direction"))
+        _move_in_order(step.route_plan.steps.all(), step.pk, data.get("direction"), data.get("anchor_id"))
     elif action == "move_check":
         checkpoint = _task_check(card, data.get("checkpoint_id"))
-        _move_in_order(checkpoint.step.checkpoints.all(), checkpoint.pk, data.get("direction"))
+        _move_in_order(checkpoint.step.checkpoints.all(), checkpoint.pk, data.get("direction"), data.get("anchor_id"))
     elif action == "delete_item":
         item = _task_item(card, data.get("item_id"))
         siblings = card.task.commercial_items.filter(status="active").exclude(pk=item.pk)

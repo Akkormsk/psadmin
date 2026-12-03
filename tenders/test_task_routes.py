@@ -151,6 +151,13 @@ class TaskRouteTests(TestCase):
         self.assertContains(response, 'value="move_item"')
         self.assertContains(response, 'value="delete_step"')
         self.assertContains(response, 'value="move_check"')
+        self.assertContains(response, 'data-wb-grip=', count=6)
+        self.assertContains(response, 'class="wb-task-workflow"')
+        self.assertContains(response, 'aria-current="step"')
+        self.assertContains(response, 'aria-label="Далее: Готово"')
+        self.assertNotContains(response, 'id="wb-target"')
+        self.assertNotContains(response, 'name="direction" value="up"')
+        self.assertNotContains(response, 'name="direction" value="down"')
 
     def test_subtasks_steps_and_checks_can_be_reordered(self):
         edit_task_work(self.card, self.owner, "add_item", {"name": "Вторая подзадача"})
@@ -180,6 +187,63 @@ class TaskRouteTests(TestCase):
             list(steps[0].checkpoints.order_by("position", "pk").values_list("pk", flat=True)),
             [checks[1].pk, checks[0].pk],
         )
+
+    def test_drag_reorders_siblings_in_one_post_and_rejects_other_parent(self):
+        for name in ("Вторая подзадача", "Третья подзадача"):
+            edit_task_work(self.card, self.owner, "add_item", {"name": name})
+        items = list(self.card.task.commercial_items.order_by("position", "pk"))
+        self.client.force_login(self.owner)
+        url = reverse("workboard_task_edit", args=[self.card.pk])
+        self.client.post(url, {"action": "move_item", "item_id": items[2].pk,
+                               "direction": "before", "anchor_id": items[0].pk})
+        self.assertEqual(list(self.card.task.commercial_items.order_by("position", "pk").values_list("pk", flat=True)),
+                         [items[2].pk, items[0].pk, items[1].pk])
+        edit_task_work(self.card, self.owner, "add_step", {"item_id": items[0].pk, "name": "Контроль", "criterion": "Проверено"})
+        steps = list(items[0].route_plans.get().steps.all())
+        self.client.post(url, {"action": "move_step", "step_id": steps[0].pk,
+                               "direction": "after", "anchor_id": steps[2].pk})
+        self.assertEqual(list(items[0].route_plans.get().steps.values_list("pk", flat=True)),
+                         [steps[1].pk, steps[2].pk, steps[0].pk])
+        edit_task_work(self.card, self.owner, "add_check", {"step_id": steps[0].pk, "name": "Третья проверка", "required": True})
+        checks = list(steps[0].checkpoints.all())
+        self.client.post(url, {"action": "move_check", "checkpoint_id": checks[2].pk,
+                               "direction": "before", "anchor_id": checks[0].pk})
+        expected = [checks[2].pk, checks[0].pk, checks[1].pk]
+        self.assertEqual(list(steps[0].checkpoints.values_list("pk", flat=True)), expected)
+        with self.assertRaises(ValidationError):
+            edit_task_work(self.card, self.owner, "move_check", {"checkpoint_id": checks[2].pk,
+                "direction": "after", "anchor_id": steps[1].checkpoints.first().pk})
+        self.assertEqual(list(steps[0].checkpoints.values_list("pk", flat=True)), expected)
+
+    def test_status_strip_follows_current_board_order_and_names(self):
+        from .workboards import add_column
+        first = add_column(self.board, "Согласование")
+        second = add_column(self.board, "Логистика")
+        self.client.force_login(self.owner)
+        url = reverse("workboard_task_detail", args=[self.card.pk])
+        page = self.client.get(url)
+        self.assertEqual(page.context["next_column"], first)
+        self.assertContains(page, 'aria-label="Далее: Согласование"')
+        first.name = "Производство"
+        first.save(update_fields=["name"])
+        self.assertContains(self.client.get(url), 'aria-label="Далее: Производство"')
+        self.client.post(reverse("workboard_card_move", args=[self.card.pk]),
+                         {"column_id": second.pk, "from_task": "1"})
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.column, second)
+        page = self.client.get(url)
+        self.assertEqual(page.context["next_column"], self.done)
+        self.assertContains(page, 'aria-label="Далее: Готово"')
+        self.client.post(reverse("workboard_card_move", args=[self.card.pk]),
+                         {"column_id": self.done.pk, "from_task": "1"})
+        self.card.refresh_from_db()
+        self.assertEqual(self.card.column, second)
+        for check in self.checks:
+            self.toggle(check, True)
+        move_card(self.card, self.done)
+        page = self.client.get(url)
+        self.assertIsNone(page.context["next_column"])
+        self.assertNotContains(page, 'class="button-success wb-task-next"')
 
     def test_subtask_step_and_check_deletion_stays_inside_task(self):
         other = create_task_from_plan(self.board, self.owner, {
