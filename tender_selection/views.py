@@ -1319,6 +1319,10 @@ def eis_diag(request):
 
 @superuser_required
 def filter_settings(request):
+    from .eis_intake_rules import direct_mode
+    if direct_mode():
+        from .eis_intake_views import settings_page
+        return settings_page(request)
     import os
     from .services import effective_sources
     from .primary_search import PrimaryFilterForm
