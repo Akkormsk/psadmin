@@ -305,3 +305,65 @@ class MixedWorkloadTests(SimpleTestCase):
             self.assertEqual(a.target,target)
             a.adjust({"requests":1,"elapsed":1,"error":"EIS code 13"},1,pressure)
             self.assertLess(a.target,target)
+
+
+class NoticeSchemaTests(SimpleTestCase):
+    def test_ezt_direct_positions_and_no_fabricated_deadline(self):
+        from xml.etree import ElementTree as ET
+        from .eis_intake_store import notice_facts
+        xml="""<epNotificationEZT2020><versionNumber>1</versionNumber><commonInfo><purchaseNumber>0337100008826000052</purchaseNumber><publishDTInEIS>2026-12-04T16:06:45.394+03:00</publishDTInEIS></commonInfo><notificationInfo><purchaseObjectsInfo><purchaseObject><KTRU><name>Крупа ячменная перловая</name><code>10.61.32.116-00000001</code><OKPD2><OKPDCode>10.61.32.116</OKPDCode></OKPD2></KTRU><name>Крупа ячменная перловая</name></purchaseObject></purchaseObjectsInfo></notificationInfo></epNotificationEZT2020>"""
+        facts,_=notice_facts(ET.fromstring(xml),"40")
+        self.assertEqual(facts["item_names"],["Крупа ячменная перловая"])
+        self.assertEqual(facts["title"],"Крупа ячменная перловая")
+        self.assertEqual(facts["okpd2"],["10.61.32.116"])
+        self.assertIsNone(facts["deadline"])
+    def test_drug_positions_and_okpd(self):
+        from xml.etree import ElementTree as ET
+        from .eis_intake_store import notice_facts
+        xml="""<epNotificationEF2020><commonInfo><purchaseNumber>0137200001226009946</purchaseNumber><purchaseObjectInfo>Поставка лекарств</purchaseObjectInfo><publishDTInEIS>2026-12-04T16:02:11.448+03:00</publishDTInEIS></commonInfo><notificationInfo><procedureInfo><collectingInfo><endDT>2026-12-15T08:00:00+03:00</endDT></collectingInfo></procedureInfo><purchaseObjectsInfo><drugPurchaseObjectsInfo><drugPurchaseObjectInfo><objectInfoUsingReferenceInfo><drugsInfo><drugInfo><MNNInfo><MNNName>ПАРАЦЕТАМОЛ</MNNName></MNNInfo><OKPD2><OKPDCode>21.20.10.232</OKPDCode></OKPD2></drugInfo></drugsInfo></objectInfoUsingReferenceInfo><name>ПАРАЦЕТАМОЛ, РАСТВОР ДЛЯ ИНФУЗИЙ</name></drugPurchaseObjectInfo></drugPurchaseObjectsInfo></purchaseObjectsInfo></notificationInfo></epNotificationEF2020>"""
+        facts,_=notice_facts(ET.fromstring(xml),"40")
+        self.assertEqual(facts["item_names"],["ПАРАЦЕТАМОЛ, РАСТВОР ДЛЯ ИНФУЗИЙ"])
+        self.assertEqual(facts["okpd2"],["21.20.10.232"])
+        self.assertIsNotNone(facts["deadline"])
+
+class IndexRepairTests(TestCase):
+    def test_same_revision_fills_old_missing_index_and_reapplies_filter(self):
+        from .eis_intake_store import observe
+        from .models import TenderHistory,Tender
+        cfg=EisIntakeSettings.load()
+        cfg.enabled=True
+        cfg.rules={**cfg.rules,"items_plus":"блокнот"}
+        cfg.save(update_fields=["enabled","rules"])
+        facts=dict(number="0123456789026000001",title="Поставка товаров",item_names=[],okpd2=[],price="10000",
+                   deadline=timezone.now()+timedelta(days=2),published=timezone.now(),revision=1,region=77,
+                   purchase_type="epNotificationEF2020",customer_inn="",url="")
+        rule=LocalFilter(cfg.rules)
+        self.assertEqual(observe(facts,{},rule),"excluded")
+        row=TenderHistory.objects.get()
+        old=row.eis_index.copy()
+        old.pop("parser_version")
+        TenderHistory.objects.filter(pk=row.pk).update(eis_index=old)
+        fixed={**facts,"item_names":["Блокнот"]}
+        self.assertEqual(observe(fixed,{},rule),"admitted")
+        self.assertEqual(Tender.objects.count(),1)
+        self.assertEqual(observe(fixed,{},rule),"duplicate")
+    def test_repair_only_nonempty_affected_cells_once(self):
+        from .eis_intake_controller import schedule_index_repair
+        from .models import TenderHistory,Tender,EisCollectionCell
+        cfg=EisIntakeSettings.load()
+        cfg.enabled=True
+        cfg.save(update_fields=["enabled"])
+        TenderHistory.objects.create(source=Tender.EIS,law="fz44",purchase_number="0123456789026000002",region=77,
+            purchase_type="epNotificationEZT2020",eis_observed_at=timezone.now(),eis_index={"item_names":[]})
+        now=timezone.now()
+        def cell(region,typ,notices):
+            return EisCollectionCell.objects.create(region=region,document_type=typ,window_start=now,period="hour",state="done",stats={"notices":notices})
+        a=cell("77","epNotificationEZT2020",3)
+        b=cell("78","epNotificationEZT2020",3)
+        d=cell("77","epNotificationEF2020",3)
+        self.assertEqual(schedule_index_repair(),1)
+        a.refresh_from_db();b.refresh_from_db();d.refresh_from_db()
+        self.assertEqual(a.state,"retry")
+        self.assertEqual(b.state,"done")
+        self.assertEqual(d.state,"done")
+        self.assertEqual(schedule_index_repair(),0)

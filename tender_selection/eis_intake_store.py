@@ -10,6 +10,8 @@ from .eis_intake_rules import LocalFilter, default_rules
 from .notification import parse_notification, _dt
 from .eis_source import _object
 
+INDEX_PARSER_VERSION=2
+
 REASONS={
     "minus_words":"Совпало минус-слово",
     "no_plus_match":"Нет совпадения с плюс-словами",
@@ -44,14 +46,14 @@ def notice_facts(node, region):
     except (InvalidOperation,ValueError):
         price=None
     facts={"number":number,"title":str(card.get("title") or ""),"item_names":[str(it["name"]) for it in items if it.get("name")],
-           "okpd2":sorted({str(it["code"]) for it in items if it.get("code")}),"price":str(price) if price is not None else None,
+           "okpd2":sorted({str(code) for it in items for code in (it.get("okpd2_codes") or ([it["code"]] if it.get("code") else []))}),"price":str(price) if price is not None else None,
            "deadline":(card.get("dates") or {}).get("collect_end"),"published":_dt(date),"revision":revision,"region":int(region),
            "purchase_type":payload["doc_type"],"customer_inn":str((card.get("customer") or {}).get("inn") or ""),
            "url":str(card.get("eis_href") or "")}
     return facts,payload
 
 def compact(facts):
-    return {"item_names":facts["item_names"],"revision":facts["revision"],"published":facts["published"].isoformat()}
+    return {"item_names":facts["item_names"],"revision":facts["revision"],"published":facts["published"].isoformat(),"parser_version":INDEX_PARSER_VERSION}
 
 def without_items(index):
     # Keep version/publication metadata: an old duplicate cannot resurrect
@@ -138,7 +140,17 @@ def observe(facts,payload,rule):
         previous=(int(history.eis_index.get("revision",0)),_dt(history.eis_index.get("published")))
         current=(facts["revision"],facts["published"])
         if previous[1] is not None and current<=previous:
-            return "duplicate"
+            # A corrected parser can repair the same provider revision, but
+            # never overwrite a newer revision or resurrect a pruned index.
+            old=history.eis_index
+            repair=(current==previous and old.get("parser_version",1)<INDEX_PARSER_VERSION
+                    and "item_names" in old
+                    and (not old["item_names"] or not history.title
+                         or (history.collecting_finished_at is None and facts["deadline"] is not None))
+                    and bool(facts["item_names"]) and bool(facts["title"])
+                    and (history.collecting_finished_at is None or facts["deadline"] is not None))
+            if not repair:
+                return "duplicate"
     elif existing and existing.notification_raw:
         old=existing.notification_raw.get("source") or {}
         common=old.get("commonInfo") or {}
