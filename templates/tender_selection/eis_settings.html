@@ -8,11 +8,13 @@
 {% if tab == 'filters' %}
 <form id="eis-filter-form" method="post" class="content-stack">{% csrf_token %}
 <section class="panel">
-<div class="panel-header"><h2 class="panel-title">1. Первичный фильтр — ЕИС</h2><button class="button-success" type="submit">Сохранить настройки</button></div>
-<p class="eis-muted">Определяет область поиска в ЕИС. Документы и протоколы не входят в массовый поиск извещений.</p>
+<div class="panel-header"><h2 class="panel-title">1. Первичный фильтр</h2><button class="button-success" type="submit">Сохранить настройки</button></div>
+<div class="eis-field-label">Источники закупок</div><div class="eis-options">{% for option in form.sources %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.sources.errors }}
+<div class="eis-disclosure" id="source-eis"><h3>ЕИС</h3><p class="eis-muted">Документы и протоколы не входят в массовый поиск извещений.</p>
 <div class="settings-grid settings-grid--two eis-section"><div><div class="eis-field-label">Закон о закупках</div><div class="eis-choice"><input type="checkbox" checked disabled>44-ФЗ</div><div class="eis-choice"><input type="checkbox" disabled>223-ФЗ <small>после проверки</small></div></div><div class="form-group">{{ form.window_days.label_tag }}{{ form.window_days }}{{ form.window_days.errors }}<small>Регулярный сбор: каждый доступный час, автоматически.</small></div></div>
 <div class="eis-field-label eis-section">{{ form.methods.label }}</div><div class="eis-options">{% for option in form.methods %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.methods.errors }}
-<details class="eis-disclosure"><summary>Регионы — {% if scope.regions %}выбрано {{ scope.regions|length }}{% else %}все {{ region_count }}{% endif %}</summary><p class="eis-muted">Пустой выбор — все регионы официального справочника.</p><div class="eis-options eis-regions">{% for option in form.regions %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.regions.errors }}</details>
+<details class="eis-disclosure"><summary>Регионы — {% if scope.regions %}выбрано {{ scope.regions|length }}{% else %}все {{ region_count }}{% endif %}</summary><p class="eis-muted">Пустой выбор — все регионы официального справочника.</p><div class="eis-options eis-regions">{% for option in form.regions %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.regions.errors }}</details></div>
+<div class="eis-disclosure" id="source-eat"><h3>ЕАТ «Берёзка»</h3><div class="eis-options">{% for option in form.eat_modes %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.eat_modes.errors }}<p class="eis-muted">Настройки сохраняются. Сбор ЕАТ пока не подключён; режим запланированных закупок требует проверки API.</p></div>
 </section>
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">2. Вторичный фильтр — отбор во «Входящие»</h2></div>
@@ -93,6 +95,9 @@
 </style>
 {% if tab == 'filters' %}<script>
 (function(){
+ const sources=[...document.querySelectorAll('input[name="sources"]')];
+ function sourceBlocks(){for(const input of sources){const block=document.getElementById("source-"+input.value);block.hidden=!input.checked;block.querySelectorAll("input:not([disabled]), select, textarea").forEach(el=>{el.disabled=!input.checked;el.dataset.sourceToggle="1";});if(input.checked)block.querySelectorAll("[data-source-toggle]").forEach(el=>el.disabled=false);}}
+ sources.forEach(input=>input.addEventListener("change",sourceBlocks));sourceBlocks();
  const select=document.getElementById('eis-preset'), name=document.getElementById('id_preset_name'), status=document.getElementById('eis-accept-status');
  name.placeholder='Например, Полиграфия';
  const fields=['title_plus','title_minus','items_plus','items_minus'];

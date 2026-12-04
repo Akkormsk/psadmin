@@ -19,7 +19,7 @@ from django.db.models import F, Q, Case, When, Value, IntegerField
 from django.utils import timezone
 
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
-from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_directory
+from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_directory,eis_selected
 from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT,quota_wait,QUOTA_BLOCK
 from .eis_intake_store import notice_facts,observe,replay,prune_expired_index,INDEX_PARSER_VERSION
 
@@ -437,8 +437,10 @@ def run_controller(watch=True):
                         set_controller(message="ЕИС отклонила доступ; сбор остановлен")
                 cfg=EisIntakeSettings.load()
                 now=timezone.now()
-                if not cfg.enabled:
-                    set_controller(message="Сбор выключен — ожидает команды",in_flight=len(futures),rss_mb=resources()["rss_mb"])
+                if not cfg.enabled or not eis_selected(cfg.scope):
+                    planned=None
+                    replayed=None
+                    set_controller(message="ЕИС не выбран" if not eis_selected(cfg.scope) else "Сбор выключен — ожидает команды",in_flight=len(futures),rss_mb=resources()["rss_mb"])
                     if not watch:return
                     time.sleep(POLL_INTERVAL)
                     continue

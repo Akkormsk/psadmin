@@ -13,6 +13,8 @@ METHODS = (
     ("epNotificationEOK2020", "Электронный конкурс"),
     ("epNotificationEZT2020", "Электронная закупка (ч. 12 ст. 93)"),
 )
+SOURCES = (("eis", "ЕИС"), ("eat", "ЕАТ «Берёзка»"))
+EAT_MODES = (("active", "Действующие закупки"), ("planned", "Текущие и запланированные закупки"))
 WORDS = ("title_plus", "title_minus", "items_plus", "items_minus")
 # Official public KLADR snapshot verified on TEST, not the legacy region mapping.
 def region_directory():
@@ -22,7 +24,10 @@ def direct_mode():
     return os.getenv("EIS_DIRECT_INTAKE") == "1"
 
 def default_scope():
-    return {"laws": ["fz44"], "regions": [], "methods": [m[0] for m in METHODS], "window_days": 14}
+    return {"sources": ["eis"], "eat_modes": ["active"], "laws": ["fz44"], "regions": [], "methods": [m[0] for m in METHODS], "window_days": 14}
+
+def eis_selected(scope):
+    return "eis" in scope.get("sources", ["eis"])
 
 def default_rules():
     return {**dict.fromkeys(WORDS, ""), "min_price": "", "max_price": "", "okpd2": [], "active_only": True}
