@@ -79,6 +79,17 @@ def _redact(text):
     return text.replace(secret, "[скрыто]") if secret else text
 
 
+def _open_eis(request, *, timeout, kind):
+    from .eis_intake_rules import direct_mode
+    if not direct_mode():
+        # PROD deliberately keeps its current implementation.
+        return urlopen(request,timeout=timeout)
+    from .eis_intake_transport import SafeError,secondary_open
+    try:
+        return secondary_open(request,timeout=timeout,kind=kind)
+    except SafeError as exc:
+        raise EisDocsError(str(exc)) from exc
+
 def _soap_call(reestr_number: str, *, timeout: float = REQUEST_TIMEOUT) -> str:
     if not token():
         raise EisDocsError("Не задан EIS_TOKEN.")
@@ -95,13 +106,19 @@ def _soap_call(reestr_number: str, *, timeout: float = REQUEST_TIMEOUT) -> str:
         "Content-Type": "text/xml; charset=utf-8",
     })
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with _open_eis(request, timeout=timeout, kind="secondary_soap") as response:
             text = response.read().decode("utf-8", errors="replace")
             try:
                 root = ET.fromstring(text)
                 for node in root.iter():
                     if node.tag.rsplit("}", 1)[-1] == "errorInfo":
-                        if any(child.tag.rsplit("}", 1)[-1] == "code" and child.text == "34" for child in node):
+                        code = next((child.text for child in node if child.tag.rsplit("}",1)[-1]=="code"),None)
+                        if code in ("13","34"):
+                            from .eis_intake_rules import direct_mode
+                            if direct_mode():
+                                from .eis_intake_transport import block_quota
+                                block_quota()
+                        if code == "34":
                             cache.set(block_key, True, timeout=int(os.getenv("EIS_ACCESS_BLOCK_RETRY_SECONDS", "3600")))
             except ET.ParseError:
                 pass
@@ -150,7 +167,7 @@ def fetch_archive_urls(reestr_number: str, *, timeout: float = REQUEST_TIMEOUT) 
 def download_archive(url: str, *, timeout: float = ARCHIVE_TIMEOUT) -> bytes:
     request = Request(url, headers={"individualPerson_token": token()})
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with _open_eis(request, timeout=timeout, kind="secondary_get") as response:
             data = response.read(MAX_ARCHIVE_BYTES + 1)
     except HTTPError as exc:
         raise EisDocsError(f"ЕИС ответил HTTP {exc.code} при скачивании архива.") from exc

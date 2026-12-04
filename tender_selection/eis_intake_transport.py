@@ -1,9 +1,12 @@
 """Validated getDocsIP protocol and shared TEST quota receipts.
 No business filtering, storage of response bodies, or arbitrary pacing.
 """
+from contextlib import contextmanager
 import datetime as dt
 import os
 import re
+import shutil
+import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -138,54 +141,85 @@ def quota_wait(now, events):
             due = max(due, window[-limit] + dt.timedelta(seconds=seconds))
     return max(0.0, (due-now).total_seconds())
 
+# A separate short-lived PostgreSQL transaction commits a receipt BEFORE the
+# actual HTTP attempt, even if the calling business transaction later rolls back.
+# One advisory lock serializes quota accounting in all TEST processes.
+QUOTA_BLOCK = "quota_block"
+
+@contextmanager
+def quota_cursor():
+    db=connections["default"].copy(alias="eis_quota_direct")
+    if db.vendor!="postgresql":
+        raise SafeError("shared quota requires PostgreSQL")
+    try:
+        db.ensure_connection()
+        db.set_autocommit(False)
+        with db.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",["psadmin-eis-quota"])
+            yield cursor
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+def quota_state(cursor):
+    cursor.execute("SELECT clock_timestamp()")
+    now=cursor.fetchone()[0]
+    cursor.execute("SELECT at FROM tender_selection_eisrequestreceipt WHERE kind<>%s AND at>%s AND at<=%s ORDER BY at",
+                   [QUOTA_BLOCK,now-dt.timedelta(hours=1),now])
+    events=[row[0] for row in cursor.fetchall()]
+    cursor.execute("SELECT max(at) FROM tender_selection_eisrequestreceipt WHERE kind=%s AND at>%s",[QUOTA_BLOCK,now])
+    blocked=cursor.fetchone()[0]
+    delay=quota_wait(now,events)
+    if blocked:
+        delay=max(delay,(blocked-now).total_seconds())
+    return now,delay
+
 def acquire(kind, *, require_enabled=True, timeout=None):
-    """Serialize actual attempts, including retries, across TEST web/worker.
-    PostgreSQL row lock provides process-wide accounting. PROD is not modified:
-    activation requires verifying that its token is not an unaccounted consumer.
-    """
-    from .models import EisIntakeSettings, EisRequestReceipt
-    start = time.monotonic()
+    start=time.monotonic()
     while True:
-        try:
-            with transaction.atomic():
-                EisIntakeSettings.load()
-                config = EisIntakeSettings.objects.select_for_update().get(pk=1)
-                if require_enabled and not config.enabled:
+        with quota_cursor() as cursor:
+            if require_enabled:
+                cursor.execute("SELECT enabled FROM tender_selection_eisintakesettings WHERE id=1")
+                row=cursor.fetchone()
+                if not row or not row[0]:
                     raise SafeError("collection disabled")
-                now = timezone.now()
-                events = list(EisRequestReceipt.objects.filter(at__gt=now-dt.timedelta(hours=1)).order_by("at").values_list("at",flat=True))
-                delay = quota_wait(now, events)
-                block = config.controller.get("quota_block_until")
-                if block:
-                    end = dt.datetime.fromisoformat(block)
-                    delay = max(delay, (end-now).total_seconds())
-                if delay <= 0:
-                    EisRequestReceipt.objects.create(at=now,kind=kind)
-                    return
-        finally:
-            # The discovery worker owns this thread and may close its DB connection.
-            # Never close a caller's enclosing transaction.
-            if not connections["default"].in_atomic_block:
-                connections.close_all()
-        if timeout is not None and time.monotonic()-start+delay >= timeout:
+            now,delay=quota_state(cursor)
+            if delay<=0:
+                cursor.execute("INSERT INTO tender_selection_eisrequestreceipt (at,kind) VALUES (%s,%s)",[now,kind])
+                return
+        if timeout is not None and time.monotonic()-start+delay>=timeout:
             raise SafeError("quota busy; request deferred")
-        time.sleep(delay)
+        # Recheck the gate between documented quota windows; never sleep on a
+        # held lock or occupy a PostgreSQL connection while waiting.
+        time.sleep(min(delay,POLL_INTERVAL))
 
 def block_quota(retry_after=None):
-    from .models import EisIntakeSettings, EisRequestReceipt
-    with transaction.atomic():
-        config=EisIntakeSettings.objects.select_for_update().get(pk=1)
-        now=timezone.now()
-        recent=list(EisRequestReceipt.objects.filter(at__gt=now-dt.timedelta(hours=1)).order_by("at").values_list("at",flat=True))
-        wait=quota_wait(now,recent)
+    with quota_cursor() as cursor:
+        now,delay=quota_state(cursor)
         if retry_after and str(retry_after).isdigit():
-            wait=max(wait,int(retry_after))
-        elif wait <= 0:
-            # Provider rejected despite local receipt budget: unknown external
-            # use or provider window. Wait until the documented hour resets.
-            wait=3600
-        config.controller={**config.controller,"quota_block_until":(now+dt.timedelta(seconds=wait)).isoformat()}
-        config.save(update_fields=["controller"])
+            delay=max(delay,int(retry_after))
+        elif delay<=0:
+            delay=3600
+        cursor.execute("DELETE FROM tender_selection_eisrequestreceipt WHERE kind=%s",[QUOTA_BLOCK])
+        cursor.execute("INSERT INTO tender_selection_eisrequestreceipt (at,kind) VALUES (%s,%s)",
+                       [now+dt.timedelta(seconds=delay),QUOTA_BLOCK])
+
+def secondary_open(request, *, timeout, kind):
+    # Point requests use exactly the same rolling budget. An interactive caller
+    # can defer cleanly instead of blocking a web worker for an entire hour.
+    parsed=urlsplit(request.full_url)
+    if parsed.scheme!="https" or parsed.hostname!=HOST or parsed.username or parsed.password or parsed.port not in (None,443):
+        raise SafeError("archive host not approved")
+    acquire(kind,require_enabled=False,timeout=0)
+    try:
+        return build_opener(NoRedirect()).open(request,timeout=timeout)
+    except HTTPError as exc:
+        if exc.code==429:
+            block_quota(exc.headers.get("Retry-After"))
+        raise
 
 class Client:
     def __init__(self, token=None, reserve=acquire):
@@ -212,7 +246,7 @@ class Client:
         with self.open(Request(ENDPOINT,data=body,headers={"Content-Type":"text/xml; charset=utf-8"}),"primary_soap") as response:
             raw=response.read()
         info,error=decode_response(raw,method,request_id,original_uid)
-        if error == "13":
+        if error in ("13","34"):
             block_quota()
         return request_id,info,error
 
@@ -254,6 +288,8 @@ class Client:
         size=0
         with self.open(Request(url,headers={"individualPerson_token":self.token}),"primary_get") as response:
             while chunk:=response.read(1024*1024):
+                if shutil.disk_usage(tempfile.gettempdir()).free<=len(chunk):
+                    raise SafeError("insufficient temporary disk")
                 output.write(chunk)
                 size+=len(chunk)
         output.seek(0)

@@ -7,6 +7,7 @@ import json
 import math
 import os
 import resource
+import shutil
 import tempfile
 import threading
 import time
@@ -56,16 +57,12 @@ def plan(config,now,regions,after=None):
         return
     # Only materialize missing combinations for current scope; successful cells
     # are never rerun simply because a word preset changed.
-    first=windows[0][0]
-    existing=set(EisCollectionCell.objects.filter(window_start__gte=first,region__in=codes,document_type__in=scope["methods"]).values_list(
-        "window_start","period","region","document_type"))
-    batch=[]
+    # A restart may cover many months: only one period's combinations in memory.
     for start,period in windows:
-        for region in codes:
-            for target in scope["methods"]:
-                if (start,period,region,target) not in existing:
-                    batch.append(EisCollectionCell(window_start=start,period=period,region=region,document_type=target))
-    EisCollectionCell.objects.bulk_create(batch,ignore_conflicts=True,batch_size=500)
+        existing=set(EisCollectionCell.objects.filter(window_start=start,period=period,region__in=codes,document_type__in=scope["methods"]).values_list("region","document_type"))
+        batch=[EisCollectionCell(window_start=start,period=period,region=region,document_type=target)
+               for region in codes for target in scope["methods"] if (region,target) not in existing]
+        EisCollectionCell.objects.bulk_create(batch,ignore_conflicts=True)
 
 def read_int(path):
     try:
@@ -87,54 +84,70 @@ def resources():
     if limit is None:
         limit=read_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
     headroom=[x for x in (host_available(),limit-used if limit is not None and used is not None else None) if x is not None]
-    # Linux ru_maxrss in KiB. Host CPU pressure protects the shared PROD server.
-    rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024
+    # Current resident memory rather than the process lifetime peak.
+    try:
+        rss=int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")
+    except (OSError,ValueError,IndexError):
+        rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024
     try:
         cpu_busy=os.getloadavg()[0]>=len(os.sched_getaffinity(0))
     except (OSError,AttributeError):
         cpu_busy=False
     return {"memory_used":used or rss,"headroom":min(headroom) if headroom else None,
-            "rss_mb":round(rss/1024**2,1),"cpu_busy":cpu_busy}
+            "rss_mb":round(rss/1024**2,1),"cpu_busy":cpu_busy,
+            "disk_free":shutil.disk_usage(tempfile.gettempdir()).free}
+
+def database_capacity():
+    # The server's actual PostgreSQL connection capacity, not an arbitrary
+    # worker count. Reserved PostgreSQL connections are excluded.
+    with connections["default"].cursor() as c:
+        c.execute("SELECT current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int, "
+                  "(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend')")
+        maximum,reserved,used=c.fetchone()
+    return max(0,maximum-reserved-used)
 
 class Adaptive:
-    """Additive increase after successful completions; multiplicative decrease
-    on pressure/errors. Bounds are derived from measured resource headroom,
-    real task latency/request count and official quotas, not a user worker cap.
-    """
-    def __init__(self):
+    """Feedback from observed latency, memory peaks, CPU and actual DB slots."""
+    def __init__(self, ceiling):
         self.target=1
-        self.memory_per_task=None
+        self.ceiling=max(1,ceiling)
+        self.memory_per_task=os.sysconf("SC_PAGE_SIZE")
         self.baseline=resources()["memory_used"]
         self.last_peak=self.baseline
-        self.elapsed=0
-        self.calls=0
-        self.samples=0
+
+    def sample(self,active,pressure):
+        used=pressure["memory_used"]
+        self.last_peak=max(self.last_peak,used)
+        if active:
+            self.memory_per_task=max(self.memory_per_task,math.ceil(max(0,used-self.baseline)/active))
+        else:
+            self.baseline=used
 
     def adjust(self,result,active,pressure):
-        delta=max(0,pressure["memory_used"]-self.baseline)
-        measured=math.ceil(delta/max(1,active))
-        self.memory_per_task=max(self.memory_per_task or os.sysconf("SC_PAGE_SIZE"), measured)
-        self.elapsed+=result.get("elapsed",0)
-        self.calls+=result.get("requests",0)
-        self.samples+=1
+        self.sample(active,pressure)
         headroom=pressure["headroom"]
-        if result.get("error") or pressure["cpu_busy"] or (headroom is not None and headroom<self.memory_per_task):
+        if result.get("error") or pressure["cpu_busy"] or (headroom is not None and headroom<=self.memory_per_task):
             self.target=max(1,self.target//2)
         else:
-            # Little's law: latency * allowed operations/s / operations per cell.
-            # Include documented preparation waits; no fixed concurrency count.
-            desired=math.ceil((min(MINUTE_LIMIT/60,HOUR_LIMIT/3600)*self.elapsed)/max(1,self.calls))
-            capacity=MINUTE_LIMIT if headroom is None else max(1,active+int(headroom//self.memory_per_task))
-            self.target=max(1,min(self.target+1,max(1,desired),capacity,MINUTE_LIMIT))
+            # Actual measured requests/latency estimate the parallelism needed
+            # to use the allowed operations/s. One extra slot probes capacity.
+            rate=min(MINUTE_LIMIT/60,HOUR_LIMIT/3600)
+            desired=math.ceil(rate*result.get("elapsed",0)/max(1,result.get("requests",0)))
+            capacity=self.ceiling if headroom is None else active+int(headroom//self.memory_per_task)
+            self.target=max(1,min(self.target+1,max(1,desired),capacity,self.ceiling))
         return self.target
 
-    def allowed(self,active):
-        r=resources()
-        if r["cpu_busy"]:
+    def allowed(self,active,pressure=None,db_slots=None):
+        r=pressure or resources()
+        self.sample(active,r)
+        if r["cpu_busy"] or r.get("disk_free",0)<=0:
             return False
-        if r["headroom"] is not None and r["headroom"]<=max(self.memory_per_task or 0,0):
+        if r["headroom"] is None or r["headroom"]<=self.memory_per_task:
             return False
-        return active<self.target
+        # A job uses at most one DB connection at a time (quota or persistence);
+        # idle network tasks can all finish together, so reserve capacity for them.
+        slots=database_capacity() if db_slots is None else db_slots
+        return active<self.target and active<slots
 
 def set_controller(**values):
     with transaction.atomic():
@@ -151,6 +164,8 @@ def scan_archive(file,cell,rule,counts):
                 if info.filename.lower().endswith(".zip"):
                     with tempfile.TemporaryFile() as nested:
                         while chunk:=member.read(1024*1024):
+                            if shutil.disk_usage(tempfile.gettempdir()).free<=len(chunk):
+                                raise SafeError("insufficient temporary disk")
                             nested.write(chunk)
                         nested.seek(0)
                         scan_archive(nested,cell,rule,counts)
@@ -271,7 +286,9 @@ def run_controller(watch=True):
         c.execute("SELECT pg_try_advisory_lock(hashtext(%s))",["psadmin-eis-intake"])
         if not c.fetchone()[0]:
             raise SafeError("controller already running")
-    adaptive=Adaptive()
+    # The pool ceiling follows measured database capacity; the controller chooses
+    # its actual concurrency below that physical resource constraint.
+    adaptive=Adaptive(database_capacity())
     regions=None
     planned=None
     replayed=None
@@ -279,14 +296,14 @@ def run_controller(watch=True):
     futures={}
     try:
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=timezone.now(),error="interrupted")
-        with ThreadPoolExecutor(max_workers=MINUTE_LIMIT,thread_name_prefix="eis") as pool:
+        with ThreadPoolExecutor(max_workers=adaptive.ceiling,thread_name_prefix="eis") as pool:
             while True:
                 for future in [f for f in futures if f.done()]:
                     cell=futures.pop(future)
                     result=future.result()
                     finish(cell,result)
                     adaptive.adjust(result,len(futures)+1,resources())
-                    if result.get("error") in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35"):
+                    if result.get("error") in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35","EIS_TOKEN missing"):
                         EisIntakeSettings.objects.filter(pk=1).update(enabled=False)
                         set_controller(message="ЕИС отклонила доступ; сбор остановлен")
                 cfg=EisIntakeSettings.load()
@@ -325,6 +342,8 @@ def run_controller(watch=True):
                 if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
                     continue
                 codes=scope["regions"] or [r["code"] for r in regions]
+                # Do not fill the worker pool with requests waiting for exhausted quota.
+                # Resource sampling remains active even if no task has finished.
                 while adaptive.allowed(len(futures)):
                     cell=(EisCollectionCell.objects.filter(region__in=codes,document_type__in=scope["methods"])
                           .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))

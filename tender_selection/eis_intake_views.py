@@ -88,7 +88,7 @@ def monitor_page(request, config, scope):
         row["width"] = round(row["total"] * 100 / peak, 2)
         row["admitted_share"] = round(row["admitted"] * 100 / max(1,row["total"]), 2)
     states = dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
-    active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1))
+    active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
     rejected = observed.filter(tender__isnull=True,filtered_out=True)
     reasons = list(rejected.values("reason_code").annotate(n=Count("pk")).order_by("-n"))
     from .eis_intake_store import REASONS
