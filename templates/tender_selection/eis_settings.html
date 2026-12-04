@@ -31,18 +31,11 @@
 </form>
 {% else %}
 <section class="panel">
-<div class="panel-header"><h2 class="panel-title">Контроллер ЕИС</h2><strong>{% if config.enabled %}Сбор разрешён{% else %}Сбор выключен — ожидает команды{% endif %}</strong></div>
-<p class="eis-muted">44-ФЗ · {{ region_count }} регионов · {{ scope.methods|length }} способов. Данные из локального журнала, без запросов к ЕИС.</p>
-<div class="eis-metrics"><div><small>За последние 60 секунд</small><b>{{ minute }} / 90</b><progress max="90" value="{{ minute }}"></progress></div><div><small>За последние 60 минут</small><b>{{ hour }} / 4000</b><progress max="4000" value="{{ hour }}"></progress></div><div><small>Параллельных задач</small><b>{{ config.controller.in_flight|default_if_none:"—"|default:"—" }}</b></div><div><small>Память сборщика</small><b>{{ config.controller.rss_mb|default:"—" }}{% if config.controller.rss_mb %} МБ{% endif %}</b></div></div>
-<div class="eis-disclosure"><label>Обработано комбинаций: {{ done_cells }} / {{ total_cells }}</label><progress max="{{ total_cells|default:1 }}" value="{{ done_cells }}"></progress><p class="eis-muted">Ожидают: {{ states.pending|default:0 }} · В работе: {{ states.running|default:0 }} · Повтор: {{ states.retry|default:0 }} · Ошибки: {{ states.blocked|default:0 }}</p></div>
-{% if config.controller.message %}<p>{{ config.controller.message }}</p>{% endif %}
+<div class="eis-live-toolbar"><small id="eis-live-state">Автообновление · каждые 5 сек.</small></div>
+<div id="eis-live-status">{% include "tender_selection/_eis_monitor_status.html" %}</div>
 </section>
 <section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get" class="eis-period"><input type="hidden" name="tab" value="monitor"><div class="form-group"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"></div><button type="submit" class="button-secondary">Показать</button></form></div>
-<div class="eis-metrics"><div><small>Уникальных закупок получено</small><b>{{ observed }}</b></div><div><small>Принято во «Входящие»</small><b>{{ admitted }}</b></div><div><small>Не приняты фильтром</small><b>{{ rejected }}</b></div></div>
-<p class="eis-muted">По дате первого получения из ЕИС, без повторных версий. Зелёная часть — закупки, принятые фильтром во «Входящие», включая повторный отбор сохранённого индекса.</p>
-<h3>Новые закупки по дням</h3><div class="eis-chart-legend"><span><i class="eis-key eis-key-total"></i>Всего новых</span><span><i class="eis-key eis-key-admitted"></i>Принято во «Входящие»</span></div>
-{% if daily %}<div class="eis-chart eis-chart-head"><span>Дата</span><span></span><span>Новые</span><span>Принято</span></div>{% for r in daily %}<div class="eis-chart"><span>{{ r.day|date:"d.m" }}</span><div class="eis-chart-track" role="img" aria-label="Новых: {{ r.total }}, принято: {{ r.admitted }}"><div class="eis-chart-total" style="width:{{ r.width|stringformat:'f' }}%"><div class="eis-chart-admitted" style="width:{{ r.admitted_share|stringformat:'f' }}%"></div></div></div><strong>{{ r.total }}</strong><strong class="eis-admitted-count">{{ r.admitted }}</strong></div>{% endfor %}{% else %}<p class="eis-muted">Нет данных: поиск ещё не запускался.</p>{% endif %}
-{% if reasons %}<h3>Причины исключения</h3>{% for r in reasons %}<div class="eis-head"><span>{{ r.label }}</span><b>{{ r.n }}</b></div>{% endfor %}{% endif %}
+<div id="eis-live-stats">{% include "tender_selection/_eis_monitor_stats.html" %}</div>
 <div class="workspace-action-row eis-monitor-actions"><a class="button-secondary" href="?tab=monitor&amp;days={{ days }}&amp;excluded=1">Посмотреть исключённые</a></div>
 {% if page %}<div class="eis-table"><table><thead><tr><th>Закупка</th><th>Причина</th><th>НМЦК</th></tr></thead><tbody>{% for r in page %}<tr><td>{% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener noreferrer">{{ r.purchase_number }}</a>{% else %}{{ r.purchase_number }}{% endif %}<div>{{ r.title }}</div></td><td>{{ r.reason_text }}</td><td>{{ r.max_price|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="3">Нет исключённых закупок</td></tr>{% endfor %}</tbody></table></div><div class="eis-head">{% if page.has_previous %}<a href="?tab=monitor&amp;days={{ days }}&amp;excluded=1&amp;page={{ page.previous_page_number }}">Назад</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?tab=monitor&amp;days={{ days }}&amp;excluded=1&amp;page={{ page.next_page_number }}">Далее</a>{% endif %}</div>{% endif %}
 </section>
@@ -95,6 +88,8 @@
 .eis-monitor-actions { margin-top:20px; }
 .eis-settings .panel + .panel { margin-top:24px; }
 @media(max-width:480px) { .eis-chart { grid-template-columns:40px minmax(0,1fr) 52px 64px; gap:6px; } }
+.eis-live-toolbar { display:flex; justify-content:flex-end; margin-bottom:10px; }
+.eis-live-toolbar small { font-variant-numeric:tabular-nums; }
 </style>
 {% if tab == 'filters' %}<script>
 (function(){
@@ -105,6 +100,35 @@
  function show(){const open=['title_plus','items_plus'].some(k=>document.getElementById('id_'+k).value.split(/[,\n+]/).some(x=>x.trim()));status.textContent=open?'Приём новых карточек по фильтру':'Приём новых карточек закрыт — плюс-слова пусты';}
  select.addEventListener('change',()=>{const p=presets.find(p=>String(p.id)===select.value);if(!p)return;fields.forEach(k=>document.getElementById('id_'+k).value=p.words[k]||'');name.value=p.name;show();});
  fields.forEach(k=>document.getElementById('id_'+k).addEventListener('input',show));show();
+})();
+</script>{% else %}<script>
+(function(){
+ const status=document.getElementById('eis-live-status'), stats=document.getElementById('eis-live-stats'), label=document.getElementById('eis-live-state');
+ let timer=null,busy=false,lastStats=Date.now(),stopped=false;
+ function schedule(){clearTimeout(timer);if(!stopped&&!document.hidden)timer=setTimeout(refresh,5000);}
+ async function refresh(){
+   if(stopped||document.hidden||busy)return;
+   busy=true;
+   const full=Date.now()-lastStats>=30000;
+   const url=new URL(window.location.href);
+   url.searchParams.set('tab','monitor');url.searchParams.set('live','1');
+   url.searchParams.set('days','{{ days }}');url.searchParams.delete('excluded');url.searchParams.delete('page');
+   if(full)url.searchParams.set('stats','1');
+   try{
+     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+     if(response.redirected||response.status===401||response.status===403){stopped=true;label.textContent='Автообновление остановлено — обновите страницу';return;}
+     if(!response.ok)throw new Error('refresh');
+     const data=await response.json();
+     status.innerHTML=data.status_html;
+     if(typeof data.stats_html==='string'){stats.innerHTML=data.stats_html;lastStats=Date.now();}
+     label.textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
+   }catch(e){label.textContent='Связь прервана — повторим автоматически';}
+   finally{busy=false;schedule();}
+ }
+ document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden&&!stopped)refresh();});
+ window.addEventListener('pagehide',()=>{clearTimeout(timer);});
+ window.addEventListener('pageshow',schedule);
+ schedule();
 })();
 </script>{% endif %}
 {% endblock %}
