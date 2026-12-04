@@ -1,0 +1,145 @@
+name: EIS Moscow week five types
+on:
+  push:
+    branches: [feature/tender-intake-manual]
+    paths: ['.github/workflows/eis-moscow-week-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    if: contains(github.event.head_commit.message, '[eis-moscow-week]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: eis-test-coverage-control
+      cancel-in-progress: false
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline checks
+        run: python3 scripts/test_probe_eis_manifest.py
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Six remaining UTC days (December 3 already measured)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > "$RUNNER_TEMP/pilot.py"
+          from pathlib import Path
+          print(Path("scripts/probe_eis_manifest.py").read_text().split('if __name__ == "__main__":')[0])
+          PY
+          cat >> "$RUNNER_TEMP/pilot.py" <<'PY'
+          import concurrent.futures as cf
+          import threading
+          import sqlite3
+          import calendar
+          if not TOKEN:
+              raise SystemExit("missing EIS token")
+          # Official IP quota, not arbitrary per-request pacing. Read the
+          # temporarily quiesced historical test ledger, then account for every
+          # new SOAP/GET in a common rolling-window limiter.
+          limits = ((60,90),(3600,4000))
+          db = sqlite3.connect("file:/prior/coverage.sqlite?mode=ro",uri=True)
+          events = collections.deque(row[0] for row in db.execute("SELECT ts FROM requests WHERE ts>? ORDER BY ts",(time.time()-3600,)))
+          db.close()
+          lock = threading.Lock()
+          local = threading.local()
+          stop = threading.Event()
+          def dynamic_open(req, kind):
+              while True:
+                  if stop.is_set():
+                      raise SafeError("pilot stopped on access/quota error")
+                  with lock:
+                      now=time.time()
+                      while events and events[0] <= now-3600:
+                          events.popleft()
+                      due=now
+                      for period,cap in limits:
+                          recent=[t for t in events if t>now-period]
+                          if len(recent)>=cap:
+                              due=max(due,recent[-cap]+period)
+                      if due<=now:
+                          events.append(now)
+                          local.calls[kind]+=1
+                          break
+                  time.sleep(max(.001,due-now))
+              try:
+                  return build_opener(NoRedirect()).open(req,timeout=120)
+              except HTTPError as e:
+                  if e.code in (401,403,429): stop.set()
+                  raise SafeError("HTTP "+str(e.code)) from None
+          paced_open=dynamic_open
+          original_emit=emit
+          def emit(**fields):
+              if hasattr(local,"target"):
+                  fields.update(date=local.day,target=local.target)
+                  if fields.get("phase")=="archive":
+                      local.archives+=1
+                      local.bytes+=fields.get("bytes",0)
+                      local.xml+=fields.get("xml",0)
+                  if fields.get("phase")=="soap" and fields.get("error_code") in ("5","13","24","34","35","38"):
+                      stop.set()
+              with lock:
+                  original_emit(**fields)
+          types=("fcsNotification111","epNotificationEZT2020","epNotificationEOK2020","epNotificationEZK2020","epNotificationEF2020")
+          def run_cell(day,target):
+              local.day,local.target=day,target
+              local.calls=collections.Counter()
+              local.archives=local.bytes=local.xml=0
+              start=time.monotonic()
+              try:
+                  records=cell("77",day,"day","44","PRIZ",target)
+                  result=dict(status="complete" if records else "noData",unique_tenders=len({n for n,d in records}),unique_notices=len(records))
+              except Exception as exc:
+                  records=set()
+                  result=dict(status="incomplete",reason=str(exc) if isinstance(exc,SafeError) else type(exc).__name__)
+              result.update(phase="week_cell",date=day,target=target,archives=local.archives,bytes=local.bytes,xml=local.xml,calls=dict(local.calls),elapsed=round(time.monotonic()-start,3))
+              emit(**result)
+              return result, records
+          started=time.monotonic()
+          results=[]
+          # One day at a time; all five independent types can overlap archive
+          # preparation. Number of workers equals the agreed daily scope.
+          for day in ("2026-11-27","2026-11-28","2026-11-29","2026-11-30","2026-12-01","2026-12-02"):
+              if stop.is_set(): break
+              start=time.monotonic()
+              with cf.ThreadPoolExecutor(max_workers=len(types)) as pool:
+                  pairs=list(pool.map(lambda t:run_cell(day,t),types))
+              rows=[row for row,records in pairs]
+              numbers={n for row,records in pairs for n,d in records}
+              versions={record for row,records in pairs for record in records}
+              calls=collections.Counter()
+              for row in rows: calls.update(row["calls"])
+              result=dict(phase="week_day",date=day,weekday=calendar.day_name[dt.date.fromisoformat(day).weekday()],status="complete" if all(r["status"] in ("complete","noData") for r in rows) else "incomplete",unique_tenders=len(numbers),unique_notices=len(versions),archives=sum(r["archives"] for r in rows),bytes=sum(r["bytes"] for r in rows),xml=sum(r["xml"] for r in rows),calls=dict(calls),elapsed=round(time.monotonic()-start,3))
+              emit(**result)
+              results.append(result)
+          emit(phase="week_end",days=len(results),complete_days=sum(r["status"]=="complete" for r in results),elapsed=round(time.monotonic()-started,3))
+          sys.exit(int(len(results)!=6 or any(r["status"]!="complete" for r in results)))
+          PY
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'set -euo pipefail
+            root=/home/deploy/eis-coverage-test
+            cd /home/deploy/psadmin-test/deploy/vds
+            app=$(docker compose -f compose.test.yml ps -q test-web)
+            test -n "$app"
+            image=$(docker inspect -f "{{.Image}}" "$app")
+            paused=0
+            cleanup() { if [ "$paused" = 1 ]; then docker unpause psadmin-eis-coverage-test >/dev/null; fi; }
+            trap cleanup EXIT
+            state=$(docker inspect -f "{{.State.Status}}" psadmin-eis-coverage-test 2>/dev/null || true)
+            if [ "$state" = running ]; then docker pause psadmin-eis-coverage-test >/dev/null; paused=1; fi
+            docker run --rm -i --env-file "$root/token.env" -v "$root/state:/prior:ro" --entrypoint python "$image" -u -' < "$RUNNER_TEMP/pilot.py" | tee "$RUNNER_TEMP/eis-week.jsonl"
+      - name: Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eis-week-${{ github.run_id }}
+          path: ${{ runner.temp }}/eis-week.jsonl
+          if-no-files-found: ignore
