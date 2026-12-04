@@ -10,21 +10,21 @@
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">1. Первичный фильтр — ЕИС</h2></div>
 <p class="eis-muted">Определяет область поиска в ЕИС. Документы и протоколы не входят в массовый поиск извещений.</p>
-<div class="eis-fields"><div><label>Закон о закупках</label><div class="eis-choice"><input type="checkbox" checked disabled>44-ФЗ</div><div class="eis-choice"><input type="checkbox" disabled>223-ФЗ <small>после проверки</small></div></div><div>{{ form.window_days.label_tag }}{{ form.window_days }}{{ form.window_days.errors }}<small>Регулярный сбор: каждый доступный час, автоматически.</small></div></div>
-<label>{{ form.methods.label }}</label><div class="eis-options">{% for option in form.methods %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.methods.errors }}
+<div class="settings-grid settings-grid--two eis-section"><div><div class="eis-field-label">Закон о закупках</div><div class="eis-choice"><input type="checkbox" checked disabled>44-ФЗ</div><div class="eis-choice"><input type="checkbox" disabled>223-ФЗ <small>после проверки</small></div></div><div class="form-group">{{ form.window_days.label_tag }}{{ form.window_days }}{{ form.window_days.errors }}<small>Регулярный сбор: каждый доступный час, автоматически.</small></div></div>
+<div class="eis-field-label eis-section">{{ form.methods.label }}</div><div class="eis-options">{% for option in form.methods %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.methods.errors }}
 <details class="eis-disclosure"><summary>Регионы — {% if scope.regions %}выбрано {{ scope.regions|length }}{% else %}все {{ region_count }}{% endif %}</summary><p class="eis-muted">Пустой выбор — все регионы официального справочника.</p><div class="eis-options eis-regions">{% for option in form.regions %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.regions.errors }}</details>
 </section>
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">2. Вторичный фильтр — отбор во «Входящие»</h2></div>
-<label for="eis-preset">Наборы ключевых слов</label>
-<div class="eis-fields"><select id="eis-preset"><option value="">Выбрать сохранённый набор…</option>{% for p in presets %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>{{ form.preset_name.as_widget }}{{ form.preset_name.errors }}</div>
+
+<div class="settings-grid settings-grid--two"><div class="form-group"><label for="eis-preset">Сохранённый набор</label><select id="eis-preset"><option value="">Выберите набор</option>{% for p in presets %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div><div class="form-group"><label for="{{ form.preset_name.id_for_label }}">Название набора</label>{{ form.preset_name }}{{ form.preset_name.errors }}</div></div>
 <small>Введите название набора перед сохранением. Существующий набор с тем же названием будет обновлён.</small>
 {{ presets|json_script:"eis-presets" }}
-<div class="eis-fields eis-disclosure"><div><h3>Название закупки</h3><label for="{{ form.title_plus.id_for_label }}" class="eis-plus">Плюс-слова</label>{{ form.title_plus }}{{ form.title_plus.errors }}<label for="{{ form.title_minus.id_for_label }}" class="eis-minus">Минус-слова</label>{{ form.title_minus }}{{ form.title_minus.errors }}</div><div><h3>Товарные позиции</h3><label for="{{ form.items_plus.id_for_label }}" class="eis-plus">Плюс-слова</label>{{ form.items_plus }}{{ form.items_plus.errors }}<label for="{{ form.items_minus.id_for_label }}" class="eis-minus">Минус-слова</label>{{ form.items_minus }}{{ form.items_minus.errors }}</div></div>
+<div class="settings-grid settings-grid--two eis-disclosure eis-words"><div><h3>Название закупки</h3><div class="form-group"><label for="{{ form.title_plus.id_for_label }}" class="eis-plus">Плюс-слова</label>{{ form.title_plus }}{{ form.title_plus.errors }}</div><div class="form-group"><label for="{{ form.title_minus.id_for_label }}" class="eis-minus">Минус-слова</label>{{ form.title_minus }}{{ form.title_minus.errors }}</div></div><div><h3>Товарные позиции</h3><div class="form-group"><label for="{{ form.items_plus.id_for_label }}" class="eis-plus">Плюс-слова</label>{{ form.items_plus }}{{ form.items_plus.errors }}</div><div class="form-group"><label for="{{ form.items_minus.id_for_label }}" class="eis-minus">Минус-слова</label>{{ form.items_minus }}{{ form.items_minus.errors }}</div></div></div>
 <p class="eis-muted">Через запятую или новую строку. Совпадение по части слова; «слово+слово» — обе части в одном названии или позиции. Плюс хотя бы в одном поле, минус в любом поле исключает. Пустые плюс-слова не пропускают новые карточки.</p>
-<div class="eis-fields"><div>{{ form.min_price.label_tag }}{{ form.min_price }}{{ form.min_price.errors }}</div><div>{{ form.max_price.label_tag }}{{ form.max_price }}{{ form.max_price.errors }}</div></div>
-{{ form.okpd2.label_tag }}{{ form.okpd2 }}{{ form.okpd2.errors }}
-<label class="eis-choice">{{ form.active_only }}{{ form.active_only.label }}</label>
+<div class="settings-grid settings-grid--two eis-section"><div class="form-group">{{ form.min_price.label_tag }}{{ form.min_price }}{{ form.min_price.errors }}</div><div class="form-group">{{ form.max_price.label_tag }}{{ form.max_price }}{{ form.max_price.errors }}</div></div>
+<div class="form-group eis-section">{{ form.okpd2.label_tag }}{{ form.okpd2 }}{{ form.okpd2.errors }}</div>
+<label class="eis-choice eis-section">{{ form.active_only }}{{ form.active_only.label }}</label>
 <p class="eis-muted">Смысловая проверка Hermes не включена.</p>
 </section>
 <div class="eis-head"><span class="eis-muted" id="eis-accept-status"></span><button class="button-success" type="submit">Сохранить настройки</button></div>
@@ -37,7 +37,7 @@
 <div class="eis-disclosure"><label>Обработано комбинаций: {{ done_cells }} / {{ total_cells }}</label><progress max="{{ total_cells|default:1 }}" value="{{ done_cells }}"></progress><p class="eis-muted">Ожидают: {{ states.pending|default:0 }} · В работе: {{ states.running|default:0 }} · Повтор: {{ states.retry|default:0 }} · Ошибки: {{ states.blocked|default:0 }}</p></div>
 {% if config.controller.message %}<p>{{ config.controller.message }}</p>{% endif %}
 </section>
-<section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get"><input type="hidden" name="tab" value="monitor"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"><button class="button-secondary">Показать</button></form></div>
+<section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get" class="eis-period"><input type="hidden" name="tab" value="monitor"><div class="form-group"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"></div><button type="submit" class="button-secondary">Показать</button></form></div>
 <div class="eis-metrics"><div><small>Уникальных закупок получено</small><b>{{ observed }}</b></div><div><small>Создано / связаны карточки</small><b>{{ admitted }}</b></div><div><small>Не приняты фильтром</small><b>{{ rejected }}</b></div></div>
 <p class="eis-muted">По дате первого получения непосредственно из ЕИС; повторные версии не считаются новыми. Отбор — текущее решение по сохранённому индексу.</p>
 <h3>Новые закупки по дням</h3>
@@ -49,12 +49,41 @@
 {% endif %}
 </div>
 <style>
-.eis-settings{max-width:1120px}.eis-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.eis-tabs{display:flex;gap:24px;border-bottom:1px solid var(--border);margin:16px 0 20px}.eis-tabs a{padding:12px 0;color:var(--ink-2);text-decoration:none}.eis-tabs a.selected{border-bottom:2px solid var(--accent);font-weight:600;color:var(--ink)}.eis-settings label{display:block;margin-top:10px;font-size:14px;font-weight:500}.eis-settings :is(input:not([type=checkbox]),textarea,select){width:100%;box-sizing:border-box;min-height:40px;font:inherit}.eis-settings small,.eis-muted{color:var(--ink-3);font-size:13px;line-height:1.5}.eis-fields,.eis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.eis-fields>div{min-width:0}.eis-settings .eis-choice{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--field-bg);margin:0;min-height:44px;box-sizing:border-box}.eis-choice input{width:17px;height:17px;flex:none;accent-color:var(--accent)}.eis-disclosure{margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}.eis-disclosure summary{cursor:pointer;font-weight:600}.eis-regions{max-height:300px;overflow:auto}.eis-plus{color:var(--positive-ink,#32825a)}.eis-minus{color:var(--negative-ink,#b13d44)}.eis-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}.eis-metrics>div{padding:14px;border:1px solid var(--border);border-radius:var(--radius-sm)}.eis-metrics b{display:block;font-size:23px;margin-top:6px}.eis-settings progress{width:100%;accent-color:var(--accent);height:10px}.eis-chart{display:grid;grid-template-columns:48px 1fr 70px 100px;align-items:center;gap:8px;margin:10px 0}.eis-chart>div{height:12px;background:var(--field-bg);border-radius:4px}.eis-chart>div>div{height:100%;background:var(--accent);border-radius:4px}.eis-table{overflow:auto;margin-top:12px}.eis-table table{width:100%;border-collapse:collapse}.eis-table td,.eis-table th{text-align:left;padding:10px;border-bottom:1px solid var(--border)}.eis-settings .errorlist{color:var(--negative-ink)}.eis-settings .panel{margin-bottom:16px}@media(max-width:640px){.eis-fields,.eis-options{grid-template-columns:1fr}.eis-chart{grid-template-columns:42px 1fr 58px}.eis-chart small{grid-column:2/4}}
+.eis-settings{max-width:1120px}.eis-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.eis-tabs{display:flex;gap:24px;border-bottom:1px solid var(--border);margin:16px 0 24px}.eis-tabs a{padding:12px 0;color:var(--ink-2);text-decoration:none}.eis-tabs a.selected{border-bottom:2px solid var(--accent);font-weight:600;color:var(--ink)}.eis-settings small,.eis-muted{color:var(--ink-3);font-size:13px;line-height:1.5}.eis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.eis-settings .eis-choice{display:flex;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--field-bg);margin:0;min-height:44px;box-sizing:border-box}.eis-choice input{width:17px;height:17px;flex:none;accent-color:var(--accent)}.eis-disclosure{margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}.eis-disclosure summary{cursor:pointer;font-weight:600}.eis-regions{max-height:300px;overflow:auto}.eis-plus{color:var(--positive-ink,#32825a)}.eis-minus{color:var(--negative-ink,#b13d44)}.eis-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}.eis-metrics>div{padding:14px;border:1px solid var(--border);border-radius:var(--radius-sm)}.eis-metrics b{display:block;font-size:23px;margin-top:6px}.eis-settings progress{width:100%;accent-color:var(--accent);height:10px}.eis-chart{display:grid;grid-template-columns:48px 1fr 70px 100px;align-items:center;gap:8px;margin:10px 0}.eis-chart>div{height:12px;background:var(--field-bg);border-radius:4px}.eis-chart>div>div{height:100%;background:var(--accent);border-radius:4px}.eis-table{overflow:auto;margin-top:12px}.eis-table table{width:100%;border-collapse:collapse}.eis-table td,.eis-table th{text-align:left;padding:10px;border-bottom:1px solid var(--border)}.eis-settings .errorlist{color:var(--negative-ink)}@media(max-width:640px){.eis-options{grid-template-columns:1fr}.eis-chart{grid-template-columns:42px 1fr 58px}.eis-chart small{grid-column:2/4}}
+
+/* Shared form components supply borders, background, focus and radius.
+   Only layout adjustments are local. */
+.eis-settings .form-group { min-width:0; margin:0; }
+.eis-settings .form-group label { font-size:14px; }
+.eis-settings .form-group :is(input:not([type=checkbox]),select,textarea) { font:inherit; font-size:14px; min-height:44px; }
+.eis-settings .form-group textarea { display:block; min-height:100px; line-height:1.5; resize:vertical; }
+.eis-settings .form-group .custom-select { display:block; width:100%; min-width:0; }
+.eis-settings .custom-select__button { height:44px; min-height:44px; font-size:14px; white-space:nowrap; overflow:hidden; }
+.eis-settings .custom-select__menu { overflow-wrap:anywhere; }
+.eis-settings .button-secondary,.eis-settings .button-success { min-height:44px; flex-shrink:0; white-space:nowrap; }
+.eis-section,.eis-settings .form-group.eis-section { margin-top:24px; }
+.eis-field-label { font-size:14px; font-weight:500; margin-bottom:6px; }
+.eis-settings .eis-choice { gap:10px; color:var(--ink); font-size:14px; font-weight:500; line-height:1.4; }
+.eis-settings .eis-choice:has(input:checked) { border-color:var(--accent); background:var(--tint-positive); }
+.eis-choice input[type=checkbox] { margin:0; padding:0; }
+.eis-choice + .eis-choice { margin-top:8px; }
+.eis-options .eis-choice + .eis-choice { margin-top:0; }
+.eis-settings .eis-choice.eis-section { margin-top:24px; }
+.eis-settings .eis-words > div { display:grid; gap:16px; min-width:0; }
+.eis-words h3 { margin:0; font-size:16px; font-weight:600; }
+.eis-settings .panel-header { flex-wrap:wrap; }
+.eis-head { gap:16px; }
+.eis-head h1 { margin:0; }
+.eis-period { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; margin:0; }
+.eis-period .form-group { width:120px; }
+.eis-settings .eis-muted { margin:8px 0 0; }
+.eis-disclosure { margin-top:24px; padding-top:18px; }
+@media(max-width:480px) { .eis-settings .panel-header { gap:12px; align-items:flex-start; } }
 </style>
 {% if tab == 'filters' %}<script>
 (function(){
  const select=document.getElementById('eis-preset'), name=document.getElementById('id_preset_name'), status=document.getElementById('eis-accept-status');
- name.placeholder='Название набора (необязательно)';
+ name.placeholder='Например, Полиграфия';
  const fields=['title_plus','title_minus','items_plus','items_minus'];
  const presets=JSON.parse(document.getElementById('eis-presets').textContent);
  function show(){const open=['title_plus','items_plus'].some(k=>document.getElementById('id_'+k).value.split(/[,\n+]/).some(x=>x.trim()));status.textContent=open?'Приём новых карточек по фильтру':'Приём новых карточек закрыт — плюс-слова пусты';}
