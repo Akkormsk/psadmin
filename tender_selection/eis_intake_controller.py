@@ -15,7 +15,7 @@ import threading
 import time
 import zipfile
 from django.db import connections, transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, Case, When, Value, IntegerField
 from django.utils import timezone
 
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
@@ -274,8 +274,11 @@ def finish(cell,result):
     error=result.get("error","")
     now=timezone.now()
     cell.attempts+=1
+    repair=cell.error=="index parser repair" or cell.stats.get("index_repair",False)
     cell.error=error[:160]
     cell.stats={k:v for k,v in result.items() if k!="error"}
+    if error and repair:
+        cell.stats["index_repair"]=True
     if not error:
         cell.state="done"
         cell.finished_at=now
@@ -373,7 +376,7 @@ def schedule_index_repair():
          .filter(Q(title="")|Q(eis_index__item_names=[]))
           .filter(Q(eis_index__parser_version__isnull=True)|~Q(eis_index__parser_version=INDEX_PARSER_VERSION))
          .values_list("region","purchase_type").distinct())
-    pairs=list(bad)
+    pairs=list(bad.filter(purchase_type__in=cfg.scope.get("methods",default_scope()["methods"])))
     count=0
     for region,typ in pairs:
         count+=EisCollectionCell.objects.filter(region=str(region).zfill(2),document_type=typ,
@@ -381,6 +384,16 @@ def schedule_index_repair():
     cfg.controller={**cfg.controller,"index_repair_version":INDEX_PARSER_VERSION,"index_repair_cells":count}
     cfg.save(update_fields=["controller"])
     return count
+
+def next_collection_cell(codes,methods,now):
+    # Current eligible hour, one-time index repair, then historical backlog.
+    return (EisCollectionCell.objects.filter(region__in=codes,document_type__in=methods)
+            .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
+            .annotate(queue_priority=Case(
+                When(window_start=eligible_hour(now),period="hour",then=Value(0)),
+                When(Q(error="index parser repair")|Q(stats__index_repair=True),then=Value(1)),
+                default=Value(2),output_field=IntegerField()))
+            .order_by("queue_priority","-window_start","period","pk").first())
 
 def run_controller(watch=True):
     # Single owner, independent of request quota; PostgreSQL advisory lock is
@@ -462,11 +475,11 @@ def run_controller(watch=True):
                 recent=EisRequestReceipt.objects.filter(at__gt=now-timedelta(hours=1),at__lte=now).exclude(kind=QUOTA_BLOCK).order_by("at").values_list("at",flat=True)
                 available=not EisRequestReceipt.objects.filter(kind=QUOTA_BLOCK,at__gt=now).exists() and quota_wait(now,list(recent))<=0
                 while available and adaptive.allowed(len(futures)):
-                    cell=(EisCollectionCell.objects.filter(region__in=codes,document_type__in=scope["methods"])
-                          .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
-                          .order_by("-window_start","period","pk").first())
+                    cell=next_collection_cell(codes,scope["methods"],now)
                     if cell is None:break
-                    cell.state="running";cell.save(update_fields=["state"])
+                    if cell.error=="index parser repair":
+                        cell.stats={**cell.stats,"index_repair":True}
+                    cell.state="running";cell.save(update_fields=["state","stats"])
                     futures[pool.submit(process_cell,cell,rule)]=cell
                 set_controller(message="Сбор работает" if futures else "Ожидание доступных периодов / квоты / ресурсов",
                     in_flight=len(futures),parallelism=adaptive.target,rss_mb=resources()["rss_mb"],updated_at=now.isoformat())
