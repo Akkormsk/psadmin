@@ -285,3 +285,23 @@ class MonitorRefreshTests(TestCase):
             self.assertFalse(cfg.enabled)
         finally:
             cache.clear()
+
+
+class MixedWorkloadTests(SimpleTestCase):
+    def test_empty_responses_do_not_collapse_parallelism(self):
+        from tender_selection.eis_intake_controller import Adaptive
+        pressure=dict(memory_used=100*1024**2,headroom=400*1024**2,rss_mb=100,cpu_busy=False,disk_free=1024**3)
+        with patch("tender_selection.eis_intake_controller.resources",return_value=pressure):
+            a=Adaptive(12)
+            for _ in range(5):
+                a.adjust({"requests":3,"elapsed":12},1,pressure)
+                a.adjust({"requests":1,"elapsed":0.6},1,pressure)
+            self.assertGreaterEqual(a.target,3)
+            target=a.target
+            for _ in range(20):
+                a.adjust({"requests":1,"elapsed":0.6},1,pressure)
+            self.assertEqual(a.target,target)
+            a.adjust({"requests":1,"elapsed":0.6,"error":"EIS code 30"},1,pressure)
+            self.assertEqual(a.target,target)
+            a.adjust({"requests":1,"elapsed":1,"error":"EIS code 13"},1,pressure)
+            self.assertLess(a.target,target)

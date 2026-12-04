@@ -20,7 +20,7 @@ from django.utils import timezone
 
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
 from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_directory
-from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT
+from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT,quota_wait,QUOTA_BLOCK
 from .eis_intake_store import notice_facts,observe,replay,prune_expired_index
 
 # A single XML tree at a time keeps decompression/parser peaks isolated even
@@ -127,13 +127,19 @@ def database_capacity():
     return max(0,maximum-reserved-used)
 
 class Adaptive:
-    """Feedback from observed latency, memory peaks, CPU and actual DB slots."""
+    """Estimate quota-compatible concurrency from the whole observed mix.
+    Fast empty responses must not reset the concurrency of slow archive tasks.
+    Resource and provider pressure, not one successful sample, drives decreases.
+    """
     def __init__(self, ceiling):
         self.target=1
         self.ceiling=max(1,ceiling)
         self.memory_per_task=os.sysconf("SC_PAGE_SIZE")
         self.baseline=resources()["memory_used"]
         self.last_peak=self.baseline
+        self.samples=0
+        self.elapsed=0.0
+        self.calls=0
 
     def sample(self,active,pressure):
         used=pressure["memory_used"]
@@ -141,23 +147,29 @@ class Adaptive:
         if active:
             self.memory_per_task=max(self.memory_per_task,math.ceil(max(0,used-self.baseline)/active))
         else:
-            # An idle/trimmed process has a new baseline. Do not let a historic
-            # peak permanently prevent a fresh single-cell probe.
             self.baseline=used
             self.memory_per_task=max(os.sysconf("SC_PAGE_SIZE"),math.ceil(self.memory_per_task/2))
 
     def adjust(self,result,active,pressure):
         self.sample(active,pressure)
+        error=result.get("error","")
         headroom=pressure["headroom"]
-        if result.get("error") or pressure["cpu_busy"] or (headroom is not None and headroom<=self.memory_per_task):
+        if not error and result.get("requests",0):
+            self.samples+=1
+            self.elapsed+=result.get("elapsed",0)
+            self.calls+=result["requests"]
+        # A too-recent EIS period (30) is a scheduling issue, not load pressure.
+        # Quota or access blocks and explicit resource failures reduce parallelism.
+        severe=error in ("HTTP 429","HTTP 401","HTTP 403","EIS code 5","EIS code 13","EIS code 34","EIS code 35","insufficient temporary disk","insufficient memory for XML")
+        if severe or pressure["cpu_busy"] or (headroom is not None and headroom<=self.memory_per_task):
             self.target=max(1,self.target//2)
-        else:
-            # Actual measured requests/latency estimate the parallelism needed
-            # to use the allowed operations/s. One extra slot probes capacity.
+        elif not error:
             rate=min(MINUTE_LIMIT/60,HOUR_LIMIT/3600)
-            desired=math.ceil(rate*result.get("elapsed",0)/max(1,result.get("requests",0)))
+            desired=max(1,math.ceil(rate*self.elapsed/max(1,self.calls)))
             capacity=self.ceiling if headroom is None else active+int(headroom//self.memory_per_task)
-            self.target=max(1,min(self.target+1,max(1,desired),capacity,self.ceiling))
+            # Grow toward measured demand. Do not collapse after an empty reply:
+            # excess requests are already serialized by the rolling quota ledger.
+            self.target=max(1,min(max(self.target,min(self.target+1,desired)),capacity,self.ceiling))
         return self.target
 
     def allowed(self,active,pressure=None,db_slots=None):
@@ -167,10 +179,9 @@ class Adaptive:
             return False
         if r["headroom"] is None or r["headroom"]<=self.memory_per_task:
             return False
-        # A job uses at most one DB connection at a time (quota or persistence);
-        # idle network tasks can all finish together, so reserve capacity for them.
         slots=database_capacity() if db_slots is None else db_slots
         return active<self.target and active<slots
+
 
 def set_controller(**values):
     with transaction.atomic():
@@ -336,6 +347,13 @@ def run_controller(watch=True):
     # The pool ceiling follows measured database capacity; the controller chooses
     # its actual concurrency below that physical resource constraint.
     adaptive=Adaptive(database_capacity())
+    # Resume the learned workload mix after a deploy instead of repeatedly
+    # starting with empty samples. Only successful cells are counted.
+    for sample in EisCollectionCell.objects.filter(state="done").order_by("-finished_at").values_list("stats",flat=True).iterator(chunk_size=200):
+        if sample.get("requests",0):
+            adaptive.samples+=1
+            adaptive.elapsed+=sample.get("elapsed",0)
+            adaptive.calls+=sample["requests"]
     regions=None
     planned=None
     replayed=None
@@ -392,7 +410,11 @@ def run_controller(watch=True):
                 codes=scope["regions"] or [r["code"] for r in regions]
                 # Do not fill the worker pool with requests waiting for exhausted quota.
                 # Resource sampling remains active even if no task has finished.
-                while adaptive.allowed(len(futures)):
+                # No new cells are started while the known quota is exhausted.
+                # Existing work still resumes through the shared request ledger.
+                recent=EisRequestReceipt.objects.filter(at__gt=now-timedelta(hours=1),at__lte=now).exclude(kind=QUOTA_BLOCK).order_by("at").values_list("at",flat=True)
+                available=not EisRequestReceipt.objects.filter(kind=QUOTA_BLOCK,at__gt=now).exists() and quota_wait(now,list(recent))<=0
+                while available and adaptive.allowed(len(futures)):
                     cell=(EisCollectionCell.objects.filter(region__in=codes,document_type__in=scope["methods"])
                           .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
                           .order_by("-window_start","period","pk").first())
