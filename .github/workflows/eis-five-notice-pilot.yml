@@ -1,0 +1,71 @@
+name: EIS five notice types one day
+on:
+  push:
+    branches: [feature/tender-intake-manual]
+    paths: ['.github/workflows/eis-five-notice-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    if: contains(github.event.head_commit.message, '[eis-five-one-day]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline checks
+        run: python3 scripts/test_probe_eis_manifest.py
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Five types Moscow December 3 UTC
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > "$RUNNER_TEMP/pilot.py"
+          from pathlib import Path
+          source=Path("scripts/probe_eis_manifest.py").read_text()
+          print(source.split('if __name__ == "__main__":')[0].replace("LAST + 1.1", "LAST + 6.2"))
+          PY
+          cat >> "$RUNNER_TEMP/pilot.py" <<'PY'
+          if not TOKEN:
+              raise SystemExit("missing token")
+          original_open = paced_open
+          def bounded_open(req, kind):
+              if sum(CALLS.values()) >= 120:
+                  raise SafeError("pilot safety budget exhausted")
+              return original_open(req, kind)
+          paced_open = bounded_open
+          types = ("fcsNotification111", "epNotificationEZT2020", "epNotificationEOK2020", "epNotificationEZK2020", "epNotificationEF2020")
+          failed = False
+          for target in types:
+              begin = time.monotonic()
+              before = CALLS.copy()
+              emit(phase="pilot_type_start", region="77", date="2026-12-03", timezone="UTC", target=target)
+              try:
+                  records = cell("77", "2026-12-03", "day", "44", "PRIZ", target)
+                  emit(phase="pilot_type_result", target=target, status="complete" if records else "noData", unique_tenders=len({n for n,d in records}), unique_notices=len(records), elapsed=round(time.monotonic()-begin,3), calls=dict(CALLS-before))
+              except Exception as e:
+                  reason=str(e) if isinstance(e,SafeError) else type(e).__name__
+                  emit(phase="pilot_type_result", target=target, status="incomplete", reason=reason, elapsed=round(time.monotonic()-begin,3), calls=dict(CALLS-before))
+                  failed=True
+                  if reason in ("EIS code 13", "EIS code 34", "EIS code 35", "EIS code 5", "pilot safety budget exhausted"):
+                      break
+          emit(phase="pilot_end", calls=dict(CALLS))
+          sys.exit(int(failed))
+          PY
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -u -' < "$RUNNER_TEMP/pilot.py" | tee "$RUNNER_TEMP/eis-five.jsonl"
+      - name: Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eis-five-${{ github.run_id }}
+          path: ${{ runner.temp }}/eis-five.jsonl
+          if-no-files-found: ignore
