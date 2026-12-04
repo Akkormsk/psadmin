@@ -145,9 +145,27 @@ def quota_wait(now, events):
 # actual HTTP attempt, even if the calling business transaction later rolls back.
 # One advisory lock serializes quota accounting in all TEST processes.
 QUOTA_BLOCK = "quota_block"
+POINT_PRIORITY_LOCK = "psadmin-eis-point-priority"
 
 @contextmanager
-def quota_cursor():
+def point_priority(timeout):
+    """A session lock signals a real waiting point request.
+    It is released automatically when the caller disconnects.
+    """
+    db=connections["default"].copy(alias="eis_point_priority")
+    try:
+        db.ensure_connection()
+        db.set_autocommit(True)
+        with db.cursor() as cursor:
+            if timeout is not None:
+                cursor.execute("SELECT set_config('statement_timeout', %s, false)",[str(max(1,int(timeout*1000)))])
+            cursor.execute("SELECT pg_advisory_lock_shared(hashtext(%s),0)",[POINT_PRIORITY_LOCK])
+        yield
+    finally:
+        db.close()
+
+@contextmanager
+def quota_cursor(*, primary=False):
     db=connections["default"].copy(alias="eis_quota_direct")
     if db.vendor!="postgresql":
         raise SafeError("shared quota requires PostgreSQL")
@@ -155,6 +173,9 @@ def quota_cursor():
         db.ensure_connection()
         db.set_autocommit(False)
         with db.cursor() as cursor:
+            # Wait for point callers before taking the quota lock.
+            if primary:
+                cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s),0)",[POINT_PRIORITY_LOCK])
             cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",["psadmin-eis-quota"])
             yield cursor
         db.commit()
@@ -179,8 +200,18 @@ def quota_state(cursor):
 
 def acquire(kind, *, require_enabled=True, timeout=None):
     start=time.monotonic()
+    if kind.startswith("secondary_") and timeout != 0:
+        from django.db import DatabaseError
+        try:
+            with point_priority(timeout):
+                return _acquire(kind,require_enabled,timeout,start)
+        except DatabaseError as exc:
+            raise SafeError("priority quota reservation unavailable") from exc
+    return _acquire(kind,require_enabled,timeout,start)
+
+def _acquire(kind,require_enabled,timeout,start):
     while True:
-        with quota_cursor() as cursor:
+        with quota_cursor(primary=kind.startswith("primary_")) as cursor:
             if require_enabled:
                 cursor.execute("SELECT enabled FROM tender_selection_eisintakesettings WHERE id=1")
                 row=cursor.fetchone()
@@ -208,14 +239,18 @@ def block_quota(retry_after=None):
                        [now+dt.timedelta(seconds=delay),QUOTA_BLOCK])
 
 def secondary_open(request, *, timeout, kind):
-    # Point requests use exactly the same rolling budget. An interactive caller
-    # can defer cleanly instead of blocking a web worker for an entire hour.
+    # Point requests have priority within the same rolling budget and wait
+    # no longer than the caller's existing request timeout.
     parsed=urlsplit(request.full_url)
     if parsed.scheme!="https" or parsed.hostname!=HOST or parsed.username or parsed.password or parsed.port not in (None,443):
         raise SafeError("archive host not approved")
-    acquire(kind,require_enabled=False,timeout=0)
+    started=time.monotonic()
+    acquire(kind,require_enabled=False,timeout=timeout)
+    remaining=timeout-(time.monotonic()-started)
+    if remaining<=0:
+        raise SafeError("quota busy; request deferred")
     try:
-        return build_opener(NoRedirect()).open(request,timeout=timeout)
+        return build_opener(NoRedirect()).open(request,timeout=remaining)
     except HTTPError as exc:
         if exc.code==429:
             block_quota(exc.headers.get("Retry-After"))
