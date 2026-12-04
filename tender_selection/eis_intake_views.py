@@ -6,6 +6,9 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 from django.core.paginator import Paginator
+from django.core.cache import cache
+from django.http import JsonResponse
+from django.template.loader import render_to_string
 from django.shortcuts import render, redirect
 from django.utils import timezone
 from .eis_intake_rules import METHODS, WORDS, default_scope, default_rules, region_directory
@@ -67,40 +70,56 @@ def settings_page(request):
     return render(request, "tender_selection/eis_settings.html", {"form":form,"config":config,
         "presets":presets,"region_count":len(region_directory()),"scope":scope,"tab":"filters"})
 
+def monitor_status(config, scope, now):
+    # The short-lived shared-in-process cache bounds the number of aggregate
+    # reads when multiple browser tabs are open. No provider/network requests.
+    def read():
+        states = dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
+        active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
+        quota = active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gte=now-timedelta(minutes=1))))
+        return {"states":states,"total_cells":sum(states.values()),"done_cells":states.get("done",0),**quota}
+    return {"config":config,"scope":scope,"region_count":len(scope["regions"]) or len(region_directory()),
+            **cache.get_or_set("eis:monitor:status:v1",read,timeout=5)}
+
+def monitor_statistics(observed, days):
+    def read():
+        admission = Q(filter_snapshot__intake__admitted=True)
+        rejection = Q(tender__isnull=True,filtered_out=True)
+        daily = list(observed.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(
+            total=Count("pk"),admitted=Count("pk",filter=admission),
+            rejected=Count("pk",filter=rejection)).order_by("day"))
+        peak=max(1,max((r["total"] for r in daily),default=0))
+        for row in daily:
+            row["width"]=round(row["total"]*100/peak,2)
+            row["admitted_share"]=round(row["admitted"]*100/max(1,row["total"]),2)
+        reasons=list(observed.filter(rejection).values("reason_code").annotate(n=Count("pk")).order_by("-n"))
+        from .eis_intake_store import REASONS
+        for row in reasons:
+            row["label"]=REASONS.get(row["reason_code"],row["reason_code"])
+        return {"daily":daily,"reasons":reasons,"observed":sum(r["total"] for r in daily),
+                "admitted":sum(r["admitted"] for r in daily),"rejected":sum(r["rejected"] for r in daily)}
+    return cache.get_or_set("eis:monitor:stats:v1:"+str(days),read,timeout=30)
+
 def monitor_page(request, config, scope):
-    now = timezone.now()
+    now=timezone.now()
     try:
-        days = int(request.GET.get("days", 7))
-    except (TypeError, ValueError):
-        days = 7
-    days = min(max(days,1),365)
-    since = now - timedelta(days=days)
-    index = TenderHistory.objects.filter(eis_observed_at__isnull=False)
-    observed = index.filter(eis_observed_at__gte=since)
-    # Count actual direct-filter admissions, not pre-existing or manually linked cards.
-    # The stored decision also survives archiving/deletion of the working card.
-    admission = Q(filter_snapshot__intake__admitted=True)
-    daily = list(observed.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(
-        total=Count("pk"), admitted=Count("pk",filter=admission),
-        rejected=Count("pk",filter=Q(tender__isnull=True,filtered_out=True))).order_by("day"))
-    peak = max(1,max((r["total"] for r in daily), default=0))
-    for row in daily:
-        row["width"] = round(row["total"] * 100 / peak, 2)
-        row["admitted_share"] = round(row["admitted"] * 100 / max(1,row["total"]), 2)
-    states = dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
-    active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
-    rejected = observed.filter(tender__isnull=True,filtered_out=True)
-    reasons = list(rejected.values("reason_code").annotate(n=Count("pk")).order_by("-n"))
-    from .eis_intake_store import REASONS
-    for row in reasons:
-        row["label"] = REASONS.get(row["reason_code"],row["reason_code"])
-    page = None
-    if request.GET.get("excluded") == "1":
-        page = Paginator(rejected.order_by("-eis_observed_at","-pk").only(
-            "purchase_number","title","reason_text","max_price","collecting_finished_at","source_url"), 50).get_page(request.GET.get("page"))
-    return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","config":config,
-        "scope":scope,"days":days,"region_count":len(scope["regions"]) or len(region_directory()),
-        "minute":active.filter(at__gte=now-timedelta(minutes=1)).count(),"hour":active.count(),
-        "observed":observed.count(),"admitted":observed.filter(admission).count(),
-        "rejected":rejected.count(),"daily":daily,"reasons":reasons,"states":states,
-        "total_cells":sum(states.values()),"done_cells":states.get("done",0),"page":page})
+        days=int(request.GET.get("days",7))
+    except (TypeError,ValueError):
+        days=7
+    days=min(max(days,1),365)
+    status=monitor_status(config,scope,now)
+    observed=TenderHistory.objects.filter(eis_observed_at__gte=now-timedelta(days=days))
+    if request.method=="GET" and request.GET.get("live")=="1":
+        result={"status_html":render_to_string("tender_selection/_eis_monitor_status.html",status)}
+        if request.GET.get("stats")=="1":
+            result["stats_html"]=render_to_string("tender_selection/_eis_monitor_stats.html",monitor_statistics(observed,days))
+        response=JsonResponse(result)
+        response["Cache-Control"]="no-store"
+        return response
+    page=None
+    if request.GET.get("excluded")=="1":
+        rejected=observed.filter(tender__isnull=True,filtered_out=True)
+        page=Paginator(rejected.order_by("-eis_observed_at","-pk").only(
+            "purchase_number","title","reason_text","max_price","collecting_finished_at","source_url"),50).get_page(request.GET.get("page"))
+    return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,
+                  **status,**monitor_statistics(observed,days)})

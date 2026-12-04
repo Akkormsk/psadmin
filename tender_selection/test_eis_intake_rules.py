@@ -255,3 +255,33 @@ class ArchiveMemoryTests(SimpleTestCase):
             for _ in range(5):
                 if a.allowed(0,sample,db_slots=12): break
             self.assertTrue(a.allowed(0,sample,db_slots=12))
+
+
+class MonitorRefreshTests(TestCase):
+    def test_live_status_and_stats_are_read_only_and_cached(self):
+        from django.core.cache import cache
+        from django.test import RequestFactory
+        from .eis_intake_views import settings_page
+        from .models import EisRequestReceipt,EisCollectionCell
+        cache.clear()
+        cfg=EisIntakeSettings.load()
+        factory=RequestFactory()
+        try:
+            with patch("tender_selection.eis_intake_transport.Client.call",side_effect=AssertionError("EIS network forbidden")):
+                r=settings_page(factory.get("/?tab=monitor&live=1"))
+                self.assertEqual(r.status_code,200)
+                import json
+                data=json.loads(r.content)
+                self.assertIn("status_html",data)
+                self.assertNotIn("stats_html",data)
+                with self.assertNumQueries(1):
+                    r=settings_page(factory.get("/?tab=monitor&live=1"))
+                r=settings_page(factory.get("/?tab=monitor&live=1&stats=1"))
+                self.assertIn("stats_html",json.loads(r.content))
+                self.assertEqual(r["Cache-Control"],"no-store")
+            self.assertFalse(EisRequestReceipt.objects.exists())
+            self.assertFalse(EisCollectionCell.objects.exists())
+            cfg.refresh_from_db()
+            self.assertFalse(cfg.enabled)
+        finally:
+            cache.clear()
