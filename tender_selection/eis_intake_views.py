@@ -11,13 +11,15 @@ from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.shortcuts import render, redirect
 from django.utils import timezone
-from .eis_intake_rules import METHODS, WORDS, default_scope, default_rules, region_directory
+from .eis_intake_rules import METHODS, WORDS, SOURCES, EAT_MODES, eis_selected, default_scope, default_rules, region_directory
 from .models import EisIntakeSettings, EisWordPreset, EisCollectionCell, EisRequestReceipt, TenderHistory
 
 class IntakeForm(forms.Form):
-    methods = forms.MultipleChoiceField(label="Способы закупок 44-ФЗ", choices=METHODS, widget=forms.CheckboxSelectMultiple)
+    sources = forms.MultipleChoiceField(label="Источники закупок", choices=SOURCES, required=False, widget=forms.CheckboxSelectMultiple)
+    eat_modes = forms.MultipleChoiceField(label="Режим сбора ЕАТ", choices=EAT_MODES, required=False, widget=forms.CheckboxSelectMultiple)
+    methods = forms.MultipleChoiceField(label="Способы закупок 44-ФЗ", choices=METHODS, required=False, widget=forms.CheckboxSelectMultiple)
     regions = forms.MultipleChoiceField(label="Регионы", required=False, widget=forms.CheckboxSelectMultiple)
-    window_days = forms.IntegerField(label="Глубина первого обхода, суток", min_value=1, max_value=365)
+    window_days = forms.IntegerField(label="Глубина первого обхода, суток", required=False, min_value=1, max_value=365)
     title_plus = forms.CharField(label="Плюс-слова", required=False, widget=forms.Textarea(attrs={"rows":3}))
     title_minus = forms.CharField(label="Минус-слова", required=False, widget=forms.Textarea(attrs={"rows":3}))
     items_plus = forms.CharField(label="Плюс-слова", required=False, widget=forms.Textarea(attrs={"rows":3}))
@@ -35,6 +37,13 @@ class IntakeForm(forms.Form):
     def clean(self):
         import re
         data = super().clean()
+        if "eis" in data.get("sources", []):
+            if not data.get("methods"):
+                self.add_error("methods", "Выберите хотя бы один способ закупок.")
+            if not data.get("window_days"):
+                self.add_error("window_days", "Укажите глубину обхода.")
+        if "eat" in data.get("sources", []) and not data.get("eat_modes"):
+            self.add_error("eat_modes", "Выберите режим сбора ЕАТ.")
         low, high = data.get("min_price"), data.get("max_price")
         if low is not None and high is not None and low > high:
             self.add_error("max_price", "Максимум меньше минимума.")
@@ -53,7 +62,11 @@ def settings_page(request):
     form = IntakeForm(request.POST or None, initial={**scope, **rules, "okpd2": ", ".join(rules["okpd2"])})
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
-        new_scope = {"laws":["fz44"], **{k:data[k] for k in ("methods","regions","window_days")}}
+        new_scope = {**scope, "sources":data["sources"]}
+        if "eis" in data["sources"]:
+            new_scope.update({k:data[k] for k in ("methods","regions","window_days")})
+        if "eat" in data["sources"]:
+            new_scope["eat_modes"] = data["eat_modes"]
         new_rules = {**{k:data[k] for k in WORDS}, "okpd2":data["okpd2"], "active_only":data["active_only"]}
         for key in ("min_price","max_price"):
             new_rules[key] = str(data[key]) if data[key] is not None else ""
@@ -64,7 +77,7 @@ def settings_page(request):
             if data["preset_name"].strip():
                 EisWordPreset.objects.update_or_create(name=data["preset_name"].strip(),
                     defaults={"words":{k:data[k] for k in WORDS}})
-        messages.success(request, "Настройки сохранены. Сохранение не запускает обращения к ЕИС.")
+        messages.success(request, "Настройки сохранены. ЕАТ пока не запускается: интеграция готовится.")
         return redirect("tender_selection:settings")
     presets = list(EisWordPreset.objects.order_by("name").values("id","name","words"))
     return render(request, "tender_selection/eis_settings.html", {"form":form,"config":config,
@@ -81,7 +94,7 @@ def monitor_status(config, scope, now):
         active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
         quota = active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gte=now-timedelta(minutes=1))))
         return {"states":states,"total_cells":sum(states.values()),"done_cells":states.get("done",0),**quota}
-    return {"config":config,"scope":scope,"region_count":len(scope["regions"]) or len(region_directory()),
+    return {"config":config,"scope":scope,"eis_selected":eis_selected(scope),"region_count":len(scope["regions"]) or len(region_directory()),
             **cache.get_or_set("eis:monitor:status:v2:"+",".join(sorted(scope["methods"]))+":"+ ",".join(sorted(scope["regions"])),read,timeout=5)}
 
 def monitor_statistics(observed, days):

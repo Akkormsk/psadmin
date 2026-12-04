@@ -453,3 +453,25 @@ class PointPriorityTests(TransactionTestCase):
         self.assertTrue(completed.is_set())
         self.assertFalse(failures)
         self.assertEqual(list(EisRequestReceipt.objects.order_by("id").values_list("kind",flat=True)),["secondary_soap","primary_soap"])
+
+
+class SourceSelectionTests(TestCase):
+    def test_sources_independent_and_disabled_source_preserves_index(self):
+        from .eis_intake_views import IntakeForm
+        from .eis_intake_store import observe,replay
+        from .models import Tender,TenderHistory
+        form=IntakeForm({"sources":["eat"],"eat_modes":["active"]})
+        self.assertTrue(form.is_valid(),form.errors)
+        self.assertFalse(IntakeForm({"sources":["eis"]}).is_valid())
+        cfg=EisIntakeSettings.load();cfg.enabled=True
+        cfg.scope={**cfg.scope,"sources":["eat"]}
+        cfg.rules={**cfg.rules,"title_plus":"сувенир"};cfg.save()
+        facts=dict(number="0123456789026000001",title="Сувенир",item_names=["Блокнот"],okpd2=[],price="100",deadline=timezone.now()+timedelta(days=1),published=timezone.now(),revision=1,region=77,purchase_type="epNotificationEF2020",customer_inn="",url="")
+        rule=LocalFilter(cfg.rules)
+        self.assertEqual(observe(facts,{},rule),"excluded")
+        replay(rule,cfg.scope)
+        self.assertFalse(Tender.objects.exists())
+        self.assertEqual(TenderHistory.objects.count(),1)
+        cfg.scope["sources"]=["eis","eat"];cfg.save(update_fields=["scope"])
+        replay(rule,cfg.scope)
+        self.assertEqual(Tender.objects.count(),1)

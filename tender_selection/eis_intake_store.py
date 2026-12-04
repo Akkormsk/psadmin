@@ -6,7 +6,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from .models import Tender, TenderHistory, EisIntakeSettings
-from .eis_intake_rules import LocalFilter, default_rules
+from .eis_intake_rules import LocalFilter, default_rules, eis_selected
 from .notification import parse_notification, _dt
 from .eis_source import _object
 
@@ -190,7 +190,7 @@ def observe(facts,payload,rule):
     # Serialize admission with settings saves so an in-flight old rule cannot
     # admit a card after a user closes the faucet.
     config=EisIntakeSettings.objects.select_for_update().get(pk=1)
-    if not config.enabled:
+    if not config.enabled or not eis_selected(config.scope):
         # Persisted index is replayed later, not admitted while paused.
         history.rule_version=""
         history.decision_source="auto"
@@ -213,7 +213,7 @@ def replay_one(pk,rule):
                 or (history.collecting_finished_at is not None and history.collecting_finished_at <= timezone.now())):
             return "protected"
         config=EisIntakeSettings.objects.select_for_update().get(pk=1)
-        if not config.enabled:
+        if not config.enabled or not eis_selected(config.scope):
             return "paused"
         current=LocalFilter({**default_rules(),**config.rules})
         if history.rule_version==current.version:
@@ -221,6 +221,8 @@ def replay_one(pk,rule):
         return apply_decision(history,history_facts(history),current,timezone.now())
 
 def replay(rule,scope):
+    if not eis_selected(scope):
+        return
     # Initial backfill depth is not an expiry date for already collected notices.
     query=TenderHistory.objects.filter(source=Tender.EIS,law="fz44",tender__isnull=True,
         decision_source="auto",own_funnel=False,was_opened=False,outcome_status="",
