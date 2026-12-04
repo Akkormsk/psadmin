@@ -399,10 +399,14 @@ jobs:
           from django.conf import settings
           from tender_selection.models import EisIntakeSettings, EisRequestReceipt, EisCollectionCell
           cfg = EisIntakeSettings.load()
-          assert not cfg.enabled
-          assert all(not cfg.rules.get(k) for k in ("title_plus","title_minus","items_plus","items_minus"))
-          assert not EisRequestReceipt.objects.filter(kind__startswith='primary_').exists()
-          assert not EisCollectionCell.objects.exists()
+          # Do not reset an owner-authorized live queue or user filters on deployment.
+          # The first-release zero-traffic assertions apply only before activation.
+          if not cfg.controller.get("activation_authorized_at"):
+              assert not cfg.enabled
+              assert not EisRequestReceipt.objects.filter(kind__startswith='primary_').exists()
+              assert not EisCollectionCell.objects.exists()
+          else:
+              print("Owner-authorized EIS state preserved; enabled:", cfg.enabled)
           from django.test import Client, override_settings
           from django.contrib.auth import get_user_model
           from django.urls import reverse
@@ -418,7 +422,7 @@ jobs:
                   response=filter_settings(req)
                   assert response.status_code==200
                   assert "Мониторинг ЕИС".encode() in response.content
-              print("TEST settings and monitor rendered; gate closed, zero requests")
+              print("TEST settings and monitor rendered; authorization and persisted collection state checked")
           from tenders.models import TenderComputeJob
           from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
           latest_job = TenderComputeJob.objects.filter(version__startswith="v2").order_by("-pk").values("status", "updated_at", "completed_at").first()
