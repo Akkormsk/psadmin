@@ -54,6 +54,11 @@ jobs:
           recent=list(cells.filter(state="done",finished_at__gte=now-timedelta(minutes=10)).order_by("-finished_at").values("stats","finished_at","period","region","document_type")[:500])
           stats=[row["stats"] for row in recent]
           emit("RECENT_PERFORMANCE",{"cells":len(recent),"requests":sum(v.get("requests",0) for v in stats),"archives":sum(v.get("archives",0) for v in stats),"notices":sum(v.get("notices",0) for v in stats),"median_seconds":median([v.get("elapsed",0) for v in stats]) if stats else None,"mean_seconds":sum(v.get("elapsed",0) for v in stats)/len(stats) if stats else None,"archive_memory_samples":sum(v.get("archive_memory_samples",0) for v in stats),"released_mb":sum(v.get("archive_rss_released_mb",0) for v in stats),"examples":[{k:v.get(k) for k in ("elapsed","requests","archives","notices","archive_rss_before_mb","archive_rss_after_mb")} for v in stats[:12]]})
+          scope_types=cfg.scope.get("methods",[])
+          selected=cells.filter(document_type__in=scope_types)
+          emit("SELECTED_CELLS",list(selected.values("state").annotate(n=Count("id"))))
+          emit("SELECTED_INDEX_QUALITY",list(idx.filter(purchase_type__in=scope_types).values("purchase_type").annotate(total=Count("pk"),no_title=Count("pk",filter=Q(title="")),no_items=Count("pk",filter=Q(eis_index__item_names=[])),no_deadline=Count("pk",filter=Q(collecting_finished_at__isnull=True)))))
+          emit("REPAIR",{"queued":selected.filter(error="index parser repair").count(),"version":cfg.controller.get("index_repair_version"),"scheduled":cfg.controller.get("index_repair_cells")})
           emit("THROUGHPUT",list(cells.filter(finished_at__isnull=False).annotate(h=TruncHour("finished_at")).values("h").annotate(n=Count("id")).order_by("h")))
           emit("RECEIPTS_HOUR",list(EisRequestReceipt.objects.filter(at__gt=now-timedelta(hours=1),at__lte=now).values("kind").annotate(n=Count("id"))))
           emit("RECEIPTS_MINUTE",list(EisRequestReceipt.objects.filter(at__gt=now-timedelta(minutes=1),at__lte=now).values("kind").annotate(n=Count("id"))))
