@@ -80,31 +80,48 @@ def _characteristics(okpd_or_ktru: dict) -> list[dict]:
 
 def _items(source: dict) -> list[dict]:
     from .national_regime import structured_item
-    raw_items = _dig(
-        source,
-        "notificationInfo", "purchaseObjectsInfo", "notDrugPurchaseObjectsInfo", "purchaseObject",
-        default=[],
+    base="$.source.notificationInfo.purchaseObjectsInfo"
+    groups=(
+        (("notDrugPurchaseObjectsInfo","purchaseObject"),False),
+        (("purchaseObject",),False), # EZT: ch. 12 art. 93
+        (("drugPurchaseObjectsInfo","drugPurchaseObjectInfo"),True),
     )
-    items = []
-    for index, it in enumerate(_as_list(raw_items)):
-        classifier = it.get("OKPD2") or it.get("KTRU") or {}
-        code = classifier.get("OKPDCode") or classifier.get("code") or ""
-        code_name = classifier.get("OKPDName") or classifier.get("name") or ""
-        items.append(
-            {
-                "name": it.get("name") or code_name,
-                "code": code,
-                "code_name": code_name,
-                "quantity": _dig(it, "quantity", "value", default=""),
-                "unit": _dig(it, "OKEI", "nationalCode", default=""),
-                "price": it.get("price", ""),
-                "sum": it.get("sum", ""),
-                "characteristics": _characteristics(classifier),
-                "national_regime": structured_item(it, "$.source.notificationInfo.purchaseObjectsInfo.notDrugPurchaseObjectsInfo.purchaseObject" + (f"[{index}]" if isinstance(raw_items, list) else ""), _dig(source, "commonInfo", "href", default="")),
-            }
-        )
+    root=_dig(source,"notificationInfo","purchaseObjectsInfo",default={}) or {}
+    items=[]
+    for path,drug in groups:
+        raw_items=_dig(root,*path,default=[])
+        for index,it in enumerate(_as_list(raw_items)):
+            if not isinstance(it,dict):
+                continue
+            classifier=it.get("OKPD2") or it.get("KTRU") or {}
+            okpd=it.get("OKPD2") or _dig(it,"KTRU","OKPD2",default={}) or {}
+            codes=[okpd.get("OKPDCode")] if isinstance(okpd,dict) and okpd.get("OKPDCode") else []
+            code=classifier.get("OKPDCode") or classifier.get("code") or ""
+            code_name=classifier.get("OKPDName") or classifier.get("name") or ""
+            item_name=it.get("name") or code_name
+            if drug:
+                # Reference-based pharmaceutical positions use a separate
+                # schema branch. Do not confuse a dosage or form with the name.
+                drugs=_as_list(_dig(it,"objectInfoUsingReferenceInfo","drugsInfo","drugInfo",default=[]))
+                names=[]
+                for d in drugs:
+                    drug_code=_dig(d,"OKPD2","OKPDCode")
+                    if drug_code: codes.append(drug_code)
+                    mnn=_dig(d,"MNNInfo","MNNName")
+                    if mnn: names.append(mnn)
+                    if not code_name: code_name=_dig(d,"OKPD2","OKPDName",default="")
+                if not item_name: item_name=", ".join(dict.fromkeys(names))
+                if not code and codes: code=codes[0]
+            items.append({
+                "name":item_name,"code":code,"code_name":code_name,
+                "okpd2_codes":list(dict.fromkeys(codes)),
+                "quantity":_dig(it,"quantity","value",default=""),
+                "unit":_dig(it,"OKEI","nationalCode",default=""),
+                "price":it.get("price",""),"sum":it.get("sum",""),
+                "characteristics":_characteristics(classifier),
+                "national_regime":structured_item(it,base+"."+".".join(path)+(f"[{index}]" if isinstance(raw_items,list) else ""),_dig(source,"commonInfo","href",default="")),
+            })
     return items
-
 
 def _documents(source: dict) -> list[dict]:
     docs = []
@@ -145,9 +162,16 @@ def parse_notification(payload: dict) -> dict:
     contract_conditions = cr.get("contractConditionsInfo") or {}
 
     bidding_raw = proc.get("biddingDate")
+    items = _items(source)
+    title = common.get("purchaseObjectInfo", "")
+    # EZT has no separate title in the observed XML; display a clearly derived
+    # title from actual positions. Never invent an application deadline.
+    if not title and payload.get("doc_type") == "epNotificationEZT2020":
+        title = "; ".join(dict.fromkeys(str(it["name"]) for it in items if it.get("name")))
+
     return {
         "doc_type": payload.get("doc_type", ""),
-        "title": common.get("purchaseObjectInfo", ""),
+        "title": title,
         "eis_href": common.get("href", ""),
         "print_form_url": _dig(source, "printFormInfo", "url", default=""),
         "etp": {
@@ -193,7 +217,7 @@ def parse_notification(payload: dict) -> dict:
         "delivery_address": _dig(
             contract_conditions, "deliveryPlacesInfo", "byGARInfo", "GARInfo", "GARAddress", default=""
         ) or _dig(contract_conditions, "deliveryPlacesInfo", "byKLADRInfo", "KLADRInfo", "KLADRAddress", default=""),
-        "items": _items(source),
+        "items": items,
         "documents": _documents(source),
     }
 

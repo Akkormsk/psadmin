@@ -21,7 +21,7 @@ from django.utils import timezone
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
 from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_directory
 from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT,quota_wait,QUOTA_BLOCK
-from .eis_intake_store import notice_facts,observe,replay,prune_expired_index
+from .eis_intake_store import notice_facts,observe,replay,prune_expired_index,INDEX_PARSER_VERSION
 
 # A single XML tree at a time keeps decompression/parser peaks isolated even
 # when many network requests are in flight. Archives are streamed to disk.
@@ -332,6 +332,28 @@ def official_directory():
         raise SafeError("official directory changed or incomplete; review required")
     return rows
 
+@transaction.atomic
+def schedule_index_repair():
+    """One-time retry of nonempty completed cells in affected region/type pairs.
+    The old index has no cell provenance, so replay those cells rather than
+    guessing the EIS publication hour or making one request per notice.
+    """
+    cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+    if not cfg.enabled or cfg.controller.get("index_repair_version",0)>=INDEX_PARSER_VERSION:
+        return 0
+    bad=(TenderHistory.objects.filter(eis_observed_at__isnull=False,eis_index__has_key="item_names")
+         .filter(Q(title="")|Q(eis_index__item_names=[]))
+          .filter(Q(eis_index__parser_version__isnull=True)|~Q(eis_index__parser_version=INDEX_PARSER_VERSION))
+         .values_list("region","purchase_type").distinct())
+    pairs=list(bad)
+    count=0
+    for region,typ in pairs:
+        count+=EisCollectionCell.objects.filter(region=str(region).zfill(2),document_type=typ,
+            state="done",stats__notices__gt=0).update(state="retry",retry_at=timezone.now(),error="index parser repair")
+    cfg.controller={**cfg.controller,"index_repair_version":INDEX_PARSER_VERSION,"index_repair_cells":count}
+    cfg.save(update_fields=["controller"])
+    return count
+
 def run_controller(watch=True):
     # Single owner, independent of request quota; PostgreSQL advisory lock is
     # session-scoped. A restarted worker recovers interrupted cells.
@@ -379,6 +401,8 @@ def run_controller(watch=True):
                     if not watch:return
                     time.sleep(POLL_INTERVAL)
                     continue
+                if cfg.controller.get("index_repair_version",0)<INDEX_PARSER_VERSION:
+                    schedule_index_repair()
                 if cfg.started_at is None:
                     cfg.started_at=now
                     cfg.save(update_fields=["started_at"])
