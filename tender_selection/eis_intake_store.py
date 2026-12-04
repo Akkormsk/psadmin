@@ -3,6 +3,7 @@ Preserves existing cards/manual decisions; no network/AI calls.
 """
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from .models import Tender, TenderHistory, EisIntakeSettings
 from .eis_intake_rules import LocalFilter, default_rules
@@ -52,6 +53,36 @@ def notice_facts(node, region):
 def compact(facts):
     return {"item_names":facts["item_names"],"revision":facts["revision"],"published":facts["published"].isoformat()}
 
+def without_items(index):
+    # Keep version/publication metadata: an old duplicate cannot resurrect
+    # a closed notice; a newer notice restores the index in observe().
+    return {key:value for key,value in index.items() if key != "item_names"}
+
+def expired_unadmitted(now):
+    return TenderHistory.objects.filter(
+        source=Tender.EIS, tender__isnull=True, decision_source="auto",
+        own_funnel=False, was_opened=False, filtered_out=True,
+        eis_observed_at__isnull=False, collecting_finished_at__lte=now,
+        eis_index__has_key="item_names",
+    ).filter(outcome_status="")
+
+def prune_expired_index(now=None):
+    """Trim only expired, automatically excluded, never-worked records.
+    Recheck under the same history lock as observe/replay to protect extensions.
+    Unknown deadlines retain their index; no arbitrary retention period.
+    """
+    now = now or timezone.now()
+    removed = 0
+    for pk in expired_unadmitted(now).values_list("pk",flat=True).iterator(chunk_size=200):
+        with transaction.atomic():
+            history = expired_unadmitted(now).select_for_update().filter(pk=pk).first()
+            if history is None:
+                continue
+            history.eis_index = without_items(history.eis_index)
+            history.save(update_fields=["eis_index"])
+            removed += 1
+    return removed
+
 def history_facts(history):
     return {"number":history.purchase_number,"title":history.title,"item_names":history.eis_index.get("item_names",[]),
             "okpd2":history.okpd2,"price":history.max_price,"deadline":history.collecting_finished_at,
@@ -78,6 +109,10 @@ def apply_decision(history,facts,rule,now,payload=None):
     if reason:
         history.status=Tender.DISMISSED
         history.own_funnel=False
+        # Preserve original exclusion reason and version, but discard the
+        # searchable item names once the confirmed application deadline passes.
+        if facts.get("deadline") is not None and facts["deadline"] <= now:
+            history.eis_index = without_items(history.eis_index)
         history.save()
         return "excluded"
     values=fields(facts,now)
@@ -150,6 +185,8 @@ def observe(facts,payload,rule):
         history.filtered_out=True
         history.reason_code="collection_paused"
         history.reason_text="Приём приостановлен"
+        if facts.get("deadline") is not None and facts["deadline"] <= now:
+            history.eis_index=without_items(history.eis_index)
         history.save()
         return "excluded"
     current=LocalFilter({**default_rules(),**config.rules})
@@ -158,7 +195,10 @@ def observe(facts,payload,rule):
 def replay_one(pk,rule):
     with transaction.atomic():
         history=TenderHistory.objects.select_for_update().get(pk=pk)
-        if history.tender_id or history.decision_source!="auto" or history.was_opened or history.own_funnel or history.rule_version==rule.version:
+        if (history.tender_id or history.decision_source!="auto" or history.was_opened
+                or history.own_funnel or history.outcome_status or history.rule_version==rule.version
+                or "item_names" not in history.eis_index
+                or (history.collecting_finished_at is not None and history.collecting_finished_at <= timezone.now())):
             return "protected"
         config=EisIntakeSettings.objects.select_for_update().get(pk=1)
         if not config.enabled:
@@ -169,10 +209,11 @@ def replay_one(pk,rule):
         return apply_decision(history,history_facts(history),current,timezone.now())
 
 def replay(rule,scope):
-    from datetime import timedelta
-    since=timezone.now()-timedelta(days=scope["window_days"])
+    # Initial backfill depth is not an expiry date for already collected notices.
     query=TenderHistory.objects.filter(source=Tender.EIS,law="fz44",tender__isnull=True,
-        decision_source="auto",own_funnel=False,eis_observed_at__isnull=False,last_seen_at__gte=since).exclude(rule_version=rule.version)
+        decision_source="auto",own_funnel=False,was_opened=False,outcome_status="",
+        eis_observed_at__isnull=False,eis_index__has_key="item_names"
+    ).filter(Q(collecting_finished_at__gt=timezone.now())|Q(collecting_finished_at__isnull=True)).exclude(rule_version=rule.version)
     if scope["regions"]:
         query=query.filter(region__in=[int(x) for x in scope["regions"]])
     query=query.filter(purchase_type__in=scope["methods"])
