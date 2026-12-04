@@ -3,6 +3,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime, timedelta, timezone as utc
 from pathlib import Path
+import ctypes
+import gc
 import json
 import math
 import os
@@ -24,6 +26,24 @@ from .eis_intake_store import notice_facts,observe,replay,prune_expired_index
 # A single XML tree at a time keeps decompression/parser peaks isolated even
 # when many network requests are in flight. Archives are streamed to disk.
 PARSE_LOCK=threading.Lock()
+# Linux/glibc: free completely unused heap pages after archive processing.
+# gc.collect alone frees Python objects, but does not guarantee that RSS drops.
+try:
+    _malloc_trim=ctypes.CDLL(None).malloc_trim
+    _malloc_trim.argtypes=[ctypes.c_size_t]
+    _malloc_trim.restype=ctypes.c_int
+except (AttributeError,OSError):
+    _malloc_trim=None
+
+def release_archive_memory():
+    # Called outside the archive/parser frame and outside DB transactions.
+    # No parsed record, raw XML, ZIP or cursor is deliberately retained.
+    connections.close_all()
+    with PARSE_LOCK:
+        gc.collect()
+        if _malloc_trim is not None:
+            _malloc_trim(0)
+
 
 def eligible_hour(now):
     return (now.astimezone(utc.utc)-HOUR_LAG-timedelta(microseconds=1)).replace(minute=0,second=0,microsecond=0)
@@ -121,7 +141,10 @@ class Adaptive:
         if active:
             self.memory_per_task=max(self.memory_per_task,math.ceil(max(0,used-self.baseline)/active))
         else:
+            # An idle/trimmed process has a new baseline. Do not let a historic
+            # peak permanently prevent a fresh single-cell probe.
             self.baseline=used
+            self.memory_per_task=max(os.sysconf("SC_PAGE_SIZE"),math.ceil(self.memory_per_task/2))
 
     def adjust(self,result,active,pressure):
         self.sample(active,pressure)
@@ -155,6 +178,30 @@ def set_controller(**values):
         cfg.controller={**cfg.controller,**values}
         cfg.save(update_fields=["controller"])
 
+def scan_xml(member,info,cell,rule,counts):
+    # A dedicated frame prevents the previous XML tree and payload from
+    # surviving into the next member (or nested ZIP). Clear even on failure.
+    with PARSE_LOCK:
+        headroom=resources()["headroom"]
+        if headroom is not None and info.file_size>=headroom:
+            raise SafeError("insufficient memory for XML")
+        root=parse(member.read())
+        try:
+            found=False
+            for node in root.iter():
+                if name(node)!=cell.document_type:
+                    continue
+                found=True
+                facts,payload=notice_facts(node,cell.region)
+                counts[observe(facts,payload,rule)]+=1
+                counts["notices"]+=1
+                del facts,payload
+            if not found:
+                raise SafeError("XML without requested notice type")
+            counts["xml"]+=1
+        finally:
+            root.clear()
+
 def scan_archive(file,cell,rule,counts):
     with zipfile.ZipFile(file) as archive:
         for info in archive.infolist():
@@ -170,24 +217,7 @@ def scan_archive(file,cell,rule,counts):
                         nested.seek(0)
                         scan_archive(nested,cell,rule,counts)
                 elif info.filename.lower().endswith(".xml"):
-                    with PARSE_LOCK:
-                        # One XML only, never a ZIP/package tree in RAM. Check
-                        # actual available memory; oversized XML stays retryable.
-                        headroom=resources()["headroom"]
-                        if headroom is not None and info.file_size>=headroom:
-                            raise SafeError("insufficient memory for XML")
-                        root=parse(member.read())
-                        found=False
-                        for node in root.iter():
-                            if name(node)!=cell.document_type:
-                                continue
-                            found=True
-                            facts,payload=notice_facts(node,cell.region)
-                            counts[observe(facts,payload,rule)]+=1
-                            counts["notices"]+=1
-                        if not found:
-                            raise SafeError("XML without requested notice type")
-                        counts["xml"]+=1
+                    scan_xml(member,info,cell,rule,counts)
                 else:
                     # Drain to verify the ZIP CRC without saving non-XML data.
                     while member.read(1024*1024):
@@ -206,16 +236,27 @@ def process_cell(cell,rule,client_factory=Client):
         client=client_factory(reserve=reserve)
         request_id,manifest=client.manifest(cell.region,cell.window_start.astimezone(utc.utc),cell.period,cell.document_type)
         for url in manifest.values():
-            with tempfile.TemporaryFile() as tmp:
-                counts["bytes"]+=client.download(url,request_id,tmp)
-                scan_archive(tmp,cell,rule,counts)
-                counts["archives"]+=1
+            try:
+                with tempfile.TemporaryFile() as tmp:
+                    counts["bytes"]+=client.download(url,request_id,tmp)
+                    scan_archive(tmp,cell,rule,counts)
+                    counts["archives"]+=1
+            finally:
+                # The ZIP file and parser frames are already closed, even on
+                # exceptions. Give the released heap pages back to the host.
+                before=resources()["rss_mb"]
+                release_archive_memory()
+                after=resources()["rss_mb"]
+                counts["archive_memory_samples"]+=1
+                counts["archive_rss_before_mb"]=before
+                counts["archive_rss_after_mb"]=after
+                counts["archive_rss_released_mb"]+=max(0,round(before-after,1))
         if manifest and not counts["notices"]:
             raise SafeError("nonempty manifest without notices")
     except Exception as exc:
         error=str(exc) if isinstance(exc,SafeError) else type(exc).__name__
     finally:
-        connections.close_all()
+        release_archive_memory()
     return {**counts,"elapsed":round(time.monotonic()-start,3),"error":error}
 
 def finish(cell,result):
@@ -227,8 +268,14 @@ def finish(cell,result):
     if not error:
         cell.state="done"
         cell.finished_at=now
-    elif error in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35","EIS code 27","EIS code 28","EIS code 30","EIS code 31"):
+    elif error in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35","EIS code 27","EIS code 28","EIS code 31"):
         cell.state="blocked"
+    elif cell.period=="hour" and error=="EIS code 30":
+        # EIS explicitly says this hour is too recent. It is NOT a permanent
+        # error: retry when the provider's eligibility window has moved.
+        cell.state="retry"
+        cell.retry_at=max(cell.window_start+HOUR_LAG+timedelta(microseconds=1),
+                          now+timedelta(seconds=min(3600,max(POLL_INTERVAL,result["elapsed"])*2**min(cell.attempts-1,10))))
     elif cell.period=="day" and error in ("EIS code 32","EIS code 33"):
         # Provider explicitly rejected a daily window; split, track every hour.
         cell.state="split"
@@ -296,6 +343,7 @@ def run_controller(watch=True):
     futures={}
     try:
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=timezone.now(),error="interrupted")
+        EisCollectionCell.objects.filter(state="blocked",period="hour",error="EIS code 30").update(state="retry",retry_at=timezone.now())
         with ThreadPoolExecutor(max_workers=adaptive.ceiling,thread_name_prefix="eis") as pool:
             while True:
                 for future in [f for f in futures if f.done()]:

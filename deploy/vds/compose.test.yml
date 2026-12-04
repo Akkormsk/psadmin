@@ -25,6 +25,7 @@ services:
       TIMEWEB_AI_V2_EXTRACTION_MODEL: anthropic/claude-haiku-5-5
       CALCULATION_V2_DOCUMENT_OUTPUT_TOKEN_LIMIT: "32000"
       CALCULATION_V2_SOURCE_MEMORY_ENABLED: "1"
+      CALCULATION_V2_INTAKE_HEARTBEAT_TIMEOUT_SECONDS: "300"
       TIMEWEB_AI_BASE_URL: https://api.timeweb.ai/v1
     restart: unless-stopped
     volumes:
@@ -64,6 +65,7 @@ services:
       TENDER_DISCOVERY_ENRICH_AFTER_PULL: "0"
       TENDER_AUTOPULL_WEB_ENABLED: "0"
       CALCULATION_V2_SOURCE_MEMORY_ENABLED: "1"
+      CALCULATION_V2_INTAKE_HEARTBEAT_TIMEOUT_SECONDS: "300"
       TIMEWEB_AI_V2_EXTRACTION_MODEL: anthropic/claude-haiku-5-5
       CALCULATION_V2_ROUTER_MODEL: anthropic/claude-haiku-5-5
       INCOMING_PROFILE_MODEL: anthropic/claude-haiku-5-5
@@ -100,7 +102,7 @@ services:
       - test_discovery:/var/lib/psadmin-test-discovery
       - shared_quota:/var/lib/psadmin-shared-quota
     restart: unless-stopped
-    mem_limit: 200m
+    # No fixed collector memory cap; the controller uses host resource headroom.
     depends_on:
       test-db:
         condition: service_healthy

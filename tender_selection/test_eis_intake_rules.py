@@ -211,3 +211,47 @@ class SecondaryRoutingTests(SimpleTestCase):
         with patch("tender_selection.eis_intake_rules.direct_mode",return_value=False), patch("tender_selection.eis_docs.urlopen") as old:
             _open_eis(request,timeout=20,kind="secondary_get")
             old.assert_called_once_with(request,timeout=20)
+
+
+class ArchiveMemoryTests(SimpleTestCase):
+    def test_release_memory_closes_connections_and_trims(self):
+        from tender_selection import eis_intake_controller as c
+        with patch.object(c.connections,"close_all") as close, patch.object(c.gc,"collect") as collect, patch.object(c,"_malloc_trim") as trim:
+            c.release_archive_memory()
+            close.assert_called_once()
+            collect.assert_called_once()
+            trim.assert_called_once_with(0)
+
+    def test_archive_is_closed_and_cleanup_runs_on_success_and_error(self):
+        from types import SimpleNamespace
+        from tender_selection import eis_intake_controller as c
+        cell=SimpleNamespace(region="01",window_start=timezone.now(),period="day",document_type="epNotificationEF2020")
+        class Client:
+            def __init__(self, reserve): pass
+            def manifest(self,*a): return "id",{"one":"url"}
+            def download(self,url,request_id,tmp):
+                tmp.write(b"test")
+                return 4
+        for failure in (False,True):
+            opened=[]
+            def scan(tmp,*args):
+                opened.append(tmp)
+                if failure: raise c.SafeError("synthetic failure")
+                args[-1]["notices"]+=1
+            def release():
+                self.assertTrue(all(tmp.closed for tmp in opened))
+            with patch.object(c,"scan_archive",side_effect=scan), patch.object(c,"release_archive_memory",side_effect=release) as clean:
+                result=c.process_cell(cell,None,client_factory=Client)
+                self.assertEqual(clean.call_count,2)
+                self.assertEqual(result["archive_memory_samples"],1)
+                self.assertEqual(bool(result["error"]),failure)
+
+    def test_idle_memory_peak_does_not_permanently_block(self):
+        from tender_selection.eis_intake_controller import Adaptive
+        sample=dict(memory_used=100*1024**2,headroom=100*1024**2,rss_mb=100,cpu_busy=False,disk_free=1024**3)
+        with patch("tender_selection.eis_intake_controller.resources",return_value=sample):
+            a=Adaptive(12)
+            a.memory_per_task=400*1024**2
+            for _ in range(5):
+                if a.allowed(0,sample,db_slots=12): break
+            self.assertTrue(a.allowed(0,sample,db_slots=12))
