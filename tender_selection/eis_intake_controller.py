@@ -1,0 +1,332 @@
+"""Durable hourly/initial EIS controller. Operational entry point is closed by default."""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from datetime import datetime, timedelta, timezone as utc
+from pathlib import Path
+import json
+import math
+import os
+import resource
+import tempfile
+import threading
+import time
+import zipfile
+from django.db import connections, transaction
+from django.db.models import F, Q
+from django.utils import timezone
+
+from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
+from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_directory
+from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT
+from .eis_intake_store import notice_facts,observe,replay
+
+# A single XML tree at a time keeps decompression/parser peaks isolated even
+# when many network requests are in flight. Archives are streamed to disk.
+PARSE_LOCK=threading.Lock()
+
+def eligible_hour(now):
+    return (now.astimezone(utc.utc)-HOUR_LAG-timedelta(microseconds=1)).replace(minute=0,second=0,microsecond=0)
+
+def plan_windows(started,now,days):
+    first_hour=eligible_hour(started)
+    last_hour=eligible_hour(now)
+    midnight=first_hour.replace(hour=0)
+    start=midnight-timedelta(days=days)
+    result=[]
+    for i in range(days):
+        result.append((start+timedelta(days=i),"day"))
+    while midnight<=last_hour:
+        result.append((midnight,"hour"))
+        midnight+=timedelta(hours=1)
+    return result
+
+def plan(config,now,regions):
+    scope={**default_scope(),**config.scope}
+    codes=scope["regions"] or [r["code"] for r in regions]
+    allowed={r["code"] for r in regions}
+    if not set(codes)<=allowed:
+        raise SafeError("selected region absent from official directory")
+    from .eis_intake_rules import METHODS
+    if scope["laws"]!=["fz44"] or not scope["methods"] or not set(scope["methods"])<={k for k,_ in METHODS}:
+        raise SafeError("unverified law or document type")
+    windows=plan_windows(config.started_at,now,scope["window_days"])
+    # Only materialize missing combinations for current scope; successful cells
+    # are never rerun simply because a word preset changed.
+    first=windows[0][0]
+    existing=set(EisCollectionCell.objects.filter(window_start__gte=first,region__in=codes,document_type__in=scope["methods"]).values_list(
+        "window_start","period","region","document_type"))
+    batch=[]
+    for start,period in windows:
+        for region in codes:
+            for target in scope["methods"]:
+                if (start,period,region,target) not in existing:
+                    batch.append(EisCollectionCell(window_start=start,period=period,region=region,document_type=target))
+    EisCollectionCell.objects.bulk_create(batch,ignore_conflicts=True,batch_size=500)
+
+def read_int(path):
+    try:
+        return int(Path(path).read_text().strip())
+    except (OSError,ValueError):
+        return None
+
+def host_available():
+    try:
+        return int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")))*1024
+    except (OSError,ValueError,StopIteration):
+        return None
+
+def resources():
+    used=read_int("/sys/fs/cgroup/memory.current")
+    limit=read_int("/sys/fs/cgroup/memory.max")
+    if used is None:
+        used=read_int("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+    if limit is None:
+        limit=read_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    headroom=[x for x in (host_available(),limit-used if limit is not None and used is not None else None) if x is not None]
+    # Linux ru_maxrss in KiB. Host CPU pressure protects the shared PROD server.
+    rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024
+    try:
+        cpu_busy=os.getloadavg()[0]>=len(os.sched_getaffinity(0))
+    except (OSError,AttributeError):
+        cpu_busy=False
+    return {"memory_used":used or rss,"headroom":min(headroom) if headroom else None,
+            "rss_mb":round(rss/1024**2,1),"cpu_busy":cpu_busy}
+
+class Adaptive:
+    """Additive increase after successful completions; multiplicative decrease
+    on pressure/errors. Bounds are derived from measured resource headroom,
+    real task latency/request count and official quotas, not a user worker cap.
+    """
+    def __init__(self):
+        self.target=1
+        self.memory_per_task=None
+        self.baseline=resources()["memory_used"]
+        self.last_peak=self.baseline
+        self.elapsed=0
+        self.calls=0
+        self.samples=0
+
+    def adjust(self,result,active,pressure):
+        delta=max(0,pressure["memory_used"]-self.baseline)
+        measured=math.ceil(delta/max(1,active))
+        self.memory_per_task=max(self.memory_per_task or os.sysconf("SC_PAGE_SIZE"), measured)
+        self.elapsed+=result.get("elapsed",0)
+        self.calls+=result.get("requests",0)
+        self.samples+=1
+        headroom=pressure["headroom"]
+        if result.get("error") or pressure["cpu_busy"] or (headroom is not None and headroom<self.memory_per_task):
+            self.target=max(1,self.target//2)
+        else:
+            # Little's law: latency * allowed operations/s / operations per cell.
+            # Include documented preparation waits; no fixed concurrency count.
+            desired=math.ceil((min(MINUTE_LIMIT/60,HOUR_LIMIT/3600)*self.elapsed)/max(1,self.calls))
+            capacity=MINUTE_LIMIT if headroom is None else max(1,active+int(headroom//self.memory_per_task))
+            self.target=max(1,min(self.target+1,max(1,desired),capacity,MINUTE_LIMIT))
+        return self.target
+
+    def allowed(self,active):
+        r=resources()
+        if r["cpu_busy"] and active:
+            return False
+        if r["headroom"] is not None and self.memory_per_task and r["headroom"]<self.memory_per_task:
+            return False
+        return active<self.target
+
+def set_controller(**values):
+    with transaction.atomic():
+        cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+        cfg.controller={**cfg.controller,**values}
+        cfg.save(update_fields=["controller"])
+
+def scan_archive(file,cell,rule,counts):
+    with zipfile.ZipFile(file) as archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            with archive.open(info) as member:
+                if info.filename.lower().endswith(".zip"):
+                    with tempfile.TemporaryFile() as nested:
+                        while chunk:=member.read(1024*1024):
+                            nested.write(chunk)
+                        nested.seek(0)
+                        scan_archive(nested,cell,rule,counts)
+                elif info.filename.lower().endswith(".xml"):
+                    with PARSE_LOCK:
+                        # One XML only, never a ZIP/package tree in RAM. Check
+                        # actual available memory; oversized XML stays retryable.
+                        headroom=resources()["headroom"]
+                        if headroom is not None and info.file_size>=headroom:
+                            raise SafeError("insufficient memory for XML")
+                        root=parse(member.read())
+                        found=False
+                        for node in root.iter():
+                            if name(node)!=cell.document_type:
+                                continue
+                            found=True
+                            facts,payload=notice_facts(node,cell.region)
+                            counts[observe(facts,payload,rule)]+=1
+                            counts["notices"]+=1
+                        if not found:
+                            raise SafeError("XML without requested notice type")
+                        counts["xml"]+=1
+                else:
+                    # Drain to verify the ZIP CRC without saving non-XML data.
+                    while member.read(1024*1024):
+                        pass
+    return counts
+
+def process_cell(cell,rule,client_factory=Client):
+    start=time.monotonic()
+    counts=Counter()
+    error=""
+    def reserve(kind):
+        from .eis_intake_transport import acquire
+        acquire(kind)
+        counts["requests"]+=1
+    try:
+        client=client_factory(reserve=reserve)
+        request_id,manifest=client.manifest(cell.region,cell.window_start.astimezone(utc.utc),cell.period,cell.document_type)
+        for url in manifest.values():
+            with tempfile.TemporaryFile() as tmp:
+                counts["bytes"]+=client.download(url,request_id,tmp)
+                scan_archive(tmp,cell,rule,counts)
+                counts["archives"]+=1
+        if manifest and not counts["notices"]:
+            raise SafeError("nonempty manifest without notices")
+    except Exception as exc:
+        error=str(exc) if isinstance(exc,SafeError) else type(exc).__name__
+    finally:
+        connections.close_all()
+    return {**counts,"elapsed":round(time.monotonic()-start,3),"error":error}
+
+def finish(cell,result):
+    error=result.get("error","")
+    now=timezone.now()
+    cell.attempts+=1
+    cell.error=error[:160]
+    cell.stats={k:v for k,v in result.items() if k!="error"}
+    if not error:
+        cell.state="done"
+        cell.finished_at=now
+    elif error in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35","EIS code 27","EIS code 28","EIS code 30","EIS code 31"):
+        cell.state="blocked"
+    elif cell.period=="day" and error in ("EIS code 32","EIS code 33"):
+        # Provider explicitly rejected a daily window; split, track every hour.
+        cell.state="split"
+        EisCollectionCell.objects.bulk_create([EisCollectionCell(window_start=cell.window_start+timedelta(hours=h),
+            period="hour",region=cell.region,document_type=cell.document_type) for h in range(24)],ignore_conflicts=True)
+    else:
+        cell.state="retry"
+        # Failure backoff derives from observed duration/documented polling,
+        # bounded by the official quota window, never an unconditional pause.
+        delay=min(3600,max(POLL_INTERVAL,result["elapsed"])*2**min(cell.attempts-1,10))
+        cell.retry_at=now+timedelta(seconds=delay)
+    cell.save(update_fields=["state","attempts","error","stats","finished_at","retry_at"])
+
+def official_directory():
+    # No refresh before explicit start. Public GET does not carry the PMD token.
+    from html.parser import HTMLParser
+    from urllib.request import Request,build_opener
+    from .eis_intake_transport import NoRedirect
+    snapshot=json.loads(Path(__file__).with_name("eis_regions.json").read_text(encoding="utf-8"))
+    class Parser(HTMLParser):
+        def __init__(self):
+            super().__init__();self.current=None;self.rows=[]
+        def handle_starttag(self,tag,attrs):
+            if tag=="li":
+                a=dict(attrs);v=a.get("id","")
+                self.current=[v[:2],[]] if len(v)==11 and v.isdigit() and v[2:]=="0"*9 else None
+        def handle_data(self,data):
+            if self.current:self.current[1].append(data)
+        def handle_endtag(self,tag):
+            if tag=="li" and self.current:
+                code,parts=self.current
+                name_=" ".join("".join(parts).split())
+                if code!="00" and name_:self.rows.append({"code":code,"name":name_})
+                self.current=None
+    with build_opener(NoRedirect()).open(Request(snapshot["source"],headers={"User-Agent":"PSADMIN"}),timeout=TRANSPORT_TIMEOUT) as response:
+        raw=response.read()
+        charset=response.headers.get_content_charset() or "utf-8"
+    parser=Parser();parser.feed(raw.decode(charset));parser.close()
+    rows=sorted(parser.rows,key=lambda r:r["code"])
+    codes=[r["code"] for r in rows]
+    prior={r["code"] for r in snapshot["regions"]}
+    if len(codes)!=len(set(codes)) or not prior<=set(codes):
+        raise SafeError("official directory changed or incomplete; review required")
+    return rows
+
+def run_controller(watch=True):
+    # Single owner, independent of request quota; PostgreSQL advisory lock is
+    # session-scoped. A restarted worker recovers interrupted cells.
+    from django.db import connection
+    if connection.vendor!="postgresql":
+        raise SafeError("controller requires PostgreSQL")
+    # Keep ownership on a dedicated DB session; request accounting closes
+    # per-thread connections and never touches this one.
+    with connection.cursor() as c:
+        c.execute("SELECT pg_try_advisory_lock(hashtext(%s))",["psadmin-eis-intake"])
+        if not c.fetchone()[0]:
+            raise SafeError("controller already running")
+    adaptive=Adaptive()
+    regions=None
+    planned=None
+    replayed=None
+    futures={}
+    try:
+        EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=timezone.now(),error="interrupted")
+        with ThreadPoolExecutor(max_workers=MINUTE_LIMIT,thread_name_prefix="eis") as pool:
+            while True:
+                cfg=EisIntakeSettings.load()
+                now=timezone.now()
+                if not cfg.enabled:
+                    set_controller(message="Сбор выключен — ожидает команды",in_flight=len(futures),rss_mb=resources()["rss_mb"])
+                    if not watch:return
+                    time.sleep(POLL_INTERVAL)
+                    continue
+                if cfg.started_at is None:
+                    cfg.started_at=now
+                    cfg.save(update_fields=["started_at"])
+                if regions is None:
+                    regions=official_directory()
+                    set_controller(directory=regions)
+                scope={**default_scope(),**cfg.scope}
+                rule=LocalFilter({**default_rules(),**cfg.rules})
+                key=(eligible_hour(now),json.dumps(scope,sort_keys=True))
+                if planned!=key:
+                    plan(cfg,now,regions)
+                    planned=key
+                if replayed!=(rule.version,key[1]):
+                    replay(rule,scope)
+                    replayed=(rule.version,key[1])
+                for future in [f for f in futures if f.done()]:
+                    cell=futures.pop(future)
+                    result=future.result()
+                    finish(cell,result)
+                    adaptive.adjust(result,len(futures)+1,resources())
+                    if result.get("error") in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35"):
+                        EisIntakeSettings.objects.filter(pk=1).update(enabled=False)
+                        set_controller(message="ЕИС отклонила доступ; сбор остановлен")
+                if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
+                    continue
+                codes=scope["regions"] or [r["code"] for r in regions]
+                while adaptive.allowed(len(futures)):
+                    cell=(EisCollectionCell.objects.filter(region__in=codes,document_type__in=scope["methods"])
+                          .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
+                          .order_by("-window_start","period","pk").first())
+                    if cell is None:break
+                    cell.state="running";cell.save(update_fields=["state"])
+                    futures[pool.submit(process_cell,cell,rule)]=cell
+                set_controller(message="Сбор работает" if futures else "Ожидание доступных периодов / квоты / ресурсов",
+                    in_flight=len(futures),parallelism=adaptive.target,rss_mb=resources()["rss_mb"],updated_at=now.isoformat())
+                # Delete quota receipts only after they can no longer affect any
+                # rolling quota. Per-cell aggregate statistics remain.
+                EisRequestReceipt.objects.filter(at__lt=now-timedelta(hours=1)).delete()
+                if futures:
+                    wait(list(futures),timeout=POLL_INTERVAL,return_when=FIRST_COMPLETED)
+                elif not watch:
+                    return
+                else:
+                    time.sleep(POLL_INTERVAL)
+    finally:
+        with connection.cursor() as c:
+            c.execute("SELECT pg_advisory_unlock(hashtext(%s))",["psadmin-eis-intake"])
