@@ -556,6 +556,10 @@ class TenderHistory(models.Model):
     purged_at = models.DateTimeField("Запись истории создана", auto_now_add=True)
     updated_at = models.DateTimeField("История обновлена", default=timezone.now, editable=False)
 
+    # Compact direct-EIS search index. Never retains raw XML or attachments.
+    eis_index = models.JSONField(default=dict, blank=True)
+    eis_observed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
     class Meta:
         db_table = "tender_selection_incomingtrace"
         constraints = [models.UniqueConstraint(fields=["source", "law", "purchase_number"], name="uniq_tender_history_identity")]
@@ -614,3 +618,46 @@ class WordAudit(models.Model):
         ordering = ["-created_at"]
         verbose_name = "AI-аудит слов"
         verbose_name_plural = "AI-аудиты слов"
+
+
+class EisIntakeSettings(models.Model):
+    """TEST direct source settings, isolated from legacy provider configuration."""
+    scope = models.JSONField(default=dict, blank=True)
+    rules = models.JSONField(default=dict, blank=True)
+    enabled = models.BooleanField(default=False)
+    started_at = models.DateTimeField(null=True, blank=True)
+    controller = models.JSONField(default=dict, blank=True)
+
+    @classmethod
+    def load(cls):
+        from .eis_intake_rules import default_scope, default_rules
+        return cls.objects.get_or_create(pk=1, defaults={"scope": default_scope(), "rules": default_rules()})[0]
+
+
+class EisWordPreset(models.Model):
+    name = models.CharField(max_length=150, unique=True)
+    words = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class EisCollectionCell(models.Model):
+    """Durable region/type/time queue, including successful empty responses."""
+    window_start = models.DateTimeField(db_index=True)
+    period = models.CharField(max_length=4, default="hour")
+    region = models.CharField(max_length=2)
+    document_type = models.CharField(max_length=40)
+    state = models.CharField(max_length=16, default="pending", db_index=True)
+    attempts = models.PositiveIntegerField(default=0)
+    retry_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    stats = models.JSONField(default=dict)
+    error = models.CharField(max_length=160, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["window_start", "period", "region", "document_type"], name="eis_unique_collection_cell")]
+
+
+class EisRequestReceipt(models.Model):
+    """Conservative shared local token accounting, includes archive GET."""
+    at = models.DateTimeField(db_index=True)
+    kind = models.CharField(max_length=24)

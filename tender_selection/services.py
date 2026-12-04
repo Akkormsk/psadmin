@@ -1802,6 +1802,12 @@ def run_profile_triage(user):
 
 def pull_tenders_now(user):
     _require_tender_admin(user)
+    from .eis_intake_rules import direct_mode
+    if direct_mode():
+        from .models import EisIntakeSettings
+        cfg = EisIntakeSettings.load()
+        return {"ok": False, "requests_made": 0, "records_received": 0, "created_count": 0, "duration_seconds": 0,
+                "error": "ЕИС работает автоматически." if cfg.enabled else "Сбор ЕИС выключен — ожидает разрешения."}
     from .eat_service import start_eat_pull
     # EAT takes two asynchronous API steps and must not block the existing HTTP request.
     eat_status = start_eat_pull()

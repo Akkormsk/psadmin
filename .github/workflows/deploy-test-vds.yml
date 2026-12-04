@@ -324,6 +324,11 @@ jobs:
           stage=""
 
           cd "$app/deploy/vds"
+          # Explicit owner instruction: leave EIS discovery closed for UI acceptance.
+          if [ "$(docker inspect -f '{{.State.Running}}' psadmin-eis-coverage-test 2>/dev/null || true)" = true ]; then
+            docker stop psadmin-eis-coverage-test >/dev/null
+            echo "Previous TEST-only diagnostic collector stopped; evidence retained"
+          fi
           ./twin.sh up </dev/null
           docker compose -f compose.test.yml ps test-web test-discovery-collector
           collector_id="$(docker compose -f compose.test.yml ps -q test-discovery-collector)"
@@ -332,7 +337,7 @@ jobs:
           test -z "$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.service=test-discovery-mirror)"
           # Focused, offline regressions. Django creates a separate test database;
           # these tests never call a paid AI provider.
-          docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test \
+          docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
             tender_selection.test_product_workspace \
             tenders.test_product_financials \
             tenders.test_tender_economy \
@@ -366,6 +371,7 @@ jobs:
             tenders.test_task_routes \
             tenders.test_assistant_board_access \
             tenders.test_workboard_capabilities --noinput -v 1 </dev/null
+          docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
           test "$(sed -n 's/^sha=//p' ../../.twin-version)" = "$deploy_sha"
           docker compose -f compose.test.yml exec -T test-web python - <<'PY'
           import json
@@ -380,16 +386,39 @@ jobs:
           print(json.dumps({"assistant_model": model, "base_url": base_url, "key_configured": key_configured}))
 
           assert os.getenv("TENDER_DISCOVERY_ROLE") == "standalone"
-          assert os.getenv("GOSPLAN_API_DISABLED") == "0"
+          assert os.getenv("GOSPLAN_API_DISABLED") == "1"
+          assert os.getenv("EIS_DIRECT_INTAKE") == "1"
           assert os.getenv("TENDER_AUTOPULL_ENABLED") == "0"
           assert os.getenv("TENDER_AUTOPULL_WEB_ENABLED") == "0"
           assert os.getenv("TENDER_DISCOVERY_ENRICH_AFTER_PULL") == "0"
           assert os.getenv("GOSPLAN_QUOTA_DIR") != os.getenv("TENDER_DISCOVERY_FEED_DIR")
-          print("TEST manual Gosplan enabled; background collection disabled")
+          print("TEST Gosplan disabled; direct EIS discovery gated")
           import django
           os.environ.setdefault("DJANGO_SETTINGS_MODULE", "mysite.settings")
           django.setup()
           from django.conf import settings
+          from tender_selection.models import EisIntakeSettings, EisRequestReceipt, EisCollectionCell
+          cfg = EisIntakeSettings.load()
+          assert not cfg.enabled
+          assert all(not cfg.rules.get(k) for k in ("title_plus","title_minus","items_plus","items_minus"))
+          assert not EisRequestReceipt.objects.exists()
+          assert not EisCollectionCell.objects.exists()
+          from django.test import Client, override_settings
+          from django.contrib.auth import get_user_model
+          from django.urls import reverse
+          owner = get_user_model().objects.filter(is_superuser=True,is_active=True).first()
+          assert owner is not None
+          with override_settings(ALLOWED_HOSTS=["testserver"],SECURE_SSL_REDIRECT=False):
+              # RequestFactory bypasses session creation: read-only UI acceptance.
+              from django.test import RequestFactory
+              from tender_selection.views import filter_settings
+              for query in ("","?tab=monitor","?tab=monitor&excluded=1"):
+                  req = RequestFactory().get(reverse("tender_selection:settings")+query)
+                  req.user=owner
+                  response=filter_settings(req)
+                  assert response.status_code==200
+                  assert "Мониторинг ЕИС".encode() in response.content
+              print("TEST settings and monitor rendered; gate closed, zero requests")
           from tenders.models import TenderComputeJob
           from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
           latest_job = TenderComputeJob.objects.filter(version__startswith="v2").order_by("-pk").values("status", "updated_at", "completed_at").first()
