@@ -27,65 +27,32 @@ jobs:
         run: |
           set -euo pipefail
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -' <<'PY'
-          import os,json,tempfile,zipfile,time
+          import os,json
           os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
           import django
           django.setup()
-          from django.db.models import Q,Count
-          from tender_selection.models import TenderHistory,EisCollectionCell
-          from tender_selection.eis_intake_transport import Client,parse,name,acquire
-          from tender_selection.eis_intake_store import notice_facts
-          from datetime import timezone
-          idx=TenderHistory.objects.filter(eis_observed_at__isnull=False)
+          from tender_selection.models import TenderHistory
+          from tender_selection.eis_source import records_for
           def emit(k,v): print(k,json.dumps(v,default=str,ensure_ascii=False),flush=True)
-          missing=Q(title="")|Q(collecting_finished_at__isnull=True)|Q(eis_index__item_names=[])
-          emit("TYPE_COUNTS",list(idx.values("purchase_type").annotate(total=Count("id"),no_title=Count("id",filter=Q(title="")),no_deadline=Count("id",filter=Q(collecting_finished_at__isnull=True)),no_items=Count("id",filter=Q(eis_index__item_names=[])))))
-          samples=[]
-          for typ in idx.filter(missing).values_list("purchase_type",flat=True).distinct():
-              for cond in (Q(title=""),Q(eis_index__item_names=[])):
-                  row=idx.filter(cond,purchase_type=typ).order_by("-eis_observed_at").first()
-                  if row and row.pk not in [x.pk for x in samples]: samples.append(row)
-          def walk(n,path=""):
-              p=path+"/"+name(n)
-              # Print schema paths and short field values, not whole XML or customer contact data.
-              if name(n) in ("commonInfo","notificationInfo","purchaseObjectsInfo","notDrugPurchaseObjectsInfo","drugPurchaseObjectsInfo","procedureInfo","collectingInfo","purchaseObject","purchaseObjectInfo","contractConditionsInfo"):
-                  emit("NODE",{"path":p,"children":sorted(set(name(c) for c in n))})
-              if not list(n) and any(t in name(n).lower() for t in ("purchaseobject","enddt","startdt","collect","deadline","name","publish","version","okpdcode")) and not any(t in p.lower() for t in ("responsible","customer","contact","attachment","characteristic","supplier","etp","organization")):
-                  emit("LEAF",{"path":p,"value":(n.text or "")[:180]})
-              if name(n) in ("purchaseObject","drugPurchaseObject"):
-                  for c in n:
-                      if name(c) in ("name","OKPD2","KTRU"): walk(c,p)
-                  return
-              for c in n: walk(c,p)
-          client=Client(reserve=lambda k: acquire("secondary_"+k.removeprefix("primary_"),require_enabled=False,timeout=0))
-          # Point query by registry number: at most one specimen per missing-field pattern.
+          rows=TenderHistory.objects.filter(eis_observed_at__isnull=False,purchase_type="epNotificationEZT2020").order_by("-eis_observed_at")
+          samples=list(rows[:3])
           for row in samples:
-              emit("SAMPLE",{"number":row.purchase_number,"type":row.purchase_type,"title":row.title,"deadline":row.collecting_finished_at,"item_count":len(row.eis_index.get("item_names",[])),"published":row.published_at})
               try:
-                  from tender_selection.eis_source import records_for
-                  # Existing point transport uses the common TEST quota ledger.
                   records=records_for(row.purchase_number)
-                  selected=[r for r in records if r["doc_type"]==row.purchase_type]
-                  if not selected:
-                      emit("NO_SAMPLE",{"types":[r["doc_type"] for r in records]})
-                      continue
-                  from tender_selection.notification import parse_notification
-                  def walk_dict(n,path=""):
-                      if not isinstance(n,dict): return
-                      for key,v in n.items():
-                          p=path+"/"+key
-                          if key in ("commonInfo","notificationInfo","purchaseObjectsInfo","notDrugPurchaseObjectsInfo","drugPurchaseObjectsInfo","procedureInfo","collectingInfo","purchaseObject","purchaseObjectInfo","contractConditionsInfo"):
-                              obj=v[0] if isinstance(v,list) and v else v
-                              emit("NODE",{"path":p,"children":list(obj) if isinstance(obj,dict) else str(obj)[:180]})
-                          if isinstance(v,str) and any(t in key.lower() for t in ("purchaseobject","enddt","startdt","collect","deadline","name","publish","version","okpdcode")) and not any(t in p.lower() for t in ("responsible","customer","contact","attachment","characteristic","supplier","etp","organization")):
-                              emit("LEAF",{"path":p,"value":v[:180]})
-                          elif isinstance(v,dict): walk_dict(v,p)
-                          elif isinstance(v,list) and v and isinstance(v[0],dict): walk_dict(v[0],p)
-                  record=max(selected,key=lambda r:str(r["published_at"]))
-                  emit("SOURCE_KEYS",list(record["source"]))
-                  walk_dict(record["source"])
-                  c=parse_notification(record)
-                  emit("PARSED",{"title":c["title"],"deadline":c["dates"]["collect_end"],"items":len(c["items"])})
+                  record=max((r for r in records if r["doc_type"]=="epNotificationEZT2020"),key=lambda r:str(r["published_at"]))
+                  source=record["source"]
+                  emit("SAMPLE",{"number":row.purchase_number,"common":source.get("commonInfo"),"print_form_fields":source.get("printFormFieldsInfo"),"print_form":source.get("printFormInfo"),"notification_keys":list(source.get("notificationInfo",{}))})
+                  def walk(n,path=""):
+                      if isinstance(n,dict):
+                          for k,v in n.items():
+                              p=path+"/"+k
+                              if isinstance(v,str):
+                                  if any(t in k.lower() for t in ("title","name","object","collect","deadline","directdt","enddt","caption","subject")) and not any(t in p.lower() for t in ("responsible","customer","contact","attachment","characteristic","supplier","etp","organization","restrictions","requirements","preferenses","delivery")):
+                                      emit("FIELD",{"path":p,"value":v[:500]})
+                              else: walk(v,p)
+                      elif isinstance(n,list):
+                          for v in n: walk(v,path)
+                  walk(source)
               except Exception as e:
                   emit("SAMPLE_ERROR",{"type":type(e).__name__,"message":str(e)[:180]})
           PY
