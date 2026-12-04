@@ -394,3 +394,62 @@ class DirectoryFallbackTests(SimpleTestCase):
             self.assertEqual(result,rows)
             self.assertEqual(origin,"saved")
             self.assertTrue(error)
+
+
+class RepairQueueTests(TestCase):
+    def test_current_hour_then_repair_then_history(self):
+        from .eis_intake_controller import next_collection_cell,eligible_hour,finish
+        from .models import EisCollectionCell
+        now=timezone.now()
+        current=eligible_hour(now)
+        method="epNotificationEF2020"
+        def cell(start,state="pending",error=""):
+            return EisCollectionCell.objects.create(region="77",document_type=method,period="hour",
+                window_start=start,state=state,error=error,retry_at=now-timedelta(seconds=1))
+        historical=cell(current-timedelta(hours=1))
+        repair=cell(current-timedelta(hours=3),"retry","index parser repair")
+        newest=cell(current)
+        self.assertEqual(next_collection_cell(["77"],[method],now).pk,newest.pk)
+        newest.state="done";newest.save()
+        self.assertEqual(next_collection_cell(["77"],[method],now).pk,repair.pk)
+        finish(repair,{"elapsed":1,"error":"temporary"})
+        repair.retry_at=now-timedelta(seconds=1);repair.save()
+        self.assertTrue(repair.stats["index_repair"])
+        self.assertEqual(next_collection_cell(["77"],[method],now).pk,repair.pk)
+        finish(repair,{"elapsed":1})
+        self.assertNotIn("index_repair",repair.stats)
+        self.assertEqual(next_collection_cell(["77"],[method],now).pk,historical.pk)
+
+class PointPriorityTests(TransactionTestCase):
+    def test_waiting_point_request_precedes_primary(self):
+        if connection.vendor!="postgresql":
+            self.skipTest("PostgreSQL advisory-lock integration test")
+        import threading
+        from .eis_intake_transport import point_priority,acquire
+        from .models import EisRequestReceipt
+        cfg=EisIntakeSettings.load()
+        cfg.enabled=True;cfg.save(update_fields=["enabled"])
+        started=threading.Event()
+        completed=threading.Event()
+        failures=[]
+        def primary():
+            try:
+                started.set()
+                acquire("primary_soap")
+                completed.set()
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                from django.db import connections
+                connections.close_all()
+        worker=threading.Thread(target=primary,daemon=True)
+        with point_priority(5):
+            worker.start()
+            self.assertTrue(started.wait(2))
+            self.assertFalse(completed.wait(0.1))
+            acquire("secondary_soap",require_enabled=False,timeout=0)
+            self.assertEqual(list(EisRequestReceipt.objects.values_list("kind",flat=True)),["secondary_soap"])
+        worker.join(5)
+        self.assertTrue(completed.is_set())
+        self.assertFalse(failures)
+        self.assertEqual(list(EisRequestReceipt.objects.order_by("id").values_list("kind",flat=True)),["secondary_soap","primary_soap"])
