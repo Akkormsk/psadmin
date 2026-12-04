@@ -73,13 +73,16 @@ def settings_page(request):
 def monitor_status(config, scope, now):
     # The short-lived shared-in-process cache bounds the number of aggregate
     # reads when multiple browser tabs are open. No provider/network requests.
+    cells = EisCollectionCell.objects.filter(document_type__in=scope["methods"])
+    if scope["regions"]:
+        cells = cells.filter(region__in=scope["regions"])
     def read():
-        states = dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
+        states = dict(cells.values("state").annotate(n=Count("id")).values_list("state","n"))
         active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
         quota = active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gte=now-timedelta(minutes=1))))
         return {"states":states,"total_cells":sum(states.values()),"done_cells":states.get("done",0),**quota}
     return {"config":config,"scope":scope,"region_count":len(scope["regions"]) or len(region_directory()),
-            **cache.get_or_set("eis:monitor:status:v1",read,timeout=5)}
+            **cache.get_or_set("eis:monitor:status:v2:"+",".join(sorted(scope["methods"]))+":"+ ",".join(sorted(scope["regions"])),read,timeout=5)}
 
 def monitor_statistics(observed, days):
     def read():
