@@ -343,7 +343,7 @@ def schedule_index_repair():
         return 0
     bad=(TenderHistory.objects.filter(eis_observed_at__isnull=False,eis_index__has_key="item_names")
          .filter(Q(title="")|Q(eis_index__item_names=[]))
-         .exclude(eis_index__parser_version=INDEX_PARSER_VERSION)
+          .filter(Q(eis_index__parser_version__isnull=True)|~Q(eis_index__parser_version=INDEX_PARSER_VERSION))
          .values_list("region","purchase_type").distinct())
     pairs=list(bad)
     count=0
