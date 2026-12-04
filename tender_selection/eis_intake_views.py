@@ -77,12 +77,16 @@ def monitor_page(request, config, scope):
     since = now - timedelta(days=days)
     index = TenderHistory.objects.filter(eis_observed_at__isnull=False)
     observed = index.filter(eis_observed_at__gte=since)
+    # Count actual direct-filter admissions, not pre-existing or manually linked cards.
+    # The stored decision also survives archiving/deletion of the working card.
+    admission = Q(filter_snapshot__intake__admitted=True)
     daily = list(observed.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(
-        total=Count("pk"), admitted=Count("pk",filter=Q(tender__isnull=False)),
+        total=Count("pk"), admitted=Count("pk",filter=admission),
         rejected=Count("pk",filter=Q(tender__isnull=True,filtered_out=True))).order_by("day"))
     peak = max(1,max((r["total"] for r in daily), default=0))
     for row in daily:
         row["width"] = round(row["total"] * 100 / peak, 2)
+        row["admitted_share"] = round(row["admitted"] * 100 / max(1,row["total"]), 2)
     states = dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
     active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1))
     rejected = observed.filter(tender__isnull=True,filtered_out=True)
@@ -97,6 +101,6 @@ def monitor_page(request, config, scope):
     return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","config":config,
         "scope":scope,"days":days,"region_count":len(scope["regions"]) or len(region_directory()),
         "minute":active.filter(at__gte=now-timedelta(minutes=1)).count(),"hour":active.count(),
-        "observed":observed.count(),"admitted":observed.filter(tender__isnull=False).count(),
+        "observed":observed.count(),"admitted":observed.filter(admission).count(),
         "rejected":rejected.count(),"daily":daily,"reasons":reasons,"states":states,
         "total_cells":sum(states.values()),"done_cells":states.get("done",0),"page":page})

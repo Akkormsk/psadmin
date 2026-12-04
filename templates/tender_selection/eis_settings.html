@@ -3,10 +3,10 @@
 {% block content %}
 <div class="container eis-settings">
 <a href="{% url 'tender_selection:list' %}" class="back-link">← Подбор тендеров</a>
-<div class="eis-head"><h1>Настройки подбора</h1><span class="eis-muted">TEST · ЕИС</span></div>
+<div class="eis-head"><h1>Настройки подбора</h1><div class="eis-header-actions"><span class="eis-muted">TEST · ЕИС</span>{% if tab == 'filters' %}<button class="button-success" type="submit" form="eis-filter-form">Сохранить настройки</button>{% endif %}</div></div>
 <nav class="eis-tabs"><a class="{% if tab == 'filters' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}">Фильтры</a><a class="{% if tab == 'monitor' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг ЕИС</a></nav>
 {% if tab == 'filters' %}
-<form method="post" class="content-stack">{% csrf_token %}
+<form id="eis-filter-form" method="post" class="content-stack">{% csrf_token %}
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">1. Первичный фильтр — ЕИС</h2></div>
 <p class="eis-muted">Определяет область поиска в ЕИС. Документы и протоколы не входят в массовый поиск извещений.</p>
@@ -25,9 +25,9 @@
 <div class="settings-grid settings-grid--two eis-section"><div class="form-group">{{ form.min_price.label_tag }}{{ form.min_price }}{{ form.min_price.errors }}</div><div class="form-group">{{ form.max_price.label_tag }}{{ form.max_price }}{{ form.max_price.errors }}</div></div>
 <div class="form-group eis-section">{{ form.okpd2.label_tag }}{{ form.okpd2 }}{{ form.okpd2.errors }}</div>
 <label class="eis-choice eis-section">{{ form.active_only }}{{ form.active_only.label }}</label>
-<p class="eis-muted">Смысловая проверка Hermes не включена.</p>
+<p class="eis-muted">Смысловая проверка Hermes не включена.</p><p class="eis-muted" id="eis-accept-status" aria-live="polite"></p>
 </section>
-<div class="eis-head"><span class="eis-muted" id="eis-accept-status"></span><button class="button-success" type="submit">Сохранить настройки</button></div>
+
 </form>
 {% else %}
 <section class="panel">
@@ -38,12 +38,12 @@
 {% if config.controller.message %}<p>{{ config.controller.message }}</p>{% endif %}
 </section>
 <section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get" class="eis-period"><input type="hidden" name="tab" value="monitor"><div class="form-group"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"></div><button type="submit" class="button-secondary">Показать</button></form></div>
-<div class="eis-metrics"><div><small>Уникальных закупок получено</small><b>{{ observed }}</b></div><div><small>Создано / связаны карточки</small><b>{{ admitted }}</b></div><div><small>Не приняты фильтром</small><b>{{ rejected }}</b></div></div>
-<p class="eis-muted">По дате первого получения непосредственно из ЕИС; повторные версии не считаются новыми. Отбор — текущее решение по сохранённому индексу.</p>
-<h3>Новые закупки по дням</h3>
-{% for r in daily %}<div class="eis-chart"><span>{{ r.day|date:"d.m" }}</span><div><div style="width:{{ r.width|stringformat:'f' }}%"></div></div><strong>{{ r.total }}</strong><small>{{ r.admitted }} / {{ r.rejected }}</small></div>{% empty %}<p class="eis-muted">Нет данных: поиск ещё не запускался.</p>{% endfor %}
+<div class="eis-metrics"><div><small>Уникальных закупок получено</small><b>{{ observed }}</b></div><div><small>Принято во «Входящие»</small><b>{{ admitted }}</b></div><div><small>Не приняты фильтром</small><b>{{ rejected }}</b></div></div>
+<p class="eis-muted">По дате первого получения из ЕИС, без повторных версий. Зелёная часть — закупки, принятые фильтром во «Входящие», включая повторный отбор сохранённого индекса.</p>
+<h3>Новые закупки по дням</h3><div class="eis-chart-legend"><span><i class="eis-key eis-key-total"></i>Всего новых</span><span><i class="eis-key eis-key-admitted"></i>Принято во «Входящие»</span></div>
+{% if daily %}<div class="eis-chart eis-chart-head"><span>Дата</span><span></span><span>Новые</span><span>Принято</span></div>{% for r in daily %}<div class="eis-chart"><span>{{ r.day|date:"d.m" }}</span><div class="eis-chart-track" role="img" aria-label="Новых: {{ r.total }}, принято: {{ r.admitted }}"><div class="eis-chart-total" style="width:{{ r.width|stringformat:'f' }}%"><div class="eis-chart-admitted" style="width:{{ r.admitted_share|stringformat:'f' }}%"></div></div></div><strong>{{ r.total }}</strong><strong class="eis-admitted-count">{{ r.admitted }}</strong></div>{% endfor %}{% else %}<p class="eis-muted">Нет данных: поиск ещё не запускался.</p>{% endif %}
 {% if reasons %}<h3>Причины исключения</h3>{% for r in reasons %}<div class="eis-head"><span>{{ r.label }}</span><b>{{ r.n }}</b></div>{% endfor %}{% endif %}
-<a class="button-secondary" href="?tab=monitor&amp;days={{ days }}&amp;excluded=1">Посмотреть исключённые</a>
+<div class="workspace-action-row eis-monitor-actions"><a class="button-secondary" href="?tab=monitor&amp;days={{ days }}&amp;excluded=1">Посмотреть исключённые</a></div>
 {% if page %}<div class="eis-table"><table><thead><tr><th>Закупка</th><th>Причина</th><th>НМЦК</th></tr></thead><tbody>{% for r in page %}<tr><td>{% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener noreferrer">{{ r.purchase_number }}</a>{% else %}{{ r.purchase_number }}{% endif %}<div>{{ r.title }}</div></td><td>{{ r.reason_text }}</td><td>{{ r.max_price|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="3">Нет исключённых закупок</td></tr>{% endfor %}</tbody></table></div><div class="eis-head">{% if page.has_previous %}<a href="?tab=monitor&amp;days={{ days }}&amp;excluded=1&amp;page={{ page.previous_page_number }}">Назад</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?tab=monitor&amp;days={{ days }}&amp;excluded=1&amp;page={{ page.next_page_number }}">Далее</a>{% endif %}</div>{% endif %}
 </section>
 {% endif %}
@@ -79,6 +79,24 @@
 .eis-settings .eis-muted { margin:8px 0 0; }
 .eis-disclosure { margin-top:24px; padding-top:18px; }
 @media(max-width:480px) { .eis-settings .panel-header { gap:12px; align-items:flex-start; } }
+
+.eis-header-actions { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.eis-header-actions .eis-muted { margin:0; }
+.eis-chart-legend { display:flex; gap:16px; flex-wrap:wrap; margin:12px 0 18px; font-size:13px; color:var(--ink-2); }
+.eis-chart-legend span { display:inline-flex; align-items:center; gap:7px; }
+.eis-key { display:inline-block; width:12px; height:12px; border-radius:3px; }
+.eis-key-total,.eis-chart .eis-chart-total { background:var(--field-border); }
+.eis-key-admitted,.eis-chart .eis-chart-admitted { background:var(--accent-fill); }
+.eis-chart { grid-template-columns:48px minmax(0,1fr) 76px 80px; }
+.eis-chart-head { font-size:12px; color:var(--ink-3); }
+.eis-chart > :nth-child(n+3) { text-align:right; font-variant-numeric:tabular-nums; }
+.eis-chart .eis-chart-track { background:transparent; }
+.eis-chart .eis-chart-total { height:100%; overflow:hidden; border-radius:4px; }
+.eis-chart .eis-chart-admitted { height:100%; border-radius:4px; }
+.eis-admitted-count { color:var(--positive-ink); }
+.eis-monitor-actions { margin-top:20px; }
+.eis-settings .panel + .panel { margin-top:24px; }
+@media(max-width:480px) { .eis-chart { grid-template-columns:40px minmax(0,1fr) 52px 64px; gap:6px; } }
 </style>
 {% if tab == 'filters' %}<script>
 (function(){
