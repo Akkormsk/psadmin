@@ -45,7 +45,7 @@ jobs:
           cfg=EisIntakeSettings.load()
           cells=EisCollectionCell.objects.all()
           idx=TenderHistory.objects.filter(eis_observed_at__isnull=False)
-          emit("CONFIG",{"now":now,"enabled":cfg.enabled,"started_at":cfg.started_at,"scope":cfg.scope,"words_nonempty":{k:bool(cfg.rules.get(k)) for k in ("title_plus","title_minus","items_plus","items_minus")},"controller":{k:cfg.controller.get(k) for k in ("message","in_flight","parallelism","rss_mb","updated_at")},"eligible_hour":eligible_hour(now)})
+          emit("CONFIG",{"now":now,"enabled":cfg.enabled,"started_at":cfg.started_at,"scope":cfg.scope,"words_nonempty":{k:bool(cfg.rules.get(k)) for k in ("title_plus","title_minus","items_plus","items_minus")},"controller":{k:cfg.controller.get(k) for k in ("message","in_flight","parallelism","rss_mb","updated_at","directory_source","directory_error")},"eligible_hour":eligible_hour(now)})
           emit("CELLS",list(cells.values("period","state").annotate(n=Count("id")).order_by("period","state")))
           emit("WINDOWS",list(cells.values("window_start","period").annotate(total=Count("id"),done=Count("id",filter=Q(state="done")),retry=Count("id",filter=Q(state="retry")),blocked=Count("id",filter=Q(state="blocked"))).order_by("-window_start")[:50]))
           emit("ERRORS",list(cells.exclude(error="").values("error","state").annotate(n=Count("id")).order_by("-n")[:30]))
@@ -80,3 +80,5 @@ jobs:
 # Read-only snapshot after adaptive concurrency deployment.
 
 # Fresh status following the monitor rollout.
+
+# Check fallback and live collection after release.
