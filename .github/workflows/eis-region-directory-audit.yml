@@ -26,10 +26,10 @@ jobs:
       - name: Fetch current official directory (one public GET, no token)
         run: |
           set -euo pipefail
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'python3 -' > "$RUNNER_TEMP/regions.html" <<'PY'
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -' > "$RUNNER_TEMP/regions.html" <<'PY'
           import urllib.request,sys
           url="https://zakupki.gov.ru/epz/nsi/kladr/chooseRegion.html"
-          with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"}),timeout=30) as r:
+          with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"psadmin-eis-coverage/1.0"}),timeout=30) as r:
               assert r.geturl()==url
               sys.stdout.buffer.write(r.read())
           PY
