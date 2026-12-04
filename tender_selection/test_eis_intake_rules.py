@@ -35,3 +35,54 @@ class SettingsTests(TestCase):
         self.assertEqual(config.rules["items_plus"],"")
         self.assertEqual(config.rules["title_minus"],"")
         self.assertEqual(config.rules["items_minus"],"")
+
+class ControllerTests(SimpleTestCase):
+    def test_window_boundary_and_backfill(self):
+        from datetime import datetime, timezone as utc
+        from .eis_intake_controller import eligible_hour, plan_windows
+        now=datetime(2026,12,4,12,tzinfo=utc.utc)
+        self.assertEqual(eligible_hour(now).hour,9)
+        self.assertEqual(eligible_hour(now+timedelta(seconds=1)).hour,10)
+        windows=plan_windows(now,now,14)
+        self.assertEqual(sum(p=="day" for _,p in windows),14)
+        self.assertEqual(sum(p=="hour" for _,p in windows),10)
+    def test_rolling_both_limits(self):
+        from .eis_intake_transport import quota_wait,MINUTE_LIMIT,HOUR_LIMIT
+        now=timezone.now()
+        self.assertEqual(quota_wait(now,[]),0)
+        self.assertEqual(quota_wait(now,[now-timedelta(seconds=30)]*MINUTE_LIMIT),30)
+        self.assertEqual(quota_wait(now,[now-timedelta(minutes=20)]*HOUR_LIMIT),2400)
+
+class DirectAdmissionTests(TestCase):
+    def setUp(self):
+        from .models import EisIntakeSettings
+        self.config=EisIntakeSettings.load()
+        self.config.enabled=True
+        self.config.save(update_fields=["enabled"])
+        self.facts={"number":"0123456789026000001","title":"Поставка сувениров","item_names":["Блокнот"],
+                    "okpd2":["17.23"],"price":"15000","deadline":timezone.now()+timedelta(days=3),
+                    "published":timezone.now(),"revision":1,"region":77,"purchase_type":"epNotificationEF2020",
+                    "customer_inn":"","url":""}
+    def test_no_card_then_local_replay_and_no_duplicates(self):
+        from .eis_intake_store import observe,replay
+        from .models import Tender,TenderHistory
+        rule=LocalFilter(self.config.rules)
+        self.assertEqual(observe(self.facts,{},rule),"excluded")
+        self.assertEqual(Tender.objects.count(),0)
+        self.assertEqual(TenderHistory.objects.filter(eis_observed_at__isnull=False).count(),1)
+        self.assertEqual(observe(self.facts,{},rule),"duplicate")
+        self.config.rules={**self.config.rules,"items_plus":"блокнот"}
+        self.config.save(update_fields=["rules"])
+        replay(LocalFilter(self.config.rules),self.config.scope)
+        self.assertEqual(Tender.objects.count(),1)
+        self.assertEqual(TenderHistory.objects.filter(eis_observed_at__isnull=False).count(),1)
+        self.assertEqual(observe(self.facts,{},LocalFilter(self.config.rules)),"duplicate")
+        self.assertEqual(Tender.objects.count(),1)
+    def test_closed_settings_at_commit(self):
+        from .eis_intake_store import observe
+        from .models import Tender
+        self.config.enabled=False
+        self.config.rules={**self.config.rules,"title_plus":"сувенир"}
+        self.config.save(update_fields=["enabled","rules"])
+        self.assertEqual(observe(self.facts,{},LocalFilter(self.config.rules)),"excluded")
+        self.assertEqual(Tender.objects.count(),0)

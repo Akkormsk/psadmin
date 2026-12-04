@@ -140,14 +140,33 @@ def observe(facts,payload,rule):
                       "source_url":facts["url"],"published_at":facts["published"],"collecting_finished_at":facts["deadline"]}.items():
         setattr(history,key,value)
     history.save()
-    return apply_decision(history,facts,rule,now,payload)
+    # Serialize admission with settings saves so an in-flight old rule cannot
+    # admit a card after a user closes the faucet.
+    config=EisIntakeSettings.objects.select_for_update().get(pk=1)
+    if not config.enabled:
+        # Persisted index is replayed later, not admitted while paused.
+        history.rule_version=""
+        history.decision_source="auto"
+        history.filtered_out=True
+        history.reason_code="collection_paused"
+        history.reason_text="Приём приостановлен"
+        history.save()
+        return "excluded"
+    current=LocalFilter({**default_rules(),**config.rules})
+    return apply_decision(history,facts,current,now,payload)
 
 def replay_one(pk,rule):
     with transaction.atomic():
         history=TenderHistory.objects.select_for_update().get(pk=pk)
         if history.tender_id or history.decision_source!="auto" or history.was_opened or history.own_funnel or history.rule_version==rule.version:
             return "protected"
-        return apply_decision(history,history_facts(history),rule,timezone.now())
+        config=EisIntakeSettings.objects.select_for_update().get(pk=1)
+        if not config.enabled:
+            return "paused"
+        current=LocalFilter({**default_rules(),**config.rules})
+        if history.rule_version==current.version:
+            return "protected"
+        return apply_decision(history,history_facts(history),current,timezone.now())
 
 def replay(rule,scope):
     from datetime import timedelta

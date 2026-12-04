@@ -80,13 +80,16 @@ def monitor_page(request, config, scope):
     daily = list(observed.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(
         total=Count("pk"), admitted=Count("pk",filter=Q(tender__isnull=False)),
         rejected=Count("pk",filter=Q(tender__isnull=True,filtered_out=True))).order_by("day"))
-    peak = max((r["total"] for r in daily), default=1)
+    peak = max(1,max((r["total"] for r in daily), default=0))
     for row in daily:
         row["width"] = round(row["total"] * 100 / peak, 2)
     states = dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
     active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1))
     rejected = observed.filter(tender__isnull=True,filtered_out=True)
     reasons = list(rejected.values("reason_code").annotate(n=Count("pk")).order_by("-n"))
+    from .eis_intake_store import REASONS
+    for row in reasons:
+        row["label"] = REASONS.get(row["reason_code"],row["reason_code"])
     page = None
     if request.GET.get("excluded") == "1":
         page = Paginator(rejected.order_by("-eis_observed_at","-pk").only(

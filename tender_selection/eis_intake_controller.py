@@ -40,7 +40,7 @@ def plan_windows(started,now,days):
         midnight+=timedelta(hours=1)
     return result
 
-def plan(config,now,regions):
+def plan(config,now,regions,after=None):
     scope={**default_scope(),**config.scope}
     codes=scope["regions"] or [r["code"] for r in regions]
     allowed={r["code"] for r in regions}
@@ -50,6 +50,10 @@ def plan(config,now,regions):
     if scope["laws"]!=["fz44"] or not scope["methods"] or not set(scope["methods"])<={k for k,_ in METHODS}:
         raise SafeError("unverified law or document type")
     windows=plan_windows(config.started_at,now,scope["window_days"])
+    if after is not None:
+        windows=[w for w in windows if w[0]>after]
+    if not windows:
+        return
     # Only materialize missing combinations for current scope; successful cells
     # are never rerun simply because a word preset changed.
     first=windows[0][0]
@@ -126,9 +130,9 @@ class Adaptive:
 
     def allowed(self,active):
         r=resources()
-        if r["cpu_busy"] and active:
+        if r["cpu_busy"]:
             return False
-        if r["headroom"] is not None and self.memory_per_task and r["headroom"]<self.memory_per_task:
+        if r["headroom"] is not None and r["headroom"]<=max(self.memory_per_task or 0,0):
             return False
         return active<self.target
 
@@ -276,6 +280,14 @@ def run_controller(watch=True):
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=timezone.now(),error="interrupted")
         with ThreadPoolExecutor(max_workers=MINUTE_LIMIT,thread_name_prefix="eis") as pool:
             while True:
+                for future in [f for f in futures if f.done()]:
+                    cell=futures.pop(future)
+                    result=future.result()
+                    finish(cell,result)
+                    adaptive.adjust(result,len(futures)+1,resources())
+                    if result.get("error") in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35"):
+                        EisIntakeSettings.objects.filter(pk=1).update(enabled=False)
+                        set_controller(message="ЕИС отклонила доступ; сбор остановлен")
                 cfg=EisIntakeSettings.load()
                 now=timezone.now()
                 if not cfg.enabled:
@@ -287,25 +299,23 @@ def run_controller(watch=True):
                     cfg.started_at=now
                     cfg.save(update_fields=["started_at"])
                 if regions is None:
-                    regions=official_directory()
+                    try:
+                        regions=official_directory()
+                    except Exception as exc:
+                        set_controller(message="Справочник ЕИС недоступен: "+type(exc).__name__)
+                        time.sleep(POLL_INTERVAL)
+                        if not watch:return
+                        continue
                     set_controller(directory=regions)
                 scope={**default_scope(),**cfg.scope}
                 rule=LocalFilter({**default_rules(),**cfg.rules})
                 key=(eligible_hour(now),json.dumps(scope,sort_keys=True))
                 if planned!=key:
-                    plan(cfg,now,regions)
+                    plan(cfg,now,regions,after=planned[0] if planned and planned[1]==key[1] else None)
                     planned=key
                 if replayed!=(rule.version,key[1]):
                     replay(rule,scope)
                     replayed=(rule.version,key[1])
-                for future in [f for f in futures if f.done()]:
-                    cell=futures.pop(future)
-                    result=future.result()
-                    finish(cell,result)
-                    adaptive.adjust(result,len(futures)+1,resources())
-                    if result.get("error") in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35"):
-                        EisIntakeSettings.objects.filter(pk=1).update(enabled=False)
-                        set_controller(message="ЕИС отклонила доступ; сбор остановлен")
                 if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
                     continue
                 codes=scope["regions"] or [r["code"] for r in regions]

@@ -163,7 +163,10 @@ def acquire(kind, *, require_enabled=True, timeout=None):
                     EisRequestReceipt.objects.create(at=now,kind=kind)
                     return
         finally:
-            connections.close_all()
+            # The discovery worker owns this thread and may close its DB connection.
+            # Never close a caller's enclosing transaction.
+            if not connections["default"].in_atomic_block:
+                connections.close_all()
         if timeout is not None and time.monotonic()-start+delay >= timeout:
             raise SafeError("quota busy; request deferred")
         time.sleep(delay)
