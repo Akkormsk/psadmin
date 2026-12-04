@@ -1,5 +1,7 @@
 from datetime import timedelta
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.db import connection, transaction
+from unittest.mock import patch
 from django.utils import timezone
 from .eis_intake_rules import LocalFilter, default_rules, region_directory, default_scope
 from .models import EisIntakeSettings, EisWordPreset
@@ -156,3 +158,56 @@ class DirectAdmissionTests(TestCase):
         self.assertEqual(prune_expired_index(),0)
         history.refresh_from_db()
         self.assertIn("item_names",history.eis_index)
+
+
+class AdaptiveTests(SimpleTestCase):
+    def test_adaptation_from_measured_resources(self):
+        from .eis_intake_controller import Adaptive
+        sample=dict(memory_used=100*1024**2,headroom=100*1024**2,rss_mb=100,cpu_busy=False,disk_free=1024**3)
+        with patch("tender_selection.eis_intake_controller.resources",return_value=sample):
+            a=Adaptive(12)
+            for i in range(5):
+                a.adjust({"requests":1,"elapsed":20},1,sample)
+            self.assertGreater(a.target,1)
+            old=a.target
+            a.adjust({"requests":1,"elapsed":20},2,{**sample,"cpu_busy":True})
+            self.assertLess(a.target,old)
+            self.assertFalse(a.allowed(0,{**sample,"headroom":0},db_slots=12))
+            self.assertFalse(a.allowed(0,sample,db_slots=0))
+            self.assertFalse(a.allowed(0,{**sample,"disk_free":0},db_slots=12))
+
+class SharedQuotaTests(TransactionTestCase):
+    def test_receipts_shared_and_survive_rollback(self):
+        if connection.vendor!="postgresql":
+            self.skipTest("PostgreSQL integration test")
+        from .models import EisRequestReceipt
+        from .eis_intake_transport import acquire,SafeError,MINUTE_LIMIT
+        cfg=EisIntakeSettings.load()
+        with self.assertRaises(SafeError):
+            acquire("primary_soap",timeout=0)
+        cfg.enabled=True
+        cfg.save(update_fields=["enabled"])
+        try:
+            with transaction.atomic():
+                acquire("secondary_soap",require_enabled=False,timeout=0)
+                raise ValueError("caller rolled back")
+        except ValueError:
+            pass
+        self.assertEqual(EisRequestReceipt.objects.filter(kind="secondary_soap").count(),1)
+        acquire("primary_soap",timeout=0)
+        EisRequestReceipt.objects.bulk_create([EisRequestReceipt(at=timezone.now(),kind="secondary_get") for _ in range(MINUTE_LIMIT-2)])
+        with self.assertRaises(SafeError):
+            acquire("primary_get",timeout=0)
+        self.assertEqual(EisRequestReceipt.objects.count(),MINUTE_LIMIT)
+
+class SecondaryRoutingTests(SimpleTestCase):
+    def test_test_uses_shared_transport_and_prod_unmodified(self):
+        from .eis_docs import _open_eis
+        from urllib.request import Request
+        request=Request("https://int.zakupki.gov.ru/")
+        with patch("tender_selection.eis_intake_rules.direct_mode",return_value=True), patch("tender_selection.eis_intake_transport.secondary_open") as direct:
+            _open_eis(request,timeout=20,kind="secondary_soap")
+            direct.assert_called_once_with(request,timeout=20,kind="secondary_soap")
+        with patch("tender_selection.eis_intake_rules.direct_mode",return_value=False), patch("tender_selection.eis_docs.urlopen") as old:
+            _open_eis(request,timeout=20,kind="secondary_get")
+            old.assert_called_once_with(request,timeout=20)

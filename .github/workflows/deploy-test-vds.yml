@@ -401,7 +401,7 @@ jobs:
           cfg = EisIntakeSettings.load()
           assert not cfg.enabled
           assert all(not cfg.rules.get(k) for k in ("title_plus","title_minus","items_plus","items_minus"))
-          assert not EisRequestReceipt.objects.exists()
+          assert not EisRequestReceipt.objects.filter(kind__startswith='primary_').exists()
           assert not EisCollectionCell.objects.exists()
           from django.test import Client, override_settings
           from django.contrib.auth import get_user_model
