@@ -78,3 +78,5 @@ jobs:
           REMOTE
 
 # Read-only snapshot after adaptive concurrency deployment.
+
+# Fresh status following the monitor rollout.
