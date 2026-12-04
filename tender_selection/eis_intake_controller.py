@@ -332,6 +332,34 @@ def official_directory():
         raise SafeError("official directory changed or incomplete; review required")
     return rows
 
+def collection_directory(saved):
+    """Try the official directory, but never stop intake on a refresh failure.
+    Previously verified remote entries survive restarts; bundled official
+    snapshot is the fallback if no valid saved directory exists.
+    """
+    from urllib.error import URLError
+    baseline=region_directory()
+    def valid(rows):
+        if not isinstance(rows,list) or not rows:
+            return False
+        if any(not isinstance(r,dict) or not isinstance(r.get("code"),str)
+               or len(r["code"])!=2 or not r["code"].isdigit() or r["code"]=="00"
+               or not isinstance(r.get("name"),str) or not r["name"].strip() for r in rows):
+            return False
+        codes={r["code"] for r in rows}
+        return len(codes)==len(rows) and {r["code"] for r in baseline}<=codes
+    prior=saved if valid(saved) else baseline
+    try:
+        rows=official_directory()
+        if not valid(rows) or not {r["code"] for r in prior}<={r["code"] for r in rows}:
+            raise SafeError("official directory incomplete; review required")
+        return rows,"live",""
+    except (URLError,OSError,UnicodeError,ValueError,SafeError) as exc:
+        detail=type(exc).__name__
+        if getattr(exc,"code",None) is not None:
+            detail+=" "+str(exc.code)
+        return prior,"saved" if prior is saved else "snapshot",detail
+
 @transaction.atomic
 def schedule_index_repair():
     """One-time retry of nonempty completed cells in affected region/type pairs.
@@ -407,14 +435,9 @@ def run_controller(watch=True):
                     cfg.started_at=now
                     cfg.save(update_fields=["started_at"])
                 if regions is None:
-                    try:
-                        regions=official_directory()
-                    except Exception as exc:
-                        set_controller(message="Справочник ЕИС недоступен: "+type(exc).__name__)
-                        time.sleep(POLL_INTERVAL)
-                        if not watch:return
-                        continue
-                    set_controller(directory=regions)
+                    regions,origin,error=collection_directory(cfg.controller.get("directory"))
+                    set_controller(directory=regions,directory_source=origin,directory_error=error,
+                                   directory_checked_at=timezone.now().isoformat())
                 scope={**default_scope(),**cfg.scope}
                 rule=LocalFilter({**default_rules(),**cfg.rules})
                 key=(eligible_hour(now),json.dumps(scope,sort_keys=True))

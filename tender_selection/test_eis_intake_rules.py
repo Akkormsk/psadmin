@@ -367,3 +367,30 @@ class IndexRepairTests(TestCase):
         self.assertEqual(b.state,"done")
         self.assertEqual(d.state,"done")
         self.assertEqual(schedule_index_repair(),0)
+
+
+class DirectoryFallbackTests(SimpleTestCase):
+    def test_http_error_uses_last_verified_directory(self):
+        from urllib.error import HTTPError
+        from .eis_intake_controller import collection_directory
+        rows=region_directory()
+        extra=next(code for code in (str(i).zfill(2) for i in range(1,100)) if code not in {r["code"] for r in rows})
+        saved=rows+[{"code":extra,"name":"Дополнительный регион"}]
+        with patch("tender_selection.eis_intake_controller.official_directory",side_effect=HTTPError("https://zakupki.gov.ru",503,"unavailable",None,None)):
+            result,origin,error=collection_directory(saved)
+            self.assertEqual(result,saved)
+            self.assertEqual(origin,"saved")
+            self.assertEqual(error,"HTTPError 503")
+            result,origin,error=collection_directory([])
+            self.assertEqual(result,rows)
+            self.assertEqual(origin,"snapshot")
+    def test_valid_remote_directory_and_partial_response(self):
+        from .eis_intake_controller import collection_directory
+        rows=region_directory()
+        with patch("tender_selection.eis_intake_controller.official_directory",return_value=rows):
+            self.assertEqual(collection_directory(None),(rows,"live",""))
+        with patch("tender_selection.eis_intake_controller.official_directory",return_value=rows[:1]):
+            result,origin,error=collection_directory(rows)
+            self.assertEqual(result,rows)
+            self.assertEqual(origin,"saved")
+            self.assertTrue(error)
