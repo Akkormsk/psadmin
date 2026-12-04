@@ -71,3 +71,5 @@ jobs:
           cat /proc/loadavg
           df -h /home/deploy
           REMOTE
+
+# Read-only snapshot after adaptive concurrency deployment.
