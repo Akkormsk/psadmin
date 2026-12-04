@@ -86,3 +86,73 @@ class DirectAdmissionTests(TestCase):
         self.config.save(update_fields=["enabled","rules"])
         self.assertEqual(observe(self.facts,{},LocalFilter(self.config.rules)),"excluded")
         self.assertEqual(Tender.objects.count(),0)
+
+    def test_expired_index_is_trimmed_and_extended_version_is_admitted(self):
+        from .eis_intake_store import observe,prune_expired_index,replay
+        from .models import Tender,TenderHistory
+        rule=LocalFilter(self.config.rules)
+        self.assertEqual(observe(self.facts,{},rule),"excluded")
+        history=TenderHistory.objects.get()
+        original_reason=history.reason_code
+        expired=timezone.now()-timedelta(seconds=1)
+        TenderHistory.objects.filter(pk=history.pk).update(collecting_finished_at=expired)
+        self.assertEqual(prune_expired_index(),1)
+        self.assertEqual(prune_expired_index(),0)
+        history.refresh_from_db()
+        self.assertNotIn("item_names",history.eis_index)
+        self.assertEqual(history.eis_index["revision"],1)
+        self.assertEqual(history.reason_code,original_reason)
+        self.assertEqual(history.title,self.facts["title"])
+        self.assertEqual(observe(self.facts,{},rule),"duplicate")
+        self.config.rules={**self.config.rules,"items_plus":"блокнот"}
+        self.config.save(update_fields=["rules"])
+        rule=LocalFilter(self.config.rules)
+        replay(rule,self.config.scope)
+        self.assertFalse(Tender.objects.exists())
+        self.facts["revision"]=2
+        self.facts["published"]+=timedelta(seconds=1)
+        self.assertEqual(observe(self.facts,{},rule),"admitted")
+        history.refresh_from_db()
+        self.assertEqual(history.eis_index["item_names"],["Блокнот"])
+        self.assertEqual(Tender.objects.count(),1)
+
+    def test_active_older_than_initial_window_replayed_and_admitted_protected(self):
+        from .eis_intake_store import observe,prune_expired_index,replay
+        from .models import Tender,TenderHistory
+        self.assertEqual(observe(self.facts,{},LocalFilter(self.config.rules)),"excluded")
+        history=TenderHistory.objects.get()
+        TenderHistory.objects.filter(pk=history.pk).update(last_seen_at=timezone.now()-timedelta(days=30))
+        self.assertEqual(prune_expired_index(),0)
+        self.config.rules={**self.config.rules,"items_plus":"блокнот"}
+        self.config.save(update_fields=["rules"])
+        replay(LocalFilter(self.config.rules),self.config.scope)
+        self.assertEqual(Tender.objects.count(),1)
+        TenderHistory.objects.filter(pk=history.pk).update(collecting_finished_at=timezone.now()-timedelta(seconds=1))
+        self.assertEqual(prune_expired_index(),0)
+        history.refresh_from_db()
+        self.assertIn("item_names",history.eis_index)
+
+    def test_expired_on_arrival_trimmed_and_unknown_deadline_preserved(self):
+        from .eis_intake_store import observe,prune_expired_index
+        from .models import TenderHistory
+        rule=LocalFilter(self.config.rules)
+        self.facts["deadline"]=timezone.now()-timedelta(seconds=1)
+        self.assertEqual(observe(self.facts,{},rule),"excluded")
+        history=TenderHistory.objects.get()
+        self.assertNotIn("item_names",history.eis_index)
+        self.facts["number"]="0123456789026000002"
+        self.facts["deadline"]=None
+        self.assertEqual(observe(self.facts,{},rule),"excluded")
+        self.assertEqual(prune_expired_index(),0)
+        self.assertIn("item_names",TenderHistory.objects.get(purchase_number=self.facts["number"]).eis_index)
+
+    def test_manual_exclusions_preserved(self):
+        from .eis_intake_store import observe,prune_expired_index
+        from .models import TenderHistory
+        self.assertEqual(observe(self.facts,{},LocalFilter(self.config.rules)),"excluded")
+        history=TenderHistory.objects.get()
+        TenderHistory.objects.filter(pk=history.pk).update(
+            collecting_finished_at=timezone.now()-timedelta(seconds=1),decision_source="manual")
+        self.assertEqual(prune_expired_index(),0)
+        history.refresh_from_db()
+        self.assertIn("item_names",history.eis_index)

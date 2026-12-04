@@ -18,7 +18,7 @@ from django.utils import timezone
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
 from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_directory
 from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT
-from .eis_intake_store import notice_facts,observe,replay
+from .eis_intake_store import notice_facts,observe,replay,prune_expired_index
 
 # A single XML tree at a time keeps decompression/parser peaks isolated even
 # when many network requests are in flight. Archives are streamed to disk.
@@ -275,6 +275,7 @@ def run_controller(watch=True):
     regions=None
     planned=None
     replayed=None
+    pruned_hour=None
     futures={}
     try:
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=timezone.now(),error="interrupted")
@@ -310,6 +311,11 @@ def run_controller(watch=True):
                 scope={**default_scope(),**cfg.scope}
                 rule=LocalFilter({**default_rules(),**cfg.rules})
                 key=(eligible_hour(now),json.dumps(scope,sort_keys=True))
+                # Cleanup belongs to the normal hourly cycle, not a separate job.
+                # On restart, catch up expired indices once before local replay.
+                if pruned_hour!=key[0]:
+                    prune_expired_index(now)
+                    pruned_hour=key[0]
                 if planned!=key:
                     plan(cfg,now,regions,after=planned[0] if planned and planned[1]==key[1] else None)
                     planned=key
