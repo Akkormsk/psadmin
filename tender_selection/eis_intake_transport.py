@@ -213,7 +213,7 @@ def _acquire(kind,require_enabled,timeout,start):
     while True:
         with quota_cursor(primary=kind.startswith("primary_")) as cursor:
             if require_enabled:
-                cursor.execute("SELECT enabled, COALESCE(scope->'sources', '["eis"]'::jsonb) ? 'eis' FROM tender_selection_eisintakesettings WHERE id=1")
+                cursor.execute("SELECT enabled, COALESCE(scope->'sources', jsonb_build_array('eis')) ? 'eis' FROM tender_selection_eisintakesettings WHERE id=1")
                 row=cursor.fetchone()
                 if not row or not row[0] or not row[1]:
                     raise SafeError("collection disabled")
