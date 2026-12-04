@@ -3,12 +3,12 @@
 {% block content %}
 <div class="container eis-settings">
 <a href="{% url 'tender_selection:list' %}" class="back-link">← Подбор тендеров</a>
-<div class="eis-head"><h1>Настройки подбора</h1><div class="eis-header-actions"><span class="eis-muted">TEST · ЕИС</span>{% if tab == 'filters' %}<button class="button-success" type="submit" form="eis-filter-form">Сохранить настройки</button>{% endif %}</div></div>
+<div class="eis-head"><h1>Настройки подбора</h1></div>
 <nav class="eis-tabs"><a class="{% if tab == 'filters' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}">Фильтры</a><a class="{% if tab == 'monitor' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг ЕИС</a></nav>
 {% if tab == 'filters' %}
 <form id="eis-filter-form" method="post" class="content-stack">{% csrf_token %}
 <section class="panel">
-<div class="panel-header"><h2 class="panel-title">1. Первичный фильтр — ЕИС</h2></div>
+<div class="panel-header"><h2 class="panel-title">1. Первичный фильтр — ЕИС</h2><button class="button-success" type="submit">Сохранить настройки</button></div>
 <p class="eis-muted">Определяет область поиска в ЕИС. Документы и протоколы не входят в массовый поиск извещений.</p>
 <div class="settings-grid settings-grid--two eis-section"><div><div class="eis-field-label">Закон о закупках</div><div class="eis-choice"><input type="checkbox" checked disabled>44-ФЗ</div><div class="eis-choice"><input type="checkbox" disabled>223-ФЗ <small>после проверки</small></div></div><div class="form-group">{{ form.window_days.label_tag }}{{ form.window_days }}{{ form.window_days.errors }}<small>Регулярный сбор: каждый доступный час, автоматически.</small></div></div>
 <div class="eis-field-label eis-section">{{ form.methods.label }}</div><div class="eis-options">{% for option in form.methods %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.methods.errors }}
@@ -80,8 +80,6 @@
 .eis-disclosure { margin-top:24px; padding-top:18px; }
 @media(max-width:480px) { .eis-settings .panel-header { gap:12px; align-items:flex-start; } }
 
-.eis-header-actions { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
-.eis-header-actions .eis-muted { margin:0; }
 .eis-chart-legend { display:flex; gap:16px; flex-wrap:wrap; margin:12px 0 18px; font-size:13px; color:var(--ink-2); }
 .eis-chart-legend span { display:inline-flex; align-items:center; gap:7px; }
 .eis-key { display:inline-block; width:12px; height:12px; border-radius:3px; }
