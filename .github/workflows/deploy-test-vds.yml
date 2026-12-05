@@ -195,6 +195,9 @@ jobs:
           python manage.py audit_assistant_capabilities --coverage --base-ref "$base_ref" --strict
           python manage.py audit_assistant_capabilities --coverage --strict
 
+      - name: Validate TEST Compose configuration
+        run: docker compose -f deploy/vds/compose.test.yml config --no-env-resolution --quiet
+
       - name: Configure strict SSH
         shell: bash
         env:

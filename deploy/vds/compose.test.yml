@@ -49,37 +49,6 @@ services:
       retries: 3
       start_period: 30s
 
-
-  test-db:
-        condition: service_healthy
-
-  test-discovery-collector:
-    image: psadmin-test-test-web
-    env_file: ../../../psadmin-test.env
-    environment:
-      GOSPLAN_API_DISABLED: "1"
-      EIS_DIRECT_INTAKE: "1"
-      EAT_PULL_ENABLED: "0"
-      TENDER_DISCOVERY_ROLE: standalone
-      TENDER_DISCOVERY_FEED_DIR: /var/lib/psadmin-test-discovery
-      GOSPLAN_QUOTA_DIR: /var/lib/psadmin-shared-quota
-      GOSPLAN_RECEIPTS_DIR: /var/lib/psadmin-test-discovery
-      GOSPLAN_CLIENT_ID: test
-      GOSPLAN_REQUESTS_PER_MINUTE: ${PSADMIN_TEST_GOSPLAN_REQUESTS_PER_MINUTE:-9}
-      TENDER_DISCOVERY_ENRICH_AFTER_PULL: "0"
-      TENDER_AUTOPULL_ENABLED: "0"
-      TENDER_AUTOPULL_WEB_ENABLED: "0"
-      TENDER_DISCOVERY_INTERVAL_SECONDS: ${PSADMIN_TEST_DISCOVERY_INTERVAL_SECONDS:-300}
-    command: ["python", "manage.py", "collect_eis", "--watch"]
-    volumes:
-      - test_discovery:/var/lib/psadmin-test-discovery
-      - shared_quota:/var/lib/psadmin-shared-quota
-    restart: unless-stopped
-    # No fixed collector memory cap; the controller uses host resource headroom.
-    depends_on:
-      test-db:
-        condition: service_healthy
-
   test-db:
     image: postgres:16
     restart: unless-stopped
