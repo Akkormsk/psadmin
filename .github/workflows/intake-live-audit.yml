@@ -61,3 +61,5 @@ jobs:
           PY
           docker compose -f compose.test.yml ps test-discovery-collector
           REMOTE
+
+# Post-activation live audit
