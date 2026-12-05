@@ -1,0 +1,92 @@
+name: EAT TEST list comparison
+on:
+  push:
+    branches: [feature/tender-intake-manual]
+    paths: ['.github/workflows/eat-list-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eat-list-audit]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Compare official list endpoints read-only
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /home/deploy/psadmin-test/deploy/vds
+          docker compose -f compose.test.yml exec -T test-web python - <<'PY'
+          import os,json,io,zipfile
+          from urllib.request import urlopen,Request
+          from xml.etree import ElementTree as ET
+          from datetime import datetime,timedelta,timezone
+          from concurrent.futures import ThreadPoolExecutor
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from tender_selection import eat_api as e
+          def emit(k,v): print(k,json.dumps(v,default=str,ensure_ascii=False),flush=True)
+          def local(s): return s.rsplit("}",1)[-1]
+          emit("CONFIG",{"token":bool(os.getenv("EAT_API_TOKEN")),"system":bool(os.getenv("EAT_EXT_SYSTEM")),"pull_enabled":os.getenv("EAT_PULL_ENABLED")=="1"})
+          schema_fields={}
+          try:
+              with urlopen(Request("https://agregatoreat.ru/integration/ecom/reference/eat-objects",headers={"User-Agent":"PSADMIN"}),timeout=25) as resp: raw=resp.read()
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  schemas=[ET.fromstring(z.read(n)) for n in z.namelist() if n.lower().endswith(".xsd")]
+              types={n.get("name"):n for root in schemas for n in root if local(n.tag) in ("complexType","element") and n.get("name")}
+              def fields(node,seen=None):
+                  seen=set(seen or ())
+                  out=[]
+                  for n in node.iter():
+                      if n is node: continue
+                      if local(n.tag)=="element":out.append({k:n.get(k) for k in ("name","ref","type","minOccurs","maxOccurs") if n.get(k) is not None})
+                      if local(n.tag)=="extension":
+                          b=n.get("base","").split(":")[-1]
+                          if b in types and b not in seen:out.extend(fields(types[b],seen|{b}))
+                  return out
+              for name in ("requestOrderList","requestOrderListLite","requestOrdersListLitePublished","requestOrderNotification"):
+                  if name in types:
+                      node=types[name]; type_=node.get("type","").split(":")[-1]
+                      schema_fields[name]=fields(types.get(type_,node))
+              emit("SCHEMA",schema_fields)
+          except Exception as exc:emit("SCHEMA_ERROR",type(exc).__name__)
+          now=datetime.now(timezone.utc)
+          def audit(name):
+              try:
+                  fs=schema_fields.get(name,[])
+                  names={x.get("name",x.get("ref","")).split(":")[-1] for x in fs}
+                  dates=(now-timedelta(days=1),now+timedelta(days=1)) if name=="requestOrderListLite" and "dateFrom" in names else None
+                  result=e.request(name,dates=dates)
+                  orders=e._orders(result)
+                  rows={e._value(n,"regNumber"):n for n in orders if e._value(n,"regNumber")}
+                  fields=sorted({local(c.tag) for n in orders for c in n})
+                  paths=sorted({local(c.tag) for n in orders for c in n.iter()})
+                  future=sum(1 for n in rows.values() if (e._datetime(e._value(n,"startTime")) or now)<=now+timedelta(days=365) and (e._datetime(e._value(n,"startTime")) or now)>now)
+                  active=sum(1 for n in rows.values() if (e._datetime(e._value(n,"startTime")) or now)<=now and (e._datetime(e._value(n,"expireTime")) or now)>now)
+                  emit("LIST",{"method":name,"rows":len(orders),"unique":len(rows),"fields":fields,"nested_fields":paths,"future":future,"active":active,"dates_used":bool(dates)})
+                  return set(rows)
+              except Exception as exc:
+                  emit("LIST_ERROR",{"method":name,"error":str(exc) if isinstance(exc,e.EatError) else type(exc).__name__})
+                  return None
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              a=pool.submit(audit,"requestOrderList")
+              b=pool.submit(audit,"requestOrderListLite")
+              active,expanded=a.result(),b.result()
+          if active is not None and expanded is not None:
+              emit("COMPARE",{"active":len(active),"expanded":len(expanded),"common":len(active&expanded),"active_only":len(active-expanded),"expanded_only":len(expanded-active)})
+          PY
+          REMOTE
