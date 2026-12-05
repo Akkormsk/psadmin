@@ -71,10 +71,14 @@ filter_probe = """
 import json
 from tender_selection.models import FilterSettings
 cfg = FilterSettings.objects.filter(pk=1).first()
-if cfg is not None:
+if cfg is None:
+    print(json.dumps(dict(configured=False, laws=["fz44"])))
+else:
+    primary = getattr(cfg, "primary_filters", {}) or {}
     print(json.dumps(dict(
-        laws=cfg.laws,
-        primary_groups=sorted(key for key, value in cfg.primary_filters.items() if value),
+        configured=True,
+        laws=cfg.laws or ["fz44"],
+        primary_groups=sorted(key for key, value in primary.items() if value),
         has_include_words=bool(cfg.include_words),
         has_exclude_words=bool(cfg.exclude_words),
         region_count=len(cfg.regions),
