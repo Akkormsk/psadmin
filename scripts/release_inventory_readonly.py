@@ -36,6 +36,17 @@ with transaction.atomic():
    cfg=model.objects.values('enabled','controller').first()
    row['controller_state']={'enabled':cfg['enabled'],'activation_verified':cfg['controller'].get('activation_verified'),'authorized_sources':cfg['controller'].get('authorized_sources')} if cfg else None
   output['models'][label]=row
+ # A strict order match must include owner, number and saved totals across
+ # the application-label change. A mismatch needs review, not a guessed link.
+ order_model=next((m for m in apps.get_models() if m._meta.model_name=='order'
+   and m._meta.app_label in {'orders','tenders'} and m._meta.db_table in tables),None)
+ order_links={}
+ if order_model:
+  for order in order_model.objects.order_by('pk'):
+   signatures=list(order.estimates.order_by('owner__username','order_number','pk').values_list(
+     'owner__username','order_number','summary_snapshot'))
+   if signatures:order_links[order.pk]=digest(signatures)
+ output['order_link_identities']=order_links
  # Board links are inventoried separately from shop/tender records; identical IDs
  # in different databases don't establish that the linked record is the same.
  try:
@@ -54,9 +65,7 @@ with transaction.atomic():
     obj=getattr(card,subject)
     identity=None
     if subject=='tender':identity=digest((obj.law,obj.purchase_number))
-    if subject=='order':
-     identity=digest(list(obj.estimates.order_by('owner__username','order_number','pk').values_list(
-       'owner__username','order_number','summary_snapshot')))
+    if subject=='order':identity=order_links.get(obj.pk)
     cards.append(dict(id=card.pk,column=card.column_id,subject=subject,subject_id=obj.pk,identity=identity))
    output['board_dependencies'].append(dict(id=board.pk,owner=digest(board.created_by.username),
      columns=list(board.columns.order_by('position','pk').values_list('pk','position')),cards=cards))
