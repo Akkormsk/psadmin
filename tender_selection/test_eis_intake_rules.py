@@ -616,7 +616,12 @@ class ProviderQuotaIsolationTests(TransactionTestCase):
         d=cfg.controller["quota_rejections"]["eis"]
         self.assertEqual(d["scope"],"service")
         self.assertEqual(d["local_hour"],MINUTE_LIMIT)
-        self.assertGreater(EisRequestReceipt.objects.get(source="eis",kind="quota_block").at,timezone.now()+timedelta(minutes=59))
+        pace=cfg.controller["quota_recovery"]["eis"]
+        self.assertGreater(pace["interval"],0)
+        self.assertLess(pace["interval"],60)
+        self.assertFalse(EisRequestReceipt.objects.filter(source="eis",kind="quota_block").exists())
+        self.assertFalse(available(eis,timezone.now()))
+        self.assertFalse(available(eat,timezone.now()))
 
 
 class UniversalControllerIntegrationTests(TransactionTestCase):
@@ -667,3 +672,65 @@ class ProviderQuotaDiagnosticTests(SimpleTestCase):
         d=quota_diagnostic(raw,"13");self.assertEqual(d["scope"],"user");self.assertEqual(d["reported_limit"],90);self.assertEqual(d["window_seconds"],60)
         d=quota_diagnostic(b'<root><errorInfo><code>13</code><message>error</message></errorInfo></root>',"13")
         self.assertEqual(d["scope"],"unknown");self.assertIsNone(d["reported_limit"])
+
+
+class AdaptiveQuotaRecoveryTests(SimpleTestCase):
+    def test_feedback_derived_from_policy_and_real_latency(self):
+        from .intake_quota import rejected_recovery,accepted_recovery,recovery_wait
+        from .intake_registry import adapter_for
+        a=adapter_for("eis"); now=timezone.now()
+        first=rejected_recovery(a,now,{},now-timedelta(seconds=3))
+        self.assertEqual(first["baseline"],3)
+        self.assertEqual(first["interval"],6)
+        self.assertEqual(recovery_wait(now,first),6)
+        stale=rejected_recovery(a,now+timedelta(seconds=1),first,now-timedelta(seconds=1))
+        self.assertEqual(stale["interval"],6)
+        second=rejected_recovery(a,now+timedelta(seconds=9),first,now+timedelta(seconds=6))
+        self.assertEqual(second["interval"],9)
+        self.assertEqual(accepted_recovery(now,second,now),second)
+        later=now+timedelta(seconds=20)
+        recovered=accepted_recovery(later,second,later)
+        self.assertEqual(recovered["interval"],4.5)
+        self.assertEqual(accepted_recovery(later,recovered,later),recovered)
+        self.assertEqual(accepted_recovery(later+timedelta(seconds=5),recovered,later+timedelta(seconds=5)),{})
+
+class AdaptiveQuotaDatabaseTests(TransactionTestCase):
+    def test_shared_pacing_recovery_and_explicit_wait(self):
+        if connection.vendor!="postgresql":self.skipTest("PostgreSQL integration test")
+        from .intake_registry import adapter_for
+        from .intake_quota import reserve,block,available,success,SafeError
+        from .models import EisRequestReceipt
+        a=adapter_for("eis")
+        cfg=EisIntakeSettings.load();cfg.enabled=True;cfg.save()
+        sent=reserve(a,"primary_soap",timeout=0)
+        block(a,diagnostic={"code":"13","scope":"service","window_seconds":3600},attempt_at=sent)
+        cfg.refresh_from_db();first=cfg.controller["quota_recovery"]["eis"]
+        self.assertFalse(available(a,timezone.now()))
+        with self.assertRaises(SafeError):reserve(a,"secondary_soap",require_enabled=False,timeout=0)
+        success(a,sent)
+        cfg.refresh_from_db();self.assertEqual(cfg.controller["quota_recovery"]["eis"],first)
+        # Move only the test deadline into the past, no sleeps or real network.
+        cfg.controller["quota_recovery"]["eis"]["next_at"]=(timezone.now()-timedelta(seconds=1)).isoformat()
+        cfg.save(update_fields=["controller"])
+        probe=reserve(a,"secondary_soap",require_enabled=False,timeout=0)
+        with self.assertRaises(SafeError):reserve(a,"primary_soap",timeout=0)
+        success(a,probe)
+        cfg.refresh_from_db();self.assertEqual(cfg.controller["quota_recovery"]["eis"],{})
+        self.assertTrue(available(a,timezone.now()))
+        block(a,17,diagnostic={"code":"13","scope":"service"},attempt_at=probe)
+        self.assertTrue(EisRequestReceipt.objects.filter(source="eis",kind="quota_block",at__gt=timezone.now()).exists())
+        self.assertFalse(available(a,timezone.now()))
+    def test_legacy_only_known_synthetic_block_is_recalculated(self):
+        if connection.vendor!="postgresql":self.skipTest("PostgreSQL integration test")
+        from .intake_registry import adapter_for
+        from .intake_quota import recover_legacy
+        from .models import EisRequestReceipt
+        cfg=EisIntakeSettings.load();now=timezone.now();until=now+timedelta(hours=1)
+        cfg.controller={"quota_rejections":{"eis":{"code":"13","rejected_at":now.isoformat(),"blocked_until":until.isoformat()}}}
+        cfg.save(update_fields=["controller"])
+        EisRequestReceipt.objects.create(source="eis",kind="quota_block",at=until)
+        recover_legacy(adapter_for("eis"))
+        cfg.refresh_from_db()
+        self.assertTrue(cfg.controller["quota_rejections"]["eis"]["legacy_recalculated"])
+        self.assertFalse(EisRequestReceipt.objects.filter(source="eis",kind="quota_block").exists())
+        self.assertLess(cfg.controller["quota_recovery"]["eis"]["interval"],60)

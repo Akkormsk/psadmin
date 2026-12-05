@@ -155,7 +155,7 @@ def manifest_entries(info, tag, request_id):
 
 
 # Compatibility exports for existing callers and protocol tests.
-from .intake_quota import QUOTA_BLOCK, quota_wait as _quota_wait, reserve, block, point_priority, quota_cursor, quota_state
+from .intake_quota import QUOTA_BLOCK, quota_wait as _quota_wait, reserve, block, success, point_priority, quota_cursor, quota_state
 
 def quota_wait(now,events):
     return _quota_wait(now,events,((60,MINUTE_LIMIT),(3600,HOUR_LIMIT)))
@@ -164,9 +164,13 @@ def acquire(kind,*,require_enabled=True,timeout=None):
     from .intake_registry import adapter_for
     return reserve(adapter_for("eis"),kind,require_enabled=require_enabled,timeout=timeout)
 
-def block_quota(retry_after=None,*,diagnostic=None):
+def block_quota(retry_after=None,*,diagnostic=None,attempt_at=None):
     from .intake_registry import adapter_for
-    return block(adapter_for("eis"),retry_after,diagnostic=diagnostic)
+    return block(adapter_for("eis"),retry_after,diagnostic=diagnostic,attempt_at=attempt_at)
+
+def quota_success(attempt_at):
+    from .intake_registry import adapter_for
+    return success(adapter_for("eis"),attempt_at)
 
 def secondary_open(request, *, timeout, kind):
     # Point requests have priority within the same rolling budget and wait
@@ -175,12 +179,14 @@ def secondary_open(request, *, timeout, kind):
     if parsed.scheme!="https" or parsed.hostname!=HOST or parsed.username or parsed.password or parsed.port not in (None,443):
         raise SafeError("archive host not approved")
     started=time.monotonic()
-    acquire(kind,require_enabled=False,timeout=timeout)
+    attempt_at=acquire(kind,require_enabled=False,timeout=timeout)
     remaining=timeout-(time.monotonic()-started)
     if remaining<=0:
         raise SafeError("quota busy; request deferred")
     try:
-        return build_opener(NoRedirect()).open(request,timeout=remaining)
+        response=build_opener(NoRedirect()).open(request,timeout=remaining)
+        response._intake_attempt_at=attempt_at
+        return response
     except HTTPError as exc:
         if exc.code==429:
             block_quota(exc.headers.get("Retry-After"))
@@ -194,7 +200,7 @@ class Client:
         self.reserve=reserve
 
     def open(self, req, kind):
-        self.reserve(kind)
+        self.attempt_at=self.reserve(kind)
         try:
             return build_opener(NoRedirect()).open(req,timeout=TRANSPORT_TIMEOUT)
         except HTTPError as exc:
@@ -210,9 +216,12 @@ class Client:
               f'{payload}</w:{method}Request></s:Body></s:Envelope>').encode()
         with self.open(Request(ENDPOINT,data=body,headers={"Content-Type":"text/xml; charset=utf-8"}),"primary_soap") as response:
             raw=response.read()
+            retry_after=getattr(response,"headers",{}).get("Retry-After")
         info,error=decode_response(raw,method,request_id,original_uid)
         if error in ("13","34"):
-            block_quota(diagnostic=quota_diagnostic(raw,error,method=method,request_id=request_id))
+            block_quota(retry_after,diagnostic=quota_diagnostic(raw,error,method=method,request_id=request_id),attempt_at=getattr(self,"attempt_at",None))
+        elif error is None or error=="39":
+            quota_success(getattr(self,"attempt_at",None))
         return request_id,info,error
 
     def manifest(self, region, start, period, target):

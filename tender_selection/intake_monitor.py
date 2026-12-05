@@ -4,7 +4,7 @@ from django.core.cache import cache
 from django.db.models import Count,Q
 from .intake_registry import adapters,selected
 from .models import EisRequestReceipt
-from .intake_quota import QUOTA_BLOCK
+from .intake_quota import QUOTA_BLOCK,recovery_wait
 import json
 
 def source_card(adapter,config,scope,now):
@@ -34,6 +34,7 @@ def source_card(adapter,config,scope,now):
     warning=adapter.monitor_warning(controller) if hasattr(adapter,"monitor_warning") else ""
     if not adapter.policy.limits:
         warning=(warning+" " if warning else "")+"Лимит запросов не подтверждён; используется последовательное выполнение." if adapter.policy.serial_until_verified else warning
+    recovery=controller.get("quota_recovery",{}).get(key,{})
     if blocked:
         from django.utils import timezone
         scope_label={"service":"общая квота сервиса","user":"квота пользователя","unknown":"область квоты не уточнена"}.get(rejection.get("scope"),"область квоты не уточнена")
@@ -41,6 +42,10 @@ def source_card(adapter,config,scope,now):
         warning=f"Ограничение до {timezone.localtime(blocked):%d.%m %H:%M:%S}; {scope_label}."+(" "+warning if warning else "")
         if rejection.get("reported_limit") is not None:
             warning+=f" Лимит из ответа: {rejection['reported_limit']}."
+    elif recovery and enabled and not fault and selected(scope,key):
+        state="Адаптация к ограничению API"
+        scope_label={"service":"общая квота сервиса","user":"квота пользователя"}.get(rejection.get("scope"),"область квоты не уточнена")
+        warning=f"Интервал обращений: {recovery['interval']:.1f} с; ожидание до следующего слота: {recovery_wait(now,recovery):.1f} с; {scope_label}."+((" "+warning) if warning else "")
     return {"key":key,"label":adapter.label,"state":state,"description":adapter.status_description(scope),"metrics":metrics,
             "progress":{"label":"Задачи сбора","done":states.get("done",0),"total":sum(states.values()),"details":f'Ожидают: {states.get("pending",0)} · В работе: {states.get("running",0)} · Повтор: {states.get("retry",0)} · Ошибки: {states.get("blocked",0)}'},
             "last_run":last.get("finished_at"),"message":fault or runtime.get("message",""),"warning":warning}
