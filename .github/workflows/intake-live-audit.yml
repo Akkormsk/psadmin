@@ -54,6 +54,9 @@ jobs:
           emit("RECENT",list(EisCollectionCell.objects.filter(finished_at__gte=now-timedelta(minutes=5),state="done").values("source").annotate(n=Count("pk"),last=Max("finished_at"))))
           emit("LAST_SUCCESS",list(EisCollectionCell.objects.filter(state="done").values("source").annotate(last=Max("finished_at"))))
           emit("RECEIPTS",list(EisRequestReceipt.objects.filter(at__gt=now-timedelta(minutes=1),at__lte=now).values("source","kind").annotate(n=Count("pk"))))
+          from tender_selection.intake_runtime import resources,database_capacity
+          from tender_selection.intake_quota import available
+          emit("DIAGNOSTICS",{"resources":resources(),"db_slots":database_capacity(),"available":{a.key:available(a,now) for a in adapters()},"blocks":list(EisRequestReceipt.objects.filter(kind="quota_block",at__gt=now).values("source","at")),"errors":list(EisCollectionCell.objects.exclude(error="").values("source","error","state").annotate(n=Count("pk")).order_by("-n")[:10])})
           emit("INDEX",list(TenderHistory.objects.filter(eis_observed_at__isnull=False).values("source").annotate(total=Count("pk"),last=Max("eis_observed_at"),admitted=Count("pk",filter=Q(filter_snapshot__intake__admitted=True)),excluded=Count("pk",filter=Q(filtered_out=True)))))
           PY
           docker compose -f compose.test.yml ps test-discovery-collector
