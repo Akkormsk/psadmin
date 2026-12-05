@@ -15,10 +15,11 @@ def source_card(adapter,config,scope,now):
         active=EisRequestReceipt.objects.filter(source=key,at__gt=now-timedelta(hours=1),at__lte=now).exclude(kind=QUOTA_BLOCK)
         quota=active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gt=now-timedelta(minutes=1))))
         last=cells.filter(state="done").order_by("-finished_at").values("finished_at","stats").first() or {}
-        return states,quota,last
-    cache_key="intake:monitor:v3:"+key+":"+json.dumps({s.name:scope.get(s.name) for s in adapter.settings()},sort_keys=True)
+        blocked=EisRequestReceipt.objects.filter(source=key,kind=QUOTA_BLOCK,at__gt=now).order_by("-at").values_list("at",flat=True).first()
+        return states,quota,last,blocked
+    cache_key="intake:monitor:v4:"+key+":"+json.dumps({s.name:scope.get(s.name) for s in adapter.settings()},sort_keys=True)
     import hashlib
-    states,quota,last=cache.get_or_set(hashlib.sha256(cache_key.encode()).hexdigest(),read,timeout=5)
+    states,quota,last,blocked=cache.get_or_set(hashlib.sha256(cache_key.encode()).hexdigest(),read,timeout=5)
     controller=config.controller
     runtime=controller.get("providers",{}).get(key,{})
     limits=dict(adapter.policy.limits)
@@ -27,7 +28,6 @@ def source_card(adapter,config,scope,now):
              {"label":"Параллельных задач","value":runtime.get("in_flight",0)},
              {"label":"Память общего сборщика","value":runtime.get("rss_mb","—"),"suffix":" МБ" if runtime.get("rss_mb") is not None else ""}]
     fault=controller.get("source_faults",{}).get(key)
-    blocked=EisRequestReceipt.objects.filter(source=key,kind=QUOTA_BLOCK,at__gt=now).order_by("-at").values_list("at",flat=True).first()
     rejection=controller.get("quota_rejections",{}).get(key,{})
     enabled=config.enabled and adapter.authorized(controller)
     state="Не выбран" if not selected(scope,key) else ("Ошибка доступа" if fault else ("Сбор разрешён" if enabled else "Ожидает разрешения"))
