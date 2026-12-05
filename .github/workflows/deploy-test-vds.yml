@@ -330,17 +330,19 @@ jobs:
             echo "Previous TEST-only diagnostic collector stopped; evidence retained"
           fi
           ./twin.sh up </dev/null
-          docker compose -f compose.test.yml ps test-web test-discovery-collector
-          collector_id="$(docker compose -f compose.test.yml ps -q test-discovery-collector)"
-          test -n "$collector_id"
-          test "$(docker inspect -f '{{.State.Running}}' "$collector_id")" = true
-          test -z "$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.service=test-discovery-mirror)"
+          docker compose -f compose.test.yml ps test-web
+          for service in test-discovery-mirror test-discovery-collector test-intake-worker; do
+            test -z "$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter "label=com.docker.compose.service=$service")"
+          done
+          echo "No automatic workers in psadmin-test"
           # Focused, offline regressions. Django creates a separate test database;
           # these tests never call a paid AI provider.
           docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
             orders.test_orders \
             orders.test_pricing \
             tender_selection.test_calculation_summary \
+            tender_selection.test_discovery_cursor_migration \
+            tender_selection.test_background_collection_gate \
             tender_selection.test_product_workspace \
             tenders.test_product_financials \
             tenders.test_tender_economy \
@@ -394,6 +396,9 @@ jobs:
           assert os.getenv("TENDER_DISCOVERY_ROLE") == "standalone"
           assert os.getenv("GOSPLAN_API_DISABLED") == "1"
           assert os.getenv("EIS_DIRECT_INTAKE") == "1"
+          assert all(os.getenv(flag) == "0" for flag in (
+              "TENDER_DISCOVERY_BACKGROUND_ENABLED", "MODULBANK_AUTOSYNC_ENABLED", "OASIS_AUTOSYNC_ENABLED",
+          ))
           assert os.getenv("TENDER_AUTOPULL_ENABLED") == "0"
           assert os.getenv("TENDER_AUTOPULL_WEB_ENABLED") == "0"
           assert os.getenv("TENDER_DISCOVERY_ENRICH_AFTER_PULL") == "0"

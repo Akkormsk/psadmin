@@ -19,22 +19,30 @@ wait_healthy() {
   return 1
 }
 
+stop_automatic_workers() {
+  local service id ids
+  for service in test-discovery-mirror test-discovery-collector test-intake-worker; do
+    ids="$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter "label=com.docker.compose.service=$service")"
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      docker stop "$id"
+      docker rm "$id"
+    done <<< "$ids"
+  done
+}
+
 case "${1:-}" in
   up)
+    stop_automatic_workers
     twin build test-web
     twin up -d test-db
     twin run --rm -T test-web python manage.py migrate --noinput
-    # Retire only the old TEST mirror. Never remove other profiles or volumes.
-    mirror_id="$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.service=test-discovery-mirror)"
-    if [ -n "$mirror_id" ]; then
-      docker stop "$mirror_id"
-      docker rm "$mirror_id"
-    fi
     twin run --rm -T test-web python manage.py initialize_incoming_filter --apply
     twin up -d
     wait_healthy
     ;;
   refresh-db)
+    stop_automatic_workers
     twin stop test-web
     twin up -d --wait test-db
     twin exec -T test-db dropdb -U psadmin --if-exists psadmin

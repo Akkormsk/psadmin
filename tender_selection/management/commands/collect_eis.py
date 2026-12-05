@@ -14,6 +14,10 @@ class Command(BaseCommand):
         parser.add_argument("--disable-source",choices=[k for k,_ in source_choices()])
 
     def handle(self, *args, **options):
+        from tender_selection.scheduler import background_collection_enabled
+        if options["watch"] and not background_collection_enabled():
+            raise CommandError("Фоновый сбор в этом окружении выключен.")
+
         if not direct_mode():
             raise CommandError("Direct intake is only available in its designated environment.")
         cfg=EisIntakeSettings.load()

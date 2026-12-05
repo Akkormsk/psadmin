@@ -28,9 +28,15 @@ _SKIP_ARGV = {
 }
 
 
+def background_collection_enabled() -> bool:
+    # Legacy production installations retain their explicit scheduler setup.
+    return os.environ.get("TENDER_DISCOVERY_BACKGROUND_ENABLED", "1") == "1"
+
+
 def _web_autopull_enabled() -> bool:
     return (
-        os.environ.get("TENDER_AUTOPULL_ENABLED") == "1"
+        background_collection_enabled()
+        and os.environ.get("TENDER_AUTOPULL_ENABLED") == "1"
         and os.environ.get("TENDER_AUTOPULL_WEB_ENABLED") == "1"
     )
 
