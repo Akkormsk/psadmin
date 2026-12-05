@@ -6,6 +6,8 @@ umask 077
 
 expected_sha="${1:?Expected deployed TEST SHA required}"
 guard_script="${2:?Preservation check script required}"
+board_script="${3:-}"
+board_arg="${4:-}"
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]]
 [ -f "$guard_script" ]
 actual_sha="$(docker exec psadmin-test-test-web-1 cat /app/.twin-version | sed -n 's/^sha=//p')"
@@ -86,4 +88,15 @@ migrate
 migrate
 on_copy python /proof/guard.py compare /proof/baseline.json
 on_copy python manage.py check
+if [ -n "$board_arg" ]; then
+    execution_board="$(printf '%s' "$board_arg" | base64 -d)"
+    test_sha="$(docker exec psadmin-test-test-web-1 cat /app/.twin-version | sed -n 's/^sha=//p')"
+    [ "$test_sha" = "$expected_sha" ] || { echo "TEST changed during board rehearsal."; exit 2; }
+    cp -- "$board_script" "$work/boards.py"
+    docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 \
+        python - export < "$board_script" > "$work/boards.json"
+    on_copy python /proof/boards.py apply --snapshot /proof/boards.json --execution-board "$execution_board"
+    on_copy python /proof/boards.py apply --snapshot /proof/boards.json --execution-board "$execution_board"
+    on_copy python /proof/guard.py compare /proof/baseline.json
+fi
 echo "Rehearsed candidate SHA: $expected_sha"

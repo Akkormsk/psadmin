@@ -13,6 +13,10 @@ on:
         description: "Exact SHA already running on TEST; required for the isolated PROD-data rehearsal"
         type: string
         required: false
+      rehearsal_execution_board:
+        description: "Existing TEST execution board name, for rehearsal of both boards"
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -102,6 +106,7 @@ jobs:
       - name: Rehearse approved TEST image on private temporary copy
         env:
           EXPECTED_SHA: ${{ inputs.rehearsal_test_sha }}
+          EXECUTION_BOARD: ${{ inputs.rehearsal_execution_board }}
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
@@ -112,6 +117,7 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
-          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py |
+          board_arg="$(printf '%s' "$EXECUTION_BOARD" | base64 -w0)"
+          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py scripts/rehearse_release_boards.py |
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
-              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\""
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\" \"\$d/scripts/rehearse_release_boards.py\" '$board_arg'"
