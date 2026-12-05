@@ -1,0 +1,122 @@
+"""Read-only before/after check for a rehearsal or release database.
+
+Use the normal PostgreSQL DB_* connection variables. Keep the baseline inside
+the isolated environment. It contains columns, IDs and hashes, not row values.
+"""
+import argparse
+import hashlib
+import json
+import os
+from decimal import Decimal
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+
+FINANCIAL_APPS = ("calculator_", "cash_", "finance_", "payroll_")
+SAVED_CALCULATIONS = {
+    "tenders_order", "tenders_orderestimate", "tenders_orderline",
+    "tenders_tenderestimate", "tenders_tenderline", "tender_selection_discoverycursor",
+}
+
+
+def json_value(value):
+    if isinstance(value, Decimal):
+        # A different decimal scale doesn't change the saved monetary value.
+        fixed = format(value, "f")
+        return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
+    return str(value)
+
+
+def digest(row):
+    document = json.dumps(row, default=json_value, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(document.encode()).hexdigest()
+
+
+def compare(expected, current):
+    problems = []
+    for table, baseline in expected.items():
+        actual = current.get(table)
+        if actual is None:
+            problems.append(f"{table}: missing table or historical columns")
+            continue
+        original_rows = baseline["rows"]
+        actual_rows = actual["rows"]
+        missing = original_rows.keys() - actual_rows.keys()
+        changed = {pk for pk in original_rows.keys() & actual_rows.keys() if original_rows[pk] != actual_rows[pk]}
+        additional = actual_rows.keys() - original_rows.keys()
+        if missing or changed or additional:
+            problems.append(f"{table}: missing={len(missing)}, changed={len(changed)}, added={len(additional)}")
+    return problems
+
+
+def schema_columns(cursor):
+    cursor.execute("""
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+        ORDER BY table_name, ordinal_position
+    """)
+    tables = {}
+    for table, field in cursor.fetchall():
+        if table.startswith(FINANCIAL_APPS) or table in SAVED_CALCULATIONS:
+            tables.setdefault(table, []).append(field)
+    return tables
+
+
+def snapshot(connection, expected=None):
+    with connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        cursor.execute("SET LOCAL TIME ZONE 'UTC'")
+        cursor.execute("SELECT current_schema()")
+        schema = cursor.fetchone()[0]
+        tables = schema_columns(cursor)
+        projections = (
+            {table: values["columns"] for table, values in expected.items()} if expected is not None else tables
+        )
+        checks = {}
+        for table, fields in projections.items():
+            if "id" not in fields:
+                raise ValueError(f"{table}: explicit comparison for the primary key is required")
+            if not set(fields) <= set(tables.get(table, [])):
+                continue
+            statement = sql.SQL("SELECT {} FROM {}.{} ORDER BY id").format(
+                sql.SQL(", ").join(map(sql.Identifier, fields)),
+                sql.Identifier(schema),
+                sql.Identifier(table),
+            )
+            cursor.execute(statement)
+            id_index = fields.index("id")
+            checks[table] = {"columns": fields, "rows": {str(row[id_index]): digest(row) for row in cursor}}
+        return checks
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("snapshot", "compare"))
+    parser.add_argument("baseline", type=Path)
+    args = parser.parse_args()
+    expected = json.loads(args.baseline.read_text()) if args.mode == "compare" else None
+    with psycopg.connect(
+        host=os.environ["DB_HOST"], port=os.environ.get("DB_PORT", "5432"),
+        dbname=os.environ["DB_NAME"], user=os.environ["DB_USER"], password=os.environ.get("DB_PASSWORD", ""),
+        options="-c default_transaction_read_only=on",
+    ) as connection:
+        current = snapshot(connection, expected)
+    if not current:
+        raise SystemExit("No selected data tables found.")
+    if expected is None:
+        with os.fdopen(
+            os.open(args.baseline, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
+        ) as output:
+            json.dump(current, output, ensure_ascii=False)
+        print(f"Recorded {len(current)} tables.")
+        return
+    problems = compare(expected, current)
+    if problems:
+        raise SystemExit("\n".join(problems))
+    print(f"Matched {len(current)} tables and {sum(len(t['rows']) for t in current.values())} historical rows.")
+
+
+if __name__ == "__main__":
+    main()

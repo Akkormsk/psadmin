@@ -36,7 +36,34 @@ with transaction.atomic():
    cfg=model.objects.values('enabled','controller').first()
    row['controller_state']={'enabled':cfg['enabled'],'activation_verified':cfg['controller'].get('activation_verified'),'authorized_sources':cfg['controller'].get('authorized_sources')} if cfg else None
   output['models'][label]=row
- for key in ['MODULBANK_AUTOSYNC_ENABLED','OASIS_AUTOSYNC_ENABLED','EIS_NETPROBE_ON_START','TENDER_AUTOPULL_ENABLED','TENDER_AUTOPULL_WEB_ENABLED','EAT_PULL_ENABLED','EIS_DIRECT_INTAKE','GOSPLAN_API_DISABLED','TENDER_DISCOVERY_ROLE','CALCULATION_V2_AUTO_INTAKE_ENABLED','CALCULATION_V2_SOURCE_MEMORY_ENABLED']:
+ # Board links are inventoried separately from shop/tender records; identical IDs
+ # in different databases don't establish that the linked record is the same.
+ try:
+  board_model=apps.get_model('tenders','WorkBoard')
+  card_model=apps.get_model('tenders','WorkBoardCard')
+ except LookupError:
+  board_model=card_model=None
+ if board_model and board_model._meta.db_table in tables:
+  output['board_dependencies']=[]
+  has_order=any(f.name=='order' for f in card_model._meta.concrete_fields)
+  links=['tender','task']+(['order'] if has_order else [])
+  for board in board_model.objects.select_related('created_by').order_by('pk'):
+   cards=[]
+   for card in board.cards.select_related(*links).order_by('pk'):
+    subject=next(kind for kind in links if getattr(card,kind+'_id'))
+    obj=getattr(card,subject)
+    identity=None
+    if subject=='tender':identity=digest((obj.law,obj.purchase_number))
+    if subject=='order':
+     identity=digest(list(obj.estimates.order_by('owner__username','order_number','pk').values_list(
+       'owner__username','order_number','summary_snapshot')))
+    cards.append(dict(id=card.pk,column=card.column_id,subject=subject,subject_id=obj.pk,identity=identity))
+   output['board_dependencies'].append(dict(id=board.pk,owner=digest(board.created_by.username),
+     columns=list(board.columns.order_by('position','pk').values_list('pk','position')),cards=cards))
+ tender=apps.get_model('tender_selection','Tender')
+ output['won_tender_links']=[dict(id=obj.pk,state=obj.status,archived=obj.archived_at is not None,
+   identity=digest((obj.law,obj.purchase_number))) for obj in tender.objects.filter(outcome_status=tender.OUTCOME_WON).order_by('pk')]
+ for key in ['MODULBANK_AUTOSYNC_ENABLED','OASIS_AUTOSYNC_ENABLED','EIS_NETPROBE_ON_START','TENDER_AUTOPULL_ENABLED','TENDER_AUTOPULL_WEB_ENABLED','TENDER_DISCOVERY_BACKGROUND_ENABLED','EAT_PULL_ENABLED','EIS_DIRECT_INTAKE','GOSPLAN_API_DISABLED','TENDER_DISCOVERY_ROLE','CALCULATION_V2_AUTO_INTAKE_ENABLED','CALCULATION_V2_SOURCE_MEMORY_ENABLED']:
   output['flags'][key]={'env':os.environ.get(key),'setting':getattr(settings,key,None)}
  for filename in ['/app/.twin-version','/app/.release-sha']:
   p=Path(filename)
