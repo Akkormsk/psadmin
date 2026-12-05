@@ -16,6 +16,8 @@ with transaction.atomic():
   label=model._meta.label
   row={'table':model._meta.db_table,'count':model.objects.count(),'fields':[f.name for f in model._meta.concrete_fields]}
   money=[f for f in model._meta.concrete_fields if f.get_internal_type()=='DecimalField']
+  if model._meta.app_label in {'calculator','finance','cash','payroll'} or model._meta.model_name in {'order','orderestimate','orderline','tenderestimate','tenderline'}:
+   row['row_fingerprints']={str(r['id']):digest(r) for r in model.objects.order_by('pk').values().iterator()}
   if money:
    row['money_fingerprints']={f.name:digest(model.objects.aggregate(total=Sum(f.name))) for f in money}
   relations={}
@@ -27,6 +29,9 @@ with transaction.atomic():
    for f in model._meta.concrete_fields:
     if f.name in {'status','source','outcome_status'}:
      row[f.name+'_counts']=list(model.objects.values(f.name).annotate(count=Count('pk')).order_by(f.name))
+  if model._meta.model_name=='eisintakesettings':
+   cfg=model.objects.values('enabled','controller').first()
+   row['controller_state']={'enabled':cfg['enabled'],'activation_verified':cfg['controller'].get('activation_verified'),'authorized_sources':cfg['controller'].get('authorized_sources')} if cfg else None
   output['models'][label]=row
  for key in ['TENDER_AUTOPULL_ENABLED','TENDER_AUTOPULL_WEB_ENABLED','EAT_PULL_ENABLED','EIS_DIRECT_INTAKE','GOSPLAN_API_DISABLED','TENDER_DISCOVERY_ROLE','CALCULATION_V2_AUTO_INTAKE_ENABLED','CALCULATION_V2_SOURCE_MEMORY_ENABLED']:
   output['flags'][key]={'env':os.environ.get(key),'setting':getattr(settings,key,None)}

@@ -63,3 +63,9 @@ jobs:
               except OSError:
                   pass
           PY
+
+      - name: Read running service identities without environment or secrets
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+        run: |
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'docker ps --format "{{.Names}} {{.Status}} {{.Image}}"'
