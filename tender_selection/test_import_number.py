@@ -94,6 +94,11 @@ class ImportByNumberTests(TestCase):
         with patch.dict(os.environ, {"PSADMIN_MANUAL_SYNC_UI": "1"}), patch("tender_selection.views.pull_tenders_now") as pull:
             page = self.client.get(url)
             self.assertContains(page, "data-manual-sync")
+            # The shared .ts-menu summary supplies the disclosure chevron.
+            import re
+            summary = re.search(r'<details class="ts-menu ts-sync-menu"[^>]*>\s*<summary>(.*?)</summary>', page.content.decode(), re.S)
+            self.assertIsNotNone(summary)
+            self.assertEqual(summary.group(1).count("<svg"), 1)
             self.assertContains(page, "За последние сутки")
             self.assertContains(page, "За последние 3 дня")
             self.assertContains(page, "За последнюю неделю")
