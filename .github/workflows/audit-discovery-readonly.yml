@@ -7,7 +7,7 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory, rehearsal]
+        options: [discovery, inventory, rehearsal, cutover]
         default: discovery
       rehearsal_test_sha:
         description: "Exact SHA already running on TEST; required for the isolated PROD-data rehearsal"
@@ -21,7 +21,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: inputs.audit_scope != 'rehearsal'
+    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -121,3 +121,23 @@ jobs:
           tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py scripts/rehearse_release_boards.py |
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
               "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\" \"\$d/scripts/rehearse_release_boards.py\" '$board_arg'"
+
+
+  cutover:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'cutover'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect mounts, backups and source credential presence without printing credentials
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" python3 - < scripts/audit_release_cutover.py
