@@ -66,3 +66,22 @@ schedule = subprocess.run(["crontab", "-l"], check=False, capture_output=True, t
 for name in ("backup.sh", "autopull_tick", "collect_price_stats", "collect_eis", "collect_discovery"):
     print("Scheduled", name, sum(name in line for line in schedule.stdout.splitlines()
                                  if line.strip() and not line.lstrip().startswith("#")))
+
+filter_probe = """
+import json
+from tender_selection.models import FilterSettings
+cfg = FilterSettings.objects.filter(pk=1).first()
+if cfg is not None:
+    print(json.dumps(dict(
+        laws=cfg.laws,
+        primary_groups=sorted(key for key, value in cfg.primary_filters.items() if value),
+        has_include_words=bool(cfg.include_words),
+        has_exclude_words=bool(cfg.exclude_words),
+        region_count=len(cfg.regions),
+        okpd2_count=len(cfg.okpd2_codes),
+        window_days=cfg.window_days,
+    )))
+"""
+result = docker("exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
+                "psadmin-web-1", "python", "manage.py", "shell", "--no-imports", "-c", filter_probe)
+print("PROD filter shape:", result.strip().splitlines()[-1])
