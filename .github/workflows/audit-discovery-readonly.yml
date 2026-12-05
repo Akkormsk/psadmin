@@ -69,3 +69,18 @@ jobs:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
         run: |
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'docker ps --format "{{.Names}} {{.Status}} {{.Image}}"'
+
+      - name: Read background flags of known web services only
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+        run: |
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" python3 - <<'PYFLAGS'
+          import subprocess,json
+          keys={'MODULBANK_AUTOSYNC_ENABLED','OASIS_AUTOSYNC_ENABLED','EIS_NETPROBE_ON_START','TENDER_AUTOPULL_ENABLED','TENDER_AUTOPULL_WEB_ENABLED','EIS_DIRECT_INTAKE','EAT_PULL_ENABLED'}
+          for name in ['psadmin-web-1','psadmin-test-test-web-1','psadmin-v2-test-web-1']:
+              r=subprocess.run(['docker','inspect',name],capture_output=True,text=True)
+              if r.returncode:continue
+              obj=json.loads(r.stdout)[0]
+              flags=dict(v.split('=',1) for v in obj['Config'].get('Env',[]) if v.split('=',1)[0] in keys)
+              print(json.dumps({'service':name,'background_flags':flags}))
+          PYFLAGS

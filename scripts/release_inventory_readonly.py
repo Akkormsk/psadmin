@@ -36,7 +36,7 @@ with transaction.atomic():
    cfg=model.objects.values('enabled','controller').first()
    row['controller_state']={'enabled':cfg['enabled'],'activation_verified':cfg['controller'].get('activation_verified'),'authorized_sources':cfg['controller'].get('authorized_sources')} if cfg else None
   output['models'][label]=row
- for key in ['TENDER_AUTOPULL_ENABLED','TENDER_AUTOPULL_WEB_ENABLED','EAT_PULL_ENABLED','EIS_DIRECT_INTAKE','GOSPLAN_API_DISABLED','TENDER_DISCOVERY_ROLE','CALCULATION_V2_AUTO_INTAKE_ENABLED','CALCULATION_V2_SOURCE_MEMORY_ENABLED']:
+ for key in ['MODULBANK_AUTOSYNC_ENABLED','OASIS_AUTOSYNC_ENABLED','EIS_NETPROBE_ON_START','TENDER_AUTOPULL_ENABLED','TENDER_AUTOPULL_WEB_ENABLED','EAT_PULL_ENABLED','EIS_DIRECT_INTAKE','GOSPLAN_API_DISABLED','TENDER_DISCOVERY_ROLE','CALCULATION_V2_AUTO_INTAKE_ENABLED','CALCULATION_V2_SOURCE_MEMORY_ENABLED']:
   output['flags'][key]={'env':os.environ.get(key),'setting':getattr(settings,key,None)}
  for filename in ['/app/.twin-version','/app/.release-sha']:
   p=Path(filename)
