@@ -66,10 +66,14 @@ body.has-account-bar:not(.workspace-embedded) .order-page.container { padding-to
 .order-profit dd { font-size: 1.125rem; }
 .order-page .order-positive { color: var(--positive-ink); }
 .order-page .order-negative { color: var(--negative-ink); }
-.order-saved-table { min-width: 33rem; }
-.order-saved-name-col { width: 48%; }
-.order-saved-money-col { width: 20%; }
-.order-saved-action-col { width: 12%; }
+.order-saved-table { min-width: 40rem; }
+.order-saved-name-col { width: 36%; }
+.order-saved-money-col { width: 18%; }
+.order-saved-status-col { width: 18%; }
+.order-saved-action-col { width: 10%; }
+.order-status { display: inline-flex; align-items: center; gap: .4rem; font-size: .8125rem; color: var(--ink-2); white-space: nowrap; }
+.order-status::before { content: ""; width: .45rem; height: .45rem; flex: none; border-radius: 50%; background: currentColor; }
+.order-status--active { color: var(--positive-ink); }
 .order-saved-table :is(th, td) { padding: .55rem .75rem; }
 .order-saved-table .order-current { background: var(--tint-neutral); }
 .order-saved-link { text-decoration: none; font-weight: 550; color: var(--ink); overflow-wrap: anywhere; }
@@ -88,9 +92,9 @@ body.has-account-bar:not(.workspace-embedded) .order-page.container { padding-to
   .order-pricing .order-comment { margin-top: .1rem; }
   .order-page .order-details { grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr); }
   .order-actions { grid-column: 1 / -1; }
-  .order-saved-table { min-width: 33rem; }
-  .order-saved-name-col { width: 42%; }
-  .order-saved-action-col { width: 18%; }
+  .order-saved-table { min-width: 40rem; }
+  .order-saved-name-col { width: 32%; }
+  .order-saved-action-col { width: 14%; }
 }
 @media (max-width: 30rem) {
   .order-page .order-details, .order-settings { grid-template-columns: minmax(0, 1fr); }

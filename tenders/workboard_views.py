@@ -10,10 +10,11 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from tender_selection.models import Tender
+from orders.models import OrderPreferences
 
 from .models import WorkBoard, WorkBoardCard, WorkBoardColumn
 from .workboards import (add_column, create_board, create_task_card, create_tender_card, move_card,
-                         task_progress, edit_task_work, create_task_from_plan, delete_card, visible_boards)
+                         task_progress, edit_task_work, create_task_from_plan, delete_card, visible_boards, set_default_order_board)
 
 
 def _board_for_user(user, board_id):
@@ -76,6 +77,7 @@ def workboard_list(request):
         "nav_counts": nav_counts,
         "boards": boards,
         "selected_board": selected,
+        "default_order_board_id": OrderPreferences.objects.filter(user=request.user).values_list("default_board_id", flat=True).first(),
         "columns": columns,
     })
 
@@ -88,6 +90,17 @@ def workboard_create(request):
     except ValidationError as error:
         messages.error(request, _error_text(error))
         return redirect("workboard_list")
+    return _board_redirect(board)
+
+
+@login_required
+@require_POST
+def workboard_order_default(request, board_id):
+    board = _board_for_user(request.user, board_id)
+    try:
+        set_default_order_board(request.user, board)
+    except ValidationError as error:
+        messages.error(request, _error_text(error))
     return _board_redirect(board)
 
 

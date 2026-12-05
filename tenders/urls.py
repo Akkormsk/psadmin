@@ -7,6 +7,7 @@ from . import assistant_ui, views, workboard_views
 urlpatterns = [
     path("boards/", workboard_views.workboard_list, name="workboard_list"),
     path("boards/create/", workboard_views.workboard_create, name="workboard_create"),
+    path("boards/<int:board_id>/order-default/", workboard_views.workboard_order_default, name="workboard_order_default"),
     path("boards/<int:board_id>/columns/create/", workboard_views.workboard_column_create, name="workboard_column_create"),
     path("boards/<int:board_id>/tasks/create/", workboard_views.workboard_task_create, name="workboard_task_create"),
     path("boards/tenders/<int:tender_id>/add/", workboard_views.workboard_tender_add, name="workboard_tender_add"),

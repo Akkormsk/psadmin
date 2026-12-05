@@ -89,9 +89,51 @@ def visible_boards(user):
 
 
 @transaction.atomic
+def set_default_order_board(user, board):
+    """Set only the current user's order destination; never move existing cards."""
+    from django.core.exceptions import PermissionDenied
+    from orders.models import OrderPreferences
+
+    if not visible_boards(user).filter(pk=board.pk).exists():
+        raise PermissionDenied
+    if not board.columns.filter(kind=WorkBoardColumn.Kind.QUEUE).exists():
+        raise ValidationError("На доске должна быть колонка очереди.")
+    preferences, _ = OrderPreferences.objects.get_or_create(user=user)
+    preferences = OrderPreferences.objects.select_for_update().get(pk=preferences.pk)
+    preferences.default_board = board
+    preferences.save(update_fields=["default_board"])
+
+
+def _order_destination(owner):
+    from orders.models import OrderPreferences
+
+    # Called inside the transfer transaction. The unique preference row
+    # serializes simultaneous first transfers for different orders of one owner.
+    preferences, _ = OrderPreferences.objects.get_or_create(user=owner)
+    preferences = OrderPreferences.objects.select_for_update().get(pk=preferences.pk)
+    if preferences.default_board_id:
+        preferred = visible_boards(owner).filter(pk=preferences.default_board_id).first()
+        if preferred is not None:
+            return preferred
+    # Reuse an existing dedicated board, never an arbitrary task/tender board.
+    board = (
+        WorkBoard.objects.filter(created_by=owner, name="Заказы",
+                                 columns__kind=WorkBoardColumn.Kind.QUEUE)
+        .exclude(cards__task__isnull=False)
+        .exclude(cards__tender__isnull=False)
+        .order_by("pk").first()
+    )
+    if board is None:
+        board = create_board(owner, "Заказы")
+    preferences.default_board = board
+    preferences.save(update_fields=["default_board"])
+    return board
+
+
+@transaction.atomic
 def send_order_to_board(estimate, actor):
     from django.core.exceptions import PermissionDenied
-    from orders.models import Order, OrderPreferences
+    from orders.models import Order
 
     if not actor.is_superuser and estimate.owner_id != actor.pk:
         raise PermissionDenied
@@ -102,16 +144,14 @@ def send_order_to_board(estimate, actor):
         if not boards.filter(pk=existing.board_id).exists():
             raise PermissionDenied
         return existing
-    preferred = OrderPreferences.objects.filter(user=actor).values_list("default_board_id", flat=True).first()
-    board = (boards.filter(pk=preferred).first() if preferred else None) or boards.first()
-    if board is None:
-        raise ValidationError("Создайте доску, чтобы передать заказ в работу.")
-    column = board.columns.select_for_update().order_by("position", "pk").first()
-    if column is None:
-        raise ValidationError("Добавьте колонку на выбранную доску.")
     lines = list(estimate.lines.all())
     if not lines:
         raise ValidationError("Добавьте товары, чтобы передать заказ в работу.")
+    # Use the order owner's preferences even when an administrator sends it.
+    board = _order_destination(estimate.owner)
+    column = board.columns.select_for_update().filter(kind=WorkBoardColumn.Kind.QUEUE).first()
+    if column is None:
+        raise ValidationError("На выбранной доске нет колонки очереди.")
     last = order.commercial_items.aggregate(value=Max("position"))["value"]
     start = 0 if last is None else last + 1
     for position, line in enumerate(lines, start=start):

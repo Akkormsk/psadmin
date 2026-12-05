@@ -18,3 +18,8 @@ for source in ("orders.actions.save_order", "orders.actions.duplicate_order", "o
     register_capability_exclusion(
         source, "The owner deferred assistant order writes. The explicit order page remains the only editor.",
     )
+
+register_capability_exclusion(
+    "tenders.workboards.set_default_order_board",
+    "Personal order destination setting; changed explicitly by the signed-in user on the board page.",
+)

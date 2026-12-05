@@ -53,6 +53,7 @@ def _saved_row(item):
     profit = _amount(summary.get("profit"))
     return {
         "item": item,
+        "in_work": bool(item.order_id and getattr(item.order, "workboard_card", None)),
         "sale": _format_amount(summary.get("sale_total")),
         "profit": _format_amount(summary.get("profit")),
         "profit_sign": "positive" if profit is not None and profit > 0 else
@@ -63,7 +64,7 @@ def _saved_row(item):
 @login_required
 @require_safe
 def page(request, pk=None):
-    saved = visible_estimates(request.user).select_related("order")
+    saved = visible_estimates(request.user).select_related("order__workboard_card__board")
     estimate = get_object_or_404(saved, pk=pk) if pk is not None else None
     if estimate:
         lines = [stored_line(estimate, line) for line in estimate.lines.all()]

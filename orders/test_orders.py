@@ -12,7 +12,7 @@ from tender_selection.models import Tender
 from tenders.assistant_read import ReadPlanError, execute
 from tenders.assistant_tools import available_resources, available_tools
 from tenders.models import Task, TenderEstimate, TenderLine, WorkBoardCard
-from tenders.workboards import create_board
+from tenders.workboards import create_board, create_task_card
 
 from .models import Order, OrderEstimate, OrderLine, OrderPreferences
 
@@ -189,10 +189,58 @@ class OrderWorkflowTests(TestCase):
         self.assertEqual(saved.original_calculation["lines"][0]["id"], line.pk)
         self.assertEqual(Decimal(saved.original_calculation["lines"][0]["nmck_unit"]), Decimal("100"))
 
+    def test_order_status_and_dedicated_default_board(self):
+        development = create_board(self.owner, "А Разработка")
+        task = create_task_card(development, name="Отдельная задача")
+        self.assertEqual(self.post(self.payload()).status_code, 200)
+        saved = OrderEstimate.objects.get()
+        response = self.client.get(reverse("orders:detail", args=[saved.pk]))
+        self.assertFalse(response.context["saved_rows"][0]["in_work"])
+        self.assertContains(response, "Черновик")
+        self.assertContains(response, 'name="to_board"')
+        payload = response.context["initial"] | {"name": saved.name, "send_to_board": True}
+        self.assertEqual(self.post(payload, saved.pk).status_code, 200)
+        card = WorkBoardCard.objects.get(order_id=saved.order_id)
+        self.assertEqual(card.board.name, "Заказы")
+        self.assertEqual(card.board.created_by, self.owner)
+        self.assertEqual(card.column.kind, "queue")
+        self.assertEqual(OrderPreferences.objects.get(user=self.owner).default_board, card.board)
+        self.assertEqual(list(development.cards.values_list("pk", flat=True)), [task.pk])
+        response = self.client.get(reverse("orders:detail", args=[saved.pk]))
+        self.assertTrue(response.context["saved_rows"][0]["in_work"])
+        self.assertContains(response, "В работе")
+        self.assertContains(response, reverse("workboard_task_detail", args=[card.pk]))
+        self.assertNotContains(response, 'name="to_board"')
+        # A second order reuses the same default.
+        self.assertEqual(self.post(self.payload() | {"send_to_board": True}).status_code, 200)
+        self.assertEqual(card.board.cards.count(), 2)
+        # Removing the linked card returns the display status to draft.
+        self.client.post(reverse("workboard_card_delete", args=[card.pk]))
+        response = self.client.get(reverse("orders:detail", args=[saved.pk]))
+        self.assertFalse(next(row for row in response.context["saved_rows"] if row["item"].pk == saved.pk)["in_work"])
+        self.assertContains(response, 'name="to_board"')
+
+    def test_default_board_can_be_selected_and_admin_transfer_uses_owner(self):
+        board = create_board(self.owner, "Смешанная")
+        other = create_board(self.admin, "Чужая доска")
+        self.assertEqual(self.client.post(reverse("workboard_order_default", args=[other.pk])).status_code, 403)
+        self.assertFalse(OrderPreferences.objects.exists())
+        self.assertEqual(self.client.post(reverse("workboard_order_default", args=[board.pk])).status_code, 302)
+        self.assertEqual(OrderPreferences.objects.get(user=self.owner).default_board, board)
+        self.assertEqual(self.post(self.payload()).status_code, 200)
+        saved = OrderEstimate.objects.get()
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("orders:detail", args=[saved.pk]))
+        payload = response.context["initial"] | {"name": saved.name, "send_to_board": True}
+        self.assertEqual(self.post(payload, saved.pk).status_code, 200)
+        self.assertEqual(WorkBoardCard.objects.get(order_id=saved.order_id).board, board)
+        self.assertFalse(other.cards.exists())
+
     def test_board_command_is_atomic_and_routes_link_to_order_items(self):
         data = self.payload() | {"send_to_board": True}
-        self.assertEqual(self.post(data).status_code, 400)
+        self.assertEqual(self.post(data | {"lines": []}).status_code, 400)
         self.assertFalse(OrderEstimate.objects.exists())
+        self.assertFalse(OrderPreferences.objects.exists())
         fallback = create_board(self.owner, "Альтернативная")
         preferred = create_board(self.owner, "Доска заказов")
         create_board(self.admin, "А закрытая")
