@@ -421,7 +421,7 @@ jobs:
                   req.user=owner
                   response=filter_settings(req)
                   assert response.status_code==200
-                  assert "Мониторинг ЕИС".encode() in response.content
+                  assert "Мониторинг".encode() in response.content and "ЕАТ".encode() in response.content
               print("TEST settings and monitor rendered; authorization and persisted collection state checked")
           from tenders.models import TenderComputeJob
           from tenders.calculation_v2_pipeline import GatewayDocumentEnricher

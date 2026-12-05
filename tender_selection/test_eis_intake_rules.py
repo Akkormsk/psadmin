@@ -611,3 +611,59 @@ class ProviderQuotaIsolationTests(TransactionTestCase):
         block(eat,60)
         self.assertFalse(available(eat,timezone.now()))
         self.assertFalse(EisRequestReceipt.objects.filter(source="eis",kind="quota_block").exists())
+        block(eis,diagnostic={"scope":"service","code":"13","reported_limit":4000000,"window_seconds":3600})
+        cfg.refresh_from_db()
+        d=cfg.controller["quota_rejections"]["eis"]
+        self.assertEqual(d["scope"],"service")
+        self.assertEqual(d["local_hour"],MINUTE_LIMIT)
+        self.assertGreater(EisRequestReceipt.objects.get(source="eis",kind="quota_block").at,timezone.now()+timedelta(minutes=59))
+
+
+class UniversalControllerIntegrationTests(TransactionTestCase):
+    def test_one_controller_dispatches_both_real_adapter_types(self):
+        if connection.vendor!="postgresql":self.skipTest("PostgreSQL integration test")
+        from xml.etree import ElementTree as ET
+        from .models import EisCollectionCell,EisRequestReceipt,TenderHistory
+        from .intake_controller import run
+        from .intake_registry import adapter_for
+        from .eis_intake_controller import eligible_hour
+        from .eis_intake_transport import Client
+        from .intake_adapters import eis,eat
+        import os
+        now=timezone.now()
+        cfg=EisIntakeSettings.load();cfg.enabled=True;cfg.started_at=now
+        cfg.scope={**cfg.scope,"sources":["eis","eat"],"methods":["epNotificationEF2020"],"regions":["77"]}
+        cfg.controller={"authorized_sources":{"eat":True},"index_repair_version":2};cfg.save()
+        EisCollectionCell.objects.create(source="eis",window_start=eligible_hour(now),period="hour",region="77",document_type="epNotificationEF2020")
+        snapshot=ET.fromstring(f"""<responseProcessingResult><ProcessingState>complete</ProcessingState><orderNotificationList><orders><regNumber>100000000000000001</regNumber><regName>Тестовая сессия</regName><contractSum>100</contractSum><expireTime>{(now+timedelta(days=1)).isoformat()}</expireTime><specifications><item><fullName>Блокнот</fullName></item></specifications></orders></orderNotificationList></responseProcessingResult>""")
+        def manifest(client,*args):
+            client.reserve("primary_soap")
+            return "test",{}
+        def send(path,body,token,*,reserve=None,**kwargs):
+            reserve()
+            return ET.Element("responseConfirmation") if path=="order/requestOrderList" else snapshot
+        pressure={"memory_used":100*1024**2,"headroom":400*1024**2,"rss_mb":100,"cpu_busy":False,"disk_free":1024**3}
+        with patch.dict(os.environ,{"EAT_API_TOKEN":"offline","EAT_EXT_SYSTEM":"offline","EIS_TOKEN":"offline"}),patch.object(eis.Adapter,"prepare",return_value=[{"code":"77","name":"Test"}]),patch.object(eis.Adapter,"plan",return_value="prepared"),patch.object(Client,"manifest",manifest),patch("tender_selection.eat_api._send",side_effect=send),patch("tender_selection.intake_controller.resources",return_value=pressure),patch("tender_selection.intake_runtime.resources",return_value=pressure):
+            run(watch=False)
+        self.assertEqual(EisCollectionCell.objects.filter(source="eis",state="done").count(),1)
+        self.assertEqual(EisCollectionCell.objects.filter(source="eat",state="done").count(),1)
+        self.assertEqual(TenderHistory.objects.filter(source="eat").count(),1)
+        self.assertEqual(EisRequestReceipt.objects.filter(source="eis",kind="primary_soap").count(),1)
+        self.assertEqual(EisRequestReceipt.objects.filter(source="eat",kind="primary_soap").count(),2)
+        cfg.refresh_from_db()
+        self.assertEqual(set(cfg.controller["providers"]),{"eis","eat"})
+
+
+class ProviderQuotaDiagnosticTests(SimpleTestCase):
+    def test_global_quota_not_misinterpreted_as_user_limit(self):
+        from .eis_intake_transport import quota_diagnostic
+        raw='<root><errorInfo><code>13</code><message>Превышено количество допустимых запросов к сервису (от всех пользователей). Для данного сервиса количество запросов в час ограничено значением: 4,000,000. SECRET</message></errorInfo></root>'.encode()
+        d=quota_diagnostic(raw,"13",method="getDocsByOrgRegion",request_id="29ad3798-7dee-463b-a6fe-22c8ff435e94")
+        self.assertEqual(d["scope"],"service");self.assertEqual(d["reported_limit"],4000000);self.assertEqual(d["window_seconds"],3600)
+        self.assertNotIn("SECRET",str(d))
+    def test_user_limit_and_unknown(self):
+        from .eis_intake_transport import quota_diagnostic
+        raw='<root><errorInfo><code>13</code><message>Для данного пользователя число запросов в минуту ограничено значением: 90</message></errorInfo></root>'.encode()
+        d=quota_diagnostic(raw,"13");self.assertEqual(d["scope"],"user");self.assertEqual(d["reported_limit"],90);self.assertEqual(d["window_seconds"],60)
+        d=quota_diagnostic(b'<root><errorInfo><code>13</code><message>error</message></errorInfo></root>',"13")
+        self.assertEqual(d["scope"],"unknown");self.assertIsNone(d["reported_limit"])
