@@ -338,6 +338,9 @@ jobs:
           # Focused, offline regressions. Django creates a separate test database;
           # these tests never call a paid AI provider.
           docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
+            orders.test_orders \
+            orders.test_pricing \
+            tender_selection.test_calculation_summary \
             tender_selection.test_product_workspace \
             tenders.test_product_financials \
             tenders.test_tender_economy \

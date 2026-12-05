@@ -62,6 +62,7 @@
     {% if product_finance_totals %}<div class="ts-products-total"><strong>Итого</strong>{% include "tender_selection/_product_financials.html" with finance=product_finance_totals finance_key="total" finance_view="total" %}</div>{% endif %}
     {% include "tender_selection/_finance_note.html" %}
     {% endif %}
+    {% include "tender_selection/_saved_product_prices.html" %}
     {% if display_items or product_calculation %}{% include "tender_selection/_tender_economy.html" %}{% endif %}
     {% if display_source_financials %}<section class="ts-derived-note"><strong>Стоимость исходных позиций по извещению</strong><p>Указаны исходные количества и суммы. Стоимость изменённого состава рассчитывается отдельно.</p><div class="table-wrapper"><table class="table"><thead><tr><th>Позиция</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>{% for source in display_source_financials %}<tr><td>{{ source.name }}</td><td>{{ source.quantity|floatformat:"-2" }} {{ source.unit }}</td><td>{% if source.price is not None %}{{ source.price|rub_precise }}{% else %}—{% endif %}</td><td>{% if source.sum is not None %}{{ source.sum|rub_precise }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
 

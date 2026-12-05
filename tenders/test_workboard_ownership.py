@@ -4,7 +4,9 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 
 from tender_selection.models import Tender
-from .models import CalculationComponent, Order, Task, TenderCommercialItem, TenderComputeJob, TenderSourceItem
+from orders.models import Order
+
+from .models import CalculationComponent, Task, TenderCommercialItem, TenderComputeJob, TenderSourceItem
 
 
 class CommercialItemOwnershipTests(TestCase):

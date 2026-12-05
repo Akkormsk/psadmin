@@ -8,21 +8,11 @@ from .provider_knowledge import confirm_knowledge, confirm_sewing_price_list, cr
 from .provider_calculators import ProviderCalculatorError, calculate_provider_binding
 from .proposals import apply_batch
 from .production_actions import add_route_calculation_sources, confirm_proposed_stage, confirm_route_training, deactivate_lesson, deactivate_route_knowledge, confirm_counterparty_with_stages, draft_production_counterparty, draft_production_feedback, reopen_confirmed_route, restore_requirement_to_route, revise_route_build, save_manual_training_example, select_route_catalog_product, start_route_build
-from .estimate_actions import duplicate_estimate, delete_estimate, set_tender_estimate_status, set_order_estimate_status, persist_estimate, estimate_for_user, EstimateActionError
+from .estimate_actions import set_tender_estimate_status, EstimateActionError
 from .workboards import add_column, create_board, create_task_card, create_task_from_plan, create_tender_card, delete_card, edit_task_work, move_card
 from .product_editing import save_manual_step, save_products
 
 
-register_resource(AssistantResource(
-    "tenders.orders", "Заказы",
-    "Заказы вне тендерного пайплайна и их текущие стадии.",
-    "tenders.Order", ("tenders",),
-))
-register_resource(AssistantResource(
-    "tenders.order_estimates", "Расчёты заказов",
-    "Сохранённые расчёты цен и экономики по заказам.",
-    "tenders.OrderEstimate", ("tenders",),
-))
 register_resource(AssistantResource(
     "tenders.counterparties", "Контрагенты",
     "Контрагенты производственной базы и их активность.",
@@ -42,11 +32,6 @@ register_resource(AssistantResource(
     "tenders.tender_lines", "Позиции расчётов тендеров",
     "Товары и работы внутри расчётов тендеров.",
     "tenders.TenderLine", ("tenders",),
-))
-register_resource(AssistantResource(
-    "tenders.order_lines", "Позиции расчётов заказов",
-    "Товары и работы внутри расчётов заказов.",
-    "tenders.OrderLine", ("tenders",),
 ))
 register_resource(AssistantResource(
     "tenders.settings", "Настройки тендерных расчётов",
@@ -419,54 +404,26 @@ register_tool(AssistantTool(
     deactivate_training_lesson, source="tenders.production_actions.deactivate_lesson",
 ))
 
-def manage_saved_estimate(user, payload, *, delete=False):
-    pipeline = payload.get("pipeline")
-    if not isinstance(pipeline, bool):
-        raise AssistantToolError("Тип расчёта должен быть указан однозначно")
+def set_estimate_outcome(user, payload):
     try:
-        executor = delete_estimate if delete else duplicate_estimate
-        return executor(user, payload["estimate_id"], pipeline)
+        return set_tender_estimate_status(user, payload["estimate_id"], payload["status"])
     except EstimateActionError as exc:
         raise AssistantToolError(str(exc)) from exc
 
 
 register_tool(AssistantTool(
-    "estimate.duplicate", "Копировать сохранённый тендерный или заказной расчёт",
-    "Создаёт самостоятельную копию со всеми строками через ту же операцию, что используется на странице расчёта.",
-    {'estimate_id': {'type': 'integer', 'required': True, 'label': 'Выбранный расчёт', 'reference': {'model': [{'when': {'pipeline': True}, 'model': 'tenders.TenderEstimate'}, {'when': {'pipeline': False}, 'model': 'tenders.OrderEstimate'}], 'label': ['tender_number', 'order_number', 'name']}}, 'pipeline': {'type': 'boolean', 'required': True, 'label': 'Расчёт относится к тендеру'}}, False, True, True,
-    lambda user, payload: manage_saved_estimate(user, payload),
-    source="tenders.estimate_actions.duplicate_estimate",
-))
-register_tool(AssistantTool(
-    "estimate.delete", "Удалить сохранённый тендерный или заказной расчёт",
-    "Удаляет выбранный расчёт через штатный механизм с проверкой владельца; операция необратима.",
-    {'estimate_id': {'type': 'integer', 'required': True, 'label': 'Выбранный расчёт', 'reference': {'model': [{'when': {'pipeline': True}, 'model': 'tenders.TenderEstimate'}, {'when': {'pipeline': False}, 'model': 'tenders.OrderEstimate'}], 'label': ['tender_number', 'order_number', 'name']}}, 'pipeline': {'type': 'boolean', 'required': False, 'label': 'Расчёт относится к тендеру'}}, False, True, True,
-    lambda user, payload: manage_saved_estimate(user, payload, delete=True),
-    source="tenders.estimate_actions.delete_estimate",
-))
-
-def set_estimate_outcome(user, payload, *, pipeline):
-    try:
-        executor = set_tender_estimate_status if pipeline else set_order_estimate_status
-        return executor(user, payload["estimate_id"], payload["status"])
-    except EstimateActionError as exc:
-        raise AssistantToolError(str(exc)) from exc
-
-
-register_tool(AssistantTool(
-    "estimate.tender_status", "Изменить пользовательскую стадию тендерного расчёта",
-    "Устанавливает доступную стадию расчёта и при отказе от участия архивирует тендер через штатный сервис. Не заменяет получение официального протокола торгов.",
-    {'estimate_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tenders.TenderEstimate', 'label': ['tender_number', 'name']}}, 'status': {'type': 'string', 'required': True, 'label': 'Стадия тендерного расчёта', 'choices': Tender.OUTCOME_STATUS_CHOICES}}, False, True, True,
-    lambda user, payload: set_estimate_outcome(user, payload, pipeline=True),
+    "estimate.tender_status", "Изменить стадию тендера",
+    "Действие из карточки тендера; переход в торги проверяет полноту расчёта.",
+    {"estimate_id": {"type": "integer", "required": True, "reference": {"model": "tenders.TenderEstimate", "label": ["tender_number", "name"]}},
+     "status": {"type": "string", "required": True, "label": "Стадия", "choices": Tender.OUTCOME_STATUS_CHOICES}},
+    True, True, True, set_estimate_outcome,
     source="tenders.estimate_actions.set_tender_estimate_status",
 ))
-register_tool(AssistantTool(
-    "estimate.order_status", "Изменить стадию отдельного заказа",
-    "Меняет статус заказа и при необходимости создаёт связанную карточку заказа так же, как существующая страница.",
-    {'estimate_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tenders.OrderEstimate', 'label': ['order_number', 'name']}}, 'status': 'string'}, False, True, True,
-    lambda user, payload: set_estimate_outcome(user, payload, pipeline=False),
-    ui={'model': 'tenders.Order'}, source="tenders.estimate_actions.set_order_estimate_status",
-))
+register_capability_exclusion(
+    "tenders.estimate_actions.persist_tender_estimate",
+    "The visual editor for legacy tender positions works inside an existing tender card. New tender edits use products and tender economy actions.",
+)
+
 
 def deactivate_route_experience(user, payload):
     try:
@@ -597,45 +554,4 @@ register_tool(AssistantTool(
     {'production_type': {'type': 'string', 'required': True, 'label': 'Код типа производства'}, 'line': {'type': 'object', 'required': True, 'label': 'Позиция расчёта'}, 'features': {'type': 'array', 'required': False, 'label': 'Существенные признаки'}, 'routes': {'type': 'array', 'required': True, 'label': 'Производственные маршруты'}, 'note': {'type': 'string', 'required': False, 'label': 'Комментарий'}},
     False, True, True, lambda user, payload: save_manual_training_example(user, payload),
     source="tenders.production_actions.save_manual_training_example",
-))
-
-def save_business_estimate(user, payload):
-    import json
-    from .models import TenderSettings
-
-    if not isinstance(payload.get("lines"), list):
-        raise AssistantToolError("Нужен список позиций расчёта")
-    pipeline = payload.get("pipeline", True)
-    if not isinstance(pipeline, bool):
-        raise AssistantToolError("Тип расчёта должен быть задан однозначно")
-    estimate = None
-    if payload.get("estimate_id") not in (None, ""):
-        try:
-            estimate = estimate_for_user(user, payload["estimate_id"], pipeline)
-        except EstimateActionError as exc:
-            raise AssistantToolError(str(exc)) from exc
-    data = {
-        "tender_number": str(payload["tender_number"]),
-        "name": str(payload["name"]),
-        "lines_json": json.dumps(payload["lines"], ensure_ascii=False),
-        "document_analysis_json": json.dumps(payload.get("document_analysis") or {}, ensure_ascii=False),
-        "reduction_percent": payload.get("reduction_percent"),
-        "russia_delivery": payload.get("russia_delivery"),
-        "result_notes": str(payload.get("result_notes", "")),
-    }
-    if user.is_superuser and payload.get("owner_id"):
-        data["owner_id"] = payload["owner_id"]
-    settings, _ = TenderSettings.objects.get_or_create(pk=1)
-    saved, error, meta = persist_estimate(user, data, estimate, settings, pipeline=pipeline)
-    if error:
-        raise AssistantToolError(error)
-    return {"estimate_id": saved.pk, "pipeline": pipeline, "incomplete": meta["incomplete"]}
-
-
-register_tool(AssistantTool(
-    "estimate.save", "Создать или изменить расчёт с автоматическим пересчётом",
-    "Создаёт или обновляет расчёт, вычисляет экономику и автоматически сохраняет все позиции в переданном порядке и свод по тем же правилам, что и страница сайта. Принадлежность позиции к группе задаётся group_key и group_name; одинаковый ключ объединяет позиции только внутри этого расчёта. Общая НМЦК исходного набора учитывается один раз при неизменном полном составе и количествах; себестоимость складывается из товаров, НМЦК между ними не распределяется. При изменении состава или количества исходная цена требует проверки. Прибыль и ROI группы не включают общую доставку расчёта; в общем итоге она учитывается один раз.",
-    {'estimate_id': {'type': 'integer', 'required': False, 'label': 'Изменяемый расчёт', 'reference': {'model': [{'when': {'pipeline': True}, 'model': 'tenders.TenderEstimate'}, {'when': {'pipeline': False}, 'model': 'tenders.OrderEstimate'}, {'when': {}, 'model': 'tenders.TenderEstimate'}], 'label': ['tender_number', 'order_number', 'name']}}, 'pipeline': {'type': 'boolean', 'required': False, 'label': 'Расчёт относится к тендеру'}, 'tender_number': 'string', 'name': 'string', 'lines': {'type': 'array', 'required': True, 'label': 'Позиции расчёта'}, 'reduction_percent': 'number?', 'russia_delivery': 'number?', 'result_notes': 'string?', 'document_analysis': 'object?', 'owner_id': {'type': 'integer', 'required': False, 'label': 'Ответственный', 'reference': {'model': 'auth.User', 'label': ['username']}}},
-    False, True, True, save_business_estimate,
-    ui={'model': 'tenders.TenderEstimate'}, source="tenders.estimate_actions.persist_estimate",
 ))

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Расчёт заказов{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'orders/orders.css' %}">{% endblock %}
+{% block content %}
+<main class="container order-page">
+  <h1>Расчёт заказов</h1>
+  <section class="panel">
+    <form id="order-editor" data-preview="{% url 'orders:preview' %}" action="{% if estimate %}{% url 'orders:save' estimate.pk %}{% else %}{% url 'orders:create' %}{% endif %}" method="post">
+      {% csrf_token %}
+      <div class="order-header">
+        <label>Название заказа<input class="form-control" name="name" required maxlength="300" value="{{ estimate.name }}"></label>
+        {% if estimate %}<a class="button-secondary" href="{% url 'orders:home' %}">Новый заказ</a>{% endif %}
+      </div>
+      <div id="order-lines"></div>
+      <button class="button-secondary" type="button" id="order-add">+ Товар</button>
+      <div class="order-settings">
+        <div class="order-markup">
+          <label>Коэффициент<input class="form-control" name="coefficient" inputmode="decimal" required></label>
+          <output id="order-markup" aria-label="Наценка"></output>
+          <button type="button" class="button-secondary" id="order-apply" hidden>Применить ко всем</button>
+        </div>
+        <label>Доставка<input class="form-control" name="delivery" inputmode="decimal" required></label>
+        <label>Дополнительные расходы<input class="form-control" name="extra_expenses" inputmode="decimal" required></label>
+        <label>НДС, %<input class="form-control" name="vat" inputmode="decimal" required></label>
+      </div>
+      <dl class="order-totals">
+        {% for key, label in summary_fields %}<div><dt>{{ label }}</dt><dd data-total="{{ key }}">—</dd></div>{% endfor %}
+      </dl>
+      <p id="order-error" role="alert" hidden></p>
+      <div class="order-actions">
+        <button class="button-success" type="submit">Сохранить</button>
+        {% if board_url %}<a class="button-secondary" href="{{ board_url }}">На доску</a>
+        {% elif not has_card %}<button class="button-secondary" name="to_board" type="submit">В работу</button>{% endif %}
+      </div>
+    </form>
+  </section>
+  {% if saved %}
+  <section class="panel">
+    <h2>Сохранённые заказы</h2>
+    <ul class="order-saved">
+      {% for item in saved %}
+      <li><a href="{% url 'orders:detail' item.pk %}">{{ item.name }}</a>
+        <form method="post" action="{% url 'orders:copy' item.pk %}">{% csrf_token %}<button class="button-secondary">Копировать</button></form>
+        <form method="post" action="{% url 'orders:delete' item.pk %}" onsubmit="return confirm('Удалить этот расчёт заказа?')">{% csrf_token %}<button class="button-secondary">Удалить</button></form>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  <template id="order-line-template">
+    <div class="order-line">
+      <button class="order-grip" type="button" title="Перетащить товар (↑ / ↓)" aria-label="Изменить порядок товара стрелками">⠿</button>
+      <label>Товар<input class="form-control" data-field="name" maxlength="500"></label>
+      <label>Количество<input class="form-control" data-field="quantity" inputmode="decimal"></label>
+      <label>Себестоимость за ед.<input class="form-control" data-field="unit_cost" inputmode="decimal"></label>
+      <div class="order-sale">
+        <label>Цена продажи за ед.<input class="form-control" data-field="sale_unit" inputmode="decimal"></label>
+        <button class="order-reset" type="button" title="Вернуть общую наценку" aria-label="Вернуть общую наценку" hidden>↶</button>
+      </div>
+      <div class="order-line-totals"><output data-line-coefficient title="Коэффициент товара" aria-label="Коэффициент товара"></output><output data-cost-total title="Себестоимость позиции"></output><output data-sale-total title="Сумма продажи"></output></div>
+      <button type="button" class="order-remove" title="Убрать товар" aria-label="Убрать товар">×</button>
+    </div>
+  </template>
+  {{ initial|json_script:"order-initial" }}
+  <script src="{% static 'orders/orders.js' %}" defer></script>
+</main>
+{% endblock %}

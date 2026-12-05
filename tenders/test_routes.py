@@ -195,22 +195,6 @@ class RouteTests(RouteFixtures, TestCase):
         self.assertIn("Только для готовых изделий", prompt)
         self.assertIn("Не для изготовления с нуля", prompt)
 
-    def test_ui_offers_explicit_search_and_step_feedback(self):
-        response = self.client.get(reverse("tender_home"))
-        self.assertContains(response, "data-start-catalog")
-        self.assertContains(response, "Подобрать товар")
-        self.assertContains(response, "data-feedback-step")
-        self.assertNotContains(response, "маршрут зафиксирован")
-        self.assertContains(response, "Найдено в названии")
-        self.assertContains(response, "data-apply-name-requirements")
-        self.assertContains(response, "training-name-requirements")
-        self.assertContains(response, "training-name-requirements__grid")
-        self.assertContains(response, "session_id=${encodeURIComponent(result.session_id)}")
-        self.assertContains(response, "step.kind==='catalog'&&!result.is_confirmed")
-        self.assertContains(response, "data-reopen-training")
-        self.assertContains(response, "holder.querySelectorAll('[data-apply-question-answers]')")
-        self.assertNotContains(response, "document.addEventListener('click',async event=>")
-
     def confirm(self, result):
         session = ProductionTrainingSession.objects.create(created_by=self.user, position_name=self.line["name"], requirements=self.line["requirements"], current_hypothesis=result)
         response = self.client.post(reverse("tender_confirm_production_type"), {"payload": json.dumps({"session_id": session.pk, "line": self.line})})

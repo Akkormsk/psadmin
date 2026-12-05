@@ -16,7 +16,7 @@ from tender_selection.test_document_cache import CONTRACT_URL, _notification
 from tenders.models import (
     CalculationComponent, TenderAnalysis, TenderCommercialItem, TenderEstimate, TenderLine, TenderSettings,
 )
-from tenders.estimate_actions import duplicate_estimate, persist_estimate
+from tenders.estimate_actions import persist_tender_estimate
 
 
 class TenderDataSchemaSmokeTests(TestCase):
@@ -117,7 +117,7 @@ class TenderDataSchemaSmokeTests(TestCase):
         with self.assertRaises(ValidationError):
             self.tender.clean()
 
-    def test_existing_save_and_duplicate_executors_preserve_new_links(self):
+    def test_tender_card_editor_preserves_links_and_finalized_snapshot(self):
         estimate = TenderEstimate.objects.create(owner=self.owner, tender=self.tender, tender_number='local', name='Печать')
         line = TenderLine.objects.create(
             estimate=estimate, commercial_item=self.product, name=self.product.display_name, quantity=100, nmck_unit=50,
@@ -126,17 +126,14 @@ class TenderDataSchemaSmokeTests(TestCase):
             {'id': line.pk, 'name': line.name, 'quantity': '100', 'nmck_unit': '50', 'material_unit': '20'},
         ])}
         settings = TenderSettings.objects.create()
-        saved, error, _ = persist_estimate(self.owner, data, estimate, settings, pipeline=True)
+        saved, error, _ = persist_tender_estimate(self.owner, data, estimate, settings)
         self.assertIsNone(error)
         self.assertEqual(saved.lines.get().commercial_item_id, self.product.pk)
         saved.status = TenderEstimate.Status.FINALIZED
         saved.save(update_fields=['status'])
-        _, error, _ = persist_estimate(self.owner, data, saved, settings, pipeline=True)
+        _, error, _ = persist_tender_estimate(self.owner, data, saved, settings)
         self.assertIsNotNone(error)
-        copied = duplicate_estimate(self.owner, saved.pk, True)
-        copy = TenderEstimate.objects.get(pk=copied['estimate_id'])
-        self.assertEqual(copy.status, TenderEstimate.Status.DRAFT)
-        self.assertEqual(copy.lines.get().commercial_item_id, self.product.pk)
+        self.assertEqual(saved.lines.get().commercial_item_id, self.product.pk)
 
 
 class TenderDataMigrationSmokeTests(TransactionTestCase):
