@@ -15,13 +15,20 @@ prod_db="$(docker ps -q --filter label=com.docker.compose.project=psadmin --filt
 [[ "$prod_db" =~ ^[0-9a-f]+$ ]] || { echo "Expected exactly one running PROD database."; exit 2; }
 app_image="$(docker inspect -f '{{.Image}}' psadmin-test-test-web-1)"
 db_image="$(docker inspect -f '{{.Image}}' "$prod_db")"
-db_limit="$(docker inspect -f '{{.HostConfig.Memory}}' psadmin-test-test-db-1)"
-app_limit="$(docker inspect -f '{{.HostConfig.Memory}}' psadmin-test-test-web-1)"
-[ "$db_limit" -gt 0 ] && [ "$app_limit" -gt 0 ]
+live_db_cap="$(docker inspect -f '{{.HostConfig.Memory}}' psadmin-test-test-db-1)"
+live_app_cap="$(docker inspect -f '{{.HostConfig.Memory}}' psadmin-test-test-web-1)"
+[ "$live_db_cap" -gt 0 ] && [ "$live_app_cap" -gt 0 ]
 available_memory="$(awk '/^MemAvailable:/ {printf "%.0f", $2*1024}' /proc/meminfo)"
-required_memory="$((db_limit + app_limit))"
-# Leave another pair's worth of headroom for the services already running.
-[ "$available_memory" -ge "$((2 * required_memory))" ] || { echo "Insufficient host headroom for rehearsal."; exit 2; }
+# This copy has no web server or users. Its two containers get at most half
+# of currently available memory and each stays below the normal TEST cap.
+budget="$((available_memory / 2))"
+db_limit="$((budget / 2 < live_db_cap ? budget / 2 : live_db_cap))"
+app_limit="$((budget - db_limit < live_app_cap ? budget - db_limit : live_app_cap))"
+[[ "$db_limit" -gt 0 && "$app_limit" -gt 0 ]]
+# Limit PostgreSQL's biggest allocations proportionally inside its smaller cgroup.
+db_buffers_kb="$((db_limit / (4 * 1024)))"
+printf 'Rehearsal limits: database %s MiB, application %s MiB.
+' "$((db_limit / 1048576))" "$((app_limit / 1048576))"
 
 size="$(docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$prod_db" \
     psql -XAt -U psadmin -d psadmin -v ON_ERROR_STOP=1 -c 'SELECT pg_database_size(current_database())')"
@@ -46,10 +53,11 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 docker network create --internal "$network" >/dev/null
 docker run -d --name "$database" --network "$network" --memory "$db_limit" --cpus 1 \
-    -e POSTGRES_DB=rehearsal -e POSTGRES_HOST_AUTH_METHOD=trust "$db_image" >/dev/null
+    -e POSTGRES_DB=rehearsal -e POSTGRES_HOST_AUTH_METHOD=trust "$db_image" \
+    postgres -c "shared_buffers=${db_buffers_kb}kB" -c "maintenance_work_mem=${db_buffers_kb}kB" >/dev/null
 timeout 90 bash -c 'until docker exec "$1" pg_isready -h 127.0.0.1 -U postgres -d rehearsal >/dev/null 2>&1; do sleep 1; done' _ "$database"
 
-# Bound the database dump rate through streaming, with no dump file on the runner.
+# Stream straight into the private copy, with no dump file on the runner.
 docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5000' "$prod_db" \
     pg_dump -U psadmin -d psadmin -Fc --no-owner --no-acl 2>"$work/dump.log" \
     | docker exec -i "$database" pg_restore -U postgres -d rehearsal --exit-on-error --no-owner --no-acl 2>"$work/restore.log" \
