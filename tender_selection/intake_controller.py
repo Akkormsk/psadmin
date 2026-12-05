@@ -1,0 +1,119 @@
+"""Universal, single-owner intake scheduler. No provider-specific conditions."""
+from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
+from datetime import timedelta
+import json
+import time
+from django.db import connection,transaction
+from django.utils import timezone
+from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt
+from .intake_registry import adapters,selected,scope_defaults
+from .intake_quota import available,SafeError
+from .eis_intake_controller import Adaptive,database_capacity,resources,release_archive_memory
+from .eis_intake_rules import LocalFilter,default_rules
+from .eis_intake_store import replay,prune_expired_index
+
+def report(providers,active,adaptives,errors,config,now):
+    with transaction.atomic():
+        cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+        old=cfg.controller
+        state={}
+        legacy={}
+        for adapter in providers:
+            key=adapter.key
+            n=sum(1 for a,_ in active.values() if a.key==key)
+            enabled=cfg.enabled and selected(cfg.scope,key) and adapter.authorized(old) and not old.get("source_faults",{}).get(key)
+            message=errors.get(key) or ("Сбор работает" if n else ("Ожидание доступных задач / квоты / ресурсов" if enabled else "Сбор не разрешён"))
+            values={"message":message,"in_flight":n,"parallelism":adaptives[key].target,"rss_mb":resources()["rss_mb"],"updated_at":now.isoformat()}
+            state[key]={**old.get("providers",{}).get(key,{}),**values}
+            legacy.update(adapter.legacy_report(cfg,values))
+        cfg.controller={**old,**legacy,"providers":state}
+        cfg.save(update_fields=["controller"])
+
+def fault(adapter,error):
+    with transaction.atomic():
+        cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+        cfg.controller={**cfg.controller,"source_faults":{**cfg.controller.get("source_faults",{}),adapter.key:error}}
+        cfg.save(update_fields=["controller"])
+
+def run(watch=True):
+    if connection.vendor!="postgresql":
+        raise SafeError("controller requires PostgreSQL")
+    with connection.cursor() as c:
+        # Retain same lock as the former EIS controller during rollout.
+        c.execute("SELECT pg_try_advisory_lock(hashtext(%s))",["psadmin-eis-intake"])
+        if not c.fetchone()[0]:raise SafeError("controller already running")
+    providers=adapters()
+    ceiling=max(1,database_capacity())
+    adaptives={a.key:Adaptive(ceiling,a.policy) for a in providers}
+    global_resources=Adaptive(ceiling)
+    futures={};contexts={};planned={};replayed={};errors={};pruned_hour=None
+    try:
+        now=timezone.now()
+        EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=now)
+        for a in providers:
+            a.recover(now)
+            for sample in EisCollectionCell.objects.filter(source=a.key,state="done").values_list("stats",flat=True).iterator(chunk_size=200):
+                if sample.get("requests",0):
+                    adaptive=adaptives[a.key];adaptive.samples+=1;adaptive.elapsed+=sample.get("elapsed",0);adaptive.calls+=sample["requests"]
+        with ThreadPoolExecutor(max_workers=ceiling,thread_name_prefix="intake") as pool:
+            while True:
+                for f in [f for f in futures if f.done()]:
+                    a,cell=futures.pop(f)
+                    try:result=f.result()
+                    except Exception as exc:result={"error":type(exc).__name__,"elapsed":0}
+                    a.finish(cell,result)
+                    adaptives[a.key].adjust(result,1+sum(1 for x,_ in futures.values() if x.key==a.key),resources())
+                    if a.fatal(result):
+                        fault(a,result.get("error","access rejected"))
+                cfg=EisIntakeSettings.load()
+                now=timezone.now();scope={**scope_defaults(),**cfg.scope}
+                rule=LocalFilter({**default_rules(),**cfg.rules})
+                if cfg.enabled and cfg.started_at is None:
+                    cfg.started_at=now;cfg.save(update_fields=["started_at"])
+                if cfg.enabled and pruned_hour!=now.replace(minute=0,second=0,microsecond=0):
+                    prune_expired_index(now);pruned_hour=now.replace(minute=0,second=0,microsecond=0)
+                enabled=[]
+                for a in providers:
+                    key=a.key
+                    if not cfg.enabled or not selected(scope,key) or not a.authorized(cfg.controller) or cfg.controller.get("source_faults",{}).get(key):
+                        planned.pop(key,None);replayed.pop(key,None)
+                        continue
+                    try:
+                        if key not in contexts:contexts[key]=a.prepare(cfg,now)
+                        planned[key]=a.plan(cfg,scope,now,contexts[key],planned.get(key))
+                        replay_key=(rule.version,json.dumps({s.name:scope.get(s.name) for s in a.settings()},sort_keys=True))
+                        if replayed.get(key)!=replay_key:
+                            replay(rule,scope,source=key);replayed[key]=replay_key
+                        errors.pop(key,None);enabled.append(a)
+                    except Exception as exc:
+                        errors[key]=str(exc) if isinstance(exc,SafeError) else type(exc).__name__
+                # Round-robin dispatch, independent provider budgets, one resource pool.
+                while enabled:
+                    progress=False
+                    pressure=resources()
+                    global_resources.sample(len(futures),pressure)
+                    if (pressure["cpu_busy"] or pressure["disk_free"]<=0 or pressure["headroom"] is None or pressure["headroom"]<=global_resources.memory_per_task
+                            or len(futures)>=ceiling or database_capacity()<=0):break
+                    for a in enabled:
+                        count=sum(1 for x,_ in futures.values() if x.key==a.key)
+                        if len(futures)>=ceiling or not adaptives[a.key].allowed(count,db_slots=database_capacity()) or not available(a,now):continue
+                        try:
+                            cell=a.next_task(scope,now,contexts[a.key])
+                            if cell is None:continue
+                            if cell.error=="index parser repair":cell.stats={**cell.stats,"index_repair":True}
+                            cell.state="running";cell.save(update_fields=["state","stats"])
+                            futures[pool.submit(a.execute,cell,rule)]=(a,cell)
+                            progress=True
+                        except Exception as exc:errors[a.key]=str(exc) if isinstance(exc,SafeError) else type(exc).__name__
+                    if not progress:break
+                report(providers,futures,adaptives,errors,cfg,now)
+                # Receipts retained for the longest known window or hourly monitoring.
+                for a in providers:
+                    keep=max([3600]+[s for s,_ in a.policy.limits])
+                    EisRequestReceipt.objects.filter(source=a.key,at__lt=now-timedelta(seconds=keep)).delete()
+                interval=min(a.policy.poll_interval for a in providers)
+                if futures:wait(list(futures),timeout=interval,return_when=FIRST_COMPLETED)
+                elif not watch:return
+                else:time.sleep(interval)
+    finally:
+        with connection.cursor() as c:c.execute("SELECT pg_advisory_unlock(hashtext(%s))",["psadmin-eis-intake"])

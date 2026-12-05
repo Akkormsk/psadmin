@@ -79,7 +79,7 @@ def plan(config,now,regions,after=None):
     # are never rerun simply because a word preset changed.
     # A restart may cover many months: only one period's combinations in memory.
     for start,period in windows:
-        existing=set(EisCollectionCell.objects.filter(window_start=start,period=period,region__in=codes,document_type__in=scope["methods"]).values_list("region","document_type"))
+        existing=set(EisCollectionCell.objects.filter(source="eis",window_start=start,period=period,region__in=codes,document_type__in=scope["methods"]).values_list("region","document_type"))
         batch=[EisCollectionCell(window_start=start,period=period,region=region,document_type=target)
                for region in codes for target in scope["methods"] if (region,target) not in existing]
         EisCollectionCell.objects.bulk_create(batch,ignore_conflicts=True)
@@ -131,7 +131,9 @@ class Adaptive:
     Fast empty responses must not reset the concurrency of slow archive tasks.
     Resource and provider pressure, not one successful sample, drives decreases.
     """
-    def __init__(self, ceiling):
+    def __init__(self, ceiling, policy=None):
+        from .intake_registry import Policy
+        self.policy=policy or Policy(((60,MINUTE_LIMIT),(3600,HOUR_LIMIT)),POLL_INTERVAL)
         self.target=1
         self.ceiling=max(1,ceiling)
         self.memory_per_task=os.sysconf("SC_PAGE_SIZE")
@@ -164,8 +166,8 @@ class Adaptive:
         if severe or pressure["cpu_busy"] or (headroom is not None and headroom<=self.memory_per_task):
             self.target=max(1,self.target//2)
         elif not error:
-            rate=min(MINUTE_LIMIT/60,HOUR_LIMIT/3600)
-            desired=max(1,math.ceil(rate*self.elapsed/max(1,self.calls)))
+            rate=self.policy.rate
+            desired=1 if self.policy.serial_until_verified or rate is None else max(1,math.ceil(rate*self.elapsed/max(1,self.calls)))
             capacity=self.ceiling if headroom is None else active+int(headroom//self.memory_per_task)
             # Grow toward measured demand. Do not collapse after an empty reply:
             # excess requests are already serialized by the rolling quota ledger.
@@ -372,14 +374,14 @@ def schedule_index_repair():
     cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
     if not cfg.enabled or cfg.controller.get("index_repair_version",0)>=INDEX_PARSER_VERSION:
         return 0
-    bad=(TenderHistory.objects.filter(eis_observed_at__isnull=False,eis_index__has_key="item_names")
+    bad=(TenderHistory.objects.filter(source="eis",eis_observed_at__isnull=False,eis_index__has_key="item_names")
          .filter(Q(title="")|Q(eis_index__item_names=[]))
           .filter(Q(eis_index__parser_version__isnull=True)|~Q(eis_index__parser_version=INDEX_PARSER_VERSION))
          .values_list("region","purchase_type").distinct())
     pairs=list(bad.filter(purchase_type__in=cfg.scope.get("methods",default_scope()["methods"])))
     count=0
     for region,typ in pairs:
-        count+=EisCollectionCell.objects.filter(region=str(region).zfill(2),document_type=typ,
+        count+=EisCollectionCell.objects.filter(source="eis",region=str(region).zfill(2),document_type=typ,
             state="done",stats__notices__gt=0).update(state="retry",retry_at=timezone.now(),error="index parser repair")
     cfg.controller={**cfg.controller,"index_repair_version":INDEX_PARSER_VERSION,"index_repair_cells":count}
     cfg.save(update_fields=["controller"])
@@ -387,7 +389,7 @@ def schedule_index_repair():
 
 def next_collection_cell(codes,methods,now):
     # Current eligible hour, one-time index repair, then historical backlog.
-    return (EisCollectionCell.objects.filter(region__in=codes,document_type__in=methods)
+    return (EisCollectionCell.objects.filter(source="eis",region__in=codes,document_type__in=methods)
             .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
             .annotate(queue_priority=Case(
                 When(window_start=eligible_hour(now),period="hour",then=Value(0)),
@@ -396,104 +398,6 @@ def next_collection_cell(codes,methods,now):
             .order_by("queue_priority","-window_start","period","pk").first())
 
 def run_controller(watch=True):
-    # Single owner, independent of request quota; PostgreSQL advisory lock is
-    # session-scoped. A restarted worker recovers interrupted cells.
-    from django.db import connection
-    if connection.vendor!="postgresql":
-        raise SafeError("controller requires PostgreSQL")
-    # Keep ownership on a dedicated DB session; request accounting closes
-    # per-thread connections and never touches this one.
-    with connection.cursor() as c:
-        c.execute("SELECT pg_try_advisory_lock(hashtext(%s))",["psadmin-eis-intake"])
-        if not c.fetchone()[0]:
-            raise SafeError("controller already running")
-    # The pool ceiling follows measured database capacity; the controller chooses
-    # its actual concurrency below that physical resource constraint.
-    adaptive=Adaptive(database_capacity())
-    # Resume the learned workload mix after a deploy instead of repeatedly
-    # starting with empty samples. Only successful cells are counted.
-    for sample in EisCollectionCell.objects.filter(state="done").order_by("-finished_at").values_list("stats",flat=True).iterator(chunk_size=200):
-        if sample.get("requests",0):
-            adaptive.samples+=1
-            adaptive.elapsed+=sample.get("elapsed",0)
-            adaptive.calls+=sample["requests"]
-    regions=None
-    planned=None
-    replayed=None
-    pruned_hour=None
-    futures={}
-    try:
-        EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=timezone.now(),error="interrupted")
-        EisCollectionCell.objects.filter(state="blocked",period="hour",error="EIS code 30").update(state="retry",retry_at=timezone.now())
-        with ThreadPoolExecutor(max_workers=adaptive.ceiling,thread_name_prefix="eis") as pool:
-            while True:
-                for future in [f for f in futures if f.done()]:
-                    cell=futures.pop(future)
-                    result=future.result()
-                    finish(cell,result)
-                    adaptive.adjust(result,len(futures)+1,resources())
-                    if result.get("error") in ("HTTP 401","HTTP 403","EIS code 5","EIS code 35","EIS_TOKEN missing"):
-                        EisIntakeSettings.objects.filter(pk=1).update(enabled=False)
-                        set_controller(message="ЕИС отклонила доступ; сбор остановлен")
-                cfg=EisIntakeSettings.load()
-                now=timezone.now()
-                if not cfg.enabled or not eis_selected(cfg.scope):
-                    planned=None
-                    replayed=None
-                    set_controller(message="ЕИС не выбран" if not eis_selected(cfg.scope) else "Сбор выключен — ожидает команды",in_flight=len(futures),rss_mb=resources()["rss_mb"])
-                    if not watch:return
-                    time.sleep(POLL_INTERVAL)
-                    continue
-                if cfg.controller.get("index_repair_version",0)<INDEX_PARSER_VERSION:
-                    schedule_index_repair()
-                if cfg.started_at is None:
-                    cfg.started_at=now
-                    cfg.save(update_fields=["started_at"])
-                if regions is None:
-                    regions,origin,error=collection_directory(cfg.controller.get("directory"))
-                    set_controller(directory=regions,directory_source=origin,directory_error=error,
-                                   directory_checked_at=timezone.now().isoformat())
-                scope={**default_scope(),**cfg.scope}
-                rule=LocalFilter({**default_rules(),**cfg.rules})
-                key=(eligible_hour(now),json.dumps(scope,sort_keys=True))
-                # Cleanup belongs to the normal hourly cycle, not a separate job.
-                # On restart, catch up expired indices once before local replay.
-                if pruned_hour!=key[0]:
-                    prune_expired_index(now)
-                    pruned_hour=key[0]
-                if planned!=key:
-                    plan(cfg,now,regions,after=planned[0] if planned and planned[1]==key[1] else None)
-                    planned=key
-                if replayed!=(rule.version,key[1]):
-                    replay(rule,scope)
-                    replayed=(rule.version,key[1])
-                if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
-                    continue
-                codes=scope["regions"] or [r["code"] for r in regions]
-                # Do not fill the worker pool with requests waiting for exhausted quota.
-                # Resource sampling remains active even if no task has finished.
-                # No new cells are started while the known quota is exhausted.
-                # Existing work still resumes through the shared request ledger.
-                recent=EisRequestReceipt.objects.filter(at__gt=now-timedelta(hours=1),at__lte=now).exclude(kind=QUOTA_BLOCK).order_by("at").values_list("at",flat=True)
-                available=not EisRequestReceipt.objects.filter(kind=QUOTA_BLOCK,at__gt=now).exists() and quota_wait(now,list(recent))<=0
-                while available and adaptive.allowed(len(futures)):
-                    cell=next_collection_cell(codes,scope["methods"],now)
-                    if cell is None:break
-                    if cell.error=="index parser repair":
-                        cell.stats={**cell.stats,"index_repair":True}
-                    cell.state="running";cell.save(update_fields=["state","stats"])
-                    futures[pool.submit(process_cell,cell,rule)]=cell
-                set_controller(message="Сбор работает" if futures else "Ожидание доступных периодов / квоты / ресурсов",
-                    in_flight=len(futures),parallelism=adaptive.target,rss_mb=resources()["rss_mb"],updated_at=now.isoformat())
-                # Delete quota receipts only after they can no longer affect any
-                # rolling quota. Per-cell aggregate statistics remain.
-                EisRequestReceipt.objects.filter(at__lt=now-timedelta(hours=1)).delete()
-                if futures:
-                    wait(list(futures),timeout=POLL_INTERVAL,return_when=FIRST_COMPLETED)
-                elif not watch:
-                    return
-                else:
-                    time.sleep(POLL_INTERVAL)
-    finally:
-        with connection.cursor() as c:
-            c.execute("SELECT pg_advisory_unlock(hashtext(%s))",["psadmin-eis-intake"])
+    # Backwards-compatible command entry point; the orchestration is generic.
+    from .intake_controller import run
+    return run(watch=watch)

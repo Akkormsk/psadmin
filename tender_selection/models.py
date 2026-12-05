@@ -641,7 +641,8 @@ class EisWordPreset(models.Model):
 
 
 class EisCollectionCell(models.Model):
-    """Durable region/type/time queue, including successful empty responses."""
+    """Durable provider work queue (legacy physical name retained)."""
+    source = models.CharField(max_length=12, default="eis", db_index=True)
     window_start = models.DateTimeField(db_index=True)
     period = models.CharField(max_length=4, default="hour")
     region = models.CharField(max_length=2)
@@ -654,10 +655,11 @@ class EisCollectionCell(models.Model):
     error = models.CharField(max_length=160, blank=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["window_start", "period", "region", "document_type"], name="eis_unique_collection_cell")]
+        constraints = [models.UniqueConstraint(fields=["source", "window_start", "period", "region", "document_type"], name="intake_unique_collection_cell")]
 
 
 class EisRequestReceipt(models.Model):
-    """Conservative shared local token accounting, includes archive GET."""
+    """Shared rolling request accounting, separated by provider."""
+    source = models.CharField(max_length=12, default="eis", db_index=True)
     at = models.DateTimeField(db_index=True)
     kind = models.CharField(max_length=24)

@@ -24,10 +24,12 @@ def direct_mode():
     return os.getenv("EIS_DIRECT_INTAKE") == "1"
 
 def default_scope():
-    return {"sources": ["eis"], "eat_modes": ["active"], "laws": ["fz44"], "regions": [], "methods": [m[0] for m in METHODS], "window_days": 14}
+    from .intake_registry import scope_defaults
+    return scope_defaults()
 
 def eis_selected(scope):
-    return "eis" in scope.get("sources", ["eis"])
+    from .intake_registry import selected
+    return selected(scope,"eis")
 
 def default_rules():
     return {**dict.fromkeys(WORDS, ""), "min_price": "", "max_price": "", "okpd2": [], "active_only": True}
