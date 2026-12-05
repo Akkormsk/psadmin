@@ -9,6 +9,8 @@ guard_script="${2:?Preservation check script required}"
 board_script="${3:-}"
 board_arg="${4:-}"
 swap_script="${5:-}"
+filters_script="${6:-}"
+filters_arg="${7:-}"
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]]
 [ -f "$guard_script" ]
 actual_sha="$(docker exec psadmin-test-test-web-1 cat /app/.twin-version | sed -n 's/^sha=//p')"
@@ -95,6 +97,19 @@ migrate
 migrate
 on_copy python /proof/guard.py compare /proof/baseline.json
 on_copy python manage.py check
+if [ -n "$filters_arg" ]; then
+    filters_dir="$(printf '%s' "$filters_arg" | base64 -d)"
+    case "$filters_dir" in
+        "$HOME"/psadmin-release-private/filters/*) ;;
+        *) echo "Filter snapshot is outside the private release directory." >&2; exit 2 ;;
+    esac
+    [ -f "$filters_dir/prod-legacy.json" ] && [ -f "$filters_dir/test-intake.json" ]
+    cp -- "$filters_script" "$work/filters.py"
+    cp -- "$filters_dir/test-intake.json" "$work/test-intake.json"
+    on_copy python /proof/filters.py /proof/test-intake.json
+    on_copy python /proof/filters.py /proof/test-intake.json
+    on_copy python /proof/guard.py compare /proof/baseline.json
+fi
 if [ -n "$board_arg" ]; then
     execution_board="$(printf '%s' "$board_arg" | base64 -d)"
     test_sha="$(docker exec psadmin-test-test-web-1 cat /app/.twin-version | sed -n 's/^sha=//p')"

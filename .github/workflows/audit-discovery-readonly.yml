@@ -17,6 +17,10 @@ on:
         description: "Existing TEST execution board name, for rehearsal of both boards"
         type: string
         required: false
+      rehearsal_filter_snapshot:
+        description: "Private VDS directory returned by prepare_filters"
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -107,6 +111,7 @@ jobs:
         env:
           EXPECTED_SHA: ${{ inputs.rehearsal_test_sha }}
           EXECUTION_BOARD: ${{ inputs.rehearsal_execution_board }}
+          FILTER_SNAPSHOT: ${{ inputs.rehearsal_filter_snapshot }}
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
@@ -118,9 +123,10 @@ jobs:
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
           board_arg="$(printf '%s' "$EXECUTION_BOARD" | base64 -w0)"
-          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py scripts/rehearse_release_boards.py scripts/swap_release_database.py |
+          filter_arg="$(printf '%s' "$FILTER_SNAPSHOT" | base64 -w0)"
+          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py scripts/rehearse_release_boards.py scripts/swap_release_database.py scripts/apply_release_filters.py |
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
-              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\" \"\$d/scripts/rehearse_release_boards.py\" '$board_arg' \"\$d/scripts/swap_release_database.py\""
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\" \"\$d/scripts/rehearse_release_boards.py\" '$board_arg' \"\$d/scripts/swap_release_database.py\" \"\$d/scripts/apply_release_filters.py\" '$filter_arg'"
 
 
   cutover:

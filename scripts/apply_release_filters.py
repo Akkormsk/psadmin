@@ -15,7 +15,11 @@ from tender_selection.models import EisIntakeSettings
 
 
 def main():
-    snapshot = json.load(sys.stdin)
+    if len(sys.argv) > 1:
+        with open(sys.argv[1], encoding="utf-8") as saved:
+            snapshot = json.load(saved)
+    else:
+        snapshot = json.load(sys.stdin)
     scope = snapshot["scope"]
     rules = snapshot["rules"]
     if not isinstance(scope, dict) or not isinstance(rules, dict):
