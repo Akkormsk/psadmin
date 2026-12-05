@@ -110,16 +110,23 @@ def _soap_call(reestr_number: str, *, timeout: float = REQUEST_TIMEOUT) -> str:
             text = response.read().decode("utf-8", errors="replace")
             try:
                 root = ET.fromstring(text)
+                has_error=False
                 for node in root.iter():
                     if node.tag.rsplit("}", 1)[-1] == "errorInfo":
+                        has_error=True
                         code = next((child.text for child in node if child.tag.rsplit("}",1)[-1]=="code"),None)
                         if code in ("13","34"):
                             from .eis_intake_rules import direct_mode
                             if direct_mode():
                                 from .eis_intake_transport import block_quota,quota_diagnostic
-                                block_quota(diagnostic=quota_diagnostic(text.encode("utf-8"),code,method="getDocsByReestrNumber"))
+                                block_quota(getattr(response,"headers",{}).get("Retry-After"),diagnostic=quota_diagnostic(text.encode("utf-8"),code,method="getDocsByReestrNumber"),attempt_at=getattr(response,"_intake_attempt_at",None))
                         if code == "34":
                             cache.set(block_key, True, timeout=int(os.getenv("EIS_ACCESS_BLOCK_RETRY_SECONDS", "3600")))
+                if not has_error and any(node.tag.rsplit("}",1)[-1]=="archiveUrl" for node in root.iter()):
+                    from .eis_intake_rules import direct_mode
+                    if direct_mode():
+                        from .eis_intake_transport import quota_success
+                        quota_success(getattr(response,"_intake_attempt_at",None))
             except ET.ParseError:
                 pass
             return text

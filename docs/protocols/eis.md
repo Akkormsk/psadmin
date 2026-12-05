@@ -385,3 +385,6 @@ Read-only audit 47478281283/job 145542837343: TEST sent 105 SOAP and 3 GET from 
 
 ### TEST quota follow-up — 2026-12-05 08:33 Tbilisi
 Read-only audit [47478062477](https://github.com/Akkormsk/psadmin/actions/runs/47478062477) job 145545997160 after successful TEST release 4260717: EIS block persists until 05:14:55 UTC (09:14:55 Tbilisi), EAT continues independently, no resource shortage observed. Old error message was not retained; global vs personal quota remains unconfirmed. New safe diagnostic collection installed; use ordinary recovery, no extra calls. See [intake.md](intake.md).
+
+### Code 13 recovery rule — 2026-12-05
+Do not treat a reported quota window or absent reset timestamp as a fixed retry pause. Use the shared adaptive request ledger described in intake.md; preserve actual rolling limits, explicit provider deadlines, and separate access-block handling. The owner requires evidence-based pacing, no arbitrary hard-coded pause. CODE_ONLY pending TEST validation.

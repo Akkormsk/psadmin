@@ -7,7 +7,7 @@ from django.db import connection,transaction
 from django.utils import timezone
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt
 from .intake_registry import adapters,selected,scope_defaults,Policy
-from .intake_quota import available,SafeError
+from .intake_quota import available,SafeError,recover_legacy
 from .intake_runtime import Adaptive,database_capacity,resources
 from .eis_intake_rules import LocalFilter,default_rules
 from .eis_intake_store import replay,prune_expired_index
@@ -51,6 +51,7 @@ def run(watch=True):
         now=timezone.now()
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=now)
         for a in providers:
+            recover_legacy(a)
             a.recover(now)
             for sample in EisCollectionCell.objects.filter(source=a.key,state="done").values_list("stats",flat=True).iterator(chunk_size=200):
                 if sample.get("requests",0):

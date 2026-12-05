@@ -49,6 +49,8 @@ jobs:
           emit("INSTALL",{"migration_0054":MigrationRecorder.Migration.objects.filter(app="tender_selection",name="0054_intake_source_queue").exists(),"adapters":[a.key for a in adapters()],"now":now})
           emit("GATES",{"enabled":cfg.enabled,"sources":scope["sources"],"authorized":{a.key:a.authorized(cfg.controller) for a in adapters()},"legacy_eat_pull_enabled":os.getenv("EAT_PULL_ENABLED")=="1","faults":cfg.controller.get("source_faults",{}),"methods":scope.get("methods"),"started_at":cfg.started_at})
           emit("PROVIDERS",cfg.controller.get("providers",{}))
+          emit("QUOTA_REJECTIONS",cfg.controller.get("quota_rejections",{}))
+          emit("QUOTA_RECOVERY",cfg.controller.get("quota_recovery",{}))
           emit("MONITOR",source_cards(cfg,scope,now))
           emit("QUEUE",list(EisCollectionCell.objects.values("source","state").annotate(n=Count("pk"))))
           emit("RECENT",list(EisCollectionCell.objects.filter(finished_at__gte=now-timedelta(minutes=5),state="done").values("source").annotate(n=Count("pk"),last=Max("finished_at"))))

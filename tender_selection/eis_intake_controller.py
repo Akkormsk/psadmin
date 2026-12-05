@@ -132,8 +132,9 @@ def process_cell(cell,rule,client_factory=Client):
     error=""
     def reserve(kind):
         from .eis_intake_transport import acquire
-        acquire(kind)
+        attempt_at=acquire(kind)
         counts["requests"]+=1
+        return attempt_at
     try:
         client=client_factory(reserve=reserve)
         request_id,manifest=client.manifest(cell.region,cell.window_start.astimezone(utc.utc),cell.period,cell.document_type)
