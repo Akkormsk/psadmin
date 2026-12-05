@@ -67,7 +67,7 @@ with transaction.atomic():
     if subject=='tender':identity=digest((obj.law,obj.purchase_number))
     if subject=='order':identity=order_links.get(obj.pk)
     cards.append(dict(id=card.pk,column=card.column_id,subject=subject,subject_id=obj.pk,identity=identity))
-   output['board_dependencies'].append(dict(id=board.pk,owner=digest(board.created_by.username),
+   output['board_dependencies'].append(dict(id=board.pk,name=board.name,owner=digest(board.created_by.username),
      columns=list(board.columns.order_by('position','pk').values_list('pk','position')),cards=cards))
  tender=apps.get_model('tender_selection','Tender')
  output['won_tender_links']=[dict(id=obj.pk,state=obj.status,archived=obj.archived_at is not None,
