@@ -502,3 +502,112 @@ class UniversalMonitorTests(TestCase):
             self.assertFalse(cfg.enabled)
         finally:
             cache.clear()
+
+
+class UniversalAdapterTests(TestCase):
+    def setUp(self):
+        from .intake_registry import adapter_for
+        self.adapter=adapter_for("eat")
+        self.cfg=EisIntakeSettings.load()
+        self.cfg.enabled=True
+        self.cfg.scope={**self.cfg.scope,"sources":["eis","eat"]}
+        self.cfg.controller={"authorized_sources":{"eat":True}}
+        self.cfg.save()
+        self.now=timezone.now()
+
+    def row(self):
+        from xml.etree import ElementTree as ET
+        return ET.fromstring(f"""<orders><regNumber>100000000000000001</regNumber><regName>Поставка товаров</regName><contractSum>15000</contractSum>
+        <startTime>{(self.now+timedelta(hours=1)).isoformat()}</startTime><expireTime>{(self.now+timedelta(days=1)).isoformat()}</expireTime>
+        <state>1</state><deliveryPlace><deliveryRegion>77</deliveryRegion></deliveryPlace>
+        <specifications><item><code>KNG0001</code><shortName>КНИГИ И БЛОКНОТЫ</shortName><fullName>Блокнот А5</fullName></item></specifications>
+        <catalogCategoryRef><code>123</code></catalogCategoryRef></orders>""")
+
+    def test_local_index_then_targeted_detail_preserves_one_identity(self):
+        from .intake_adapters.eat import list_facts
+        from .eis_intake_store import observe,replay,history_facts
+        from .models import Tender,TenderHistory,EisCollectionCell
+        facts=list_facts(self.row())
+        self.assertIsNone(facts["published"]);self.assertEqual(facts["law"],"unknown")
+        self.assertEqual(facts["okpd2"],[]);self.assertIn("Блокнот А5",facts["item_names"][0])
+        self.assertEqual(observe(facts,None,LocalFilter(self.cfg.rules)),"excluded")
+        self.assertEqual(observe(facts,None,LocalFilter(self.cfg.rules)),"duplicate")
+        self.assertFalse(Tender.objects.exists())
+        self.adapter.plan(self.cfg,self.cfg.scope,self.now,None,None)
+        self.assertEqual(EisCollectionCell.objects.filter(source="eat",period="info").count(),0)
+        self.cfg.rules={**self.cfg.rules,"items_plus":"блокнот","okpd2":["17.23"]}
+        self.cfg.save(update_fields=["rules"])
+        rule=LocalFilter(self.cfg.rules)
+        replay(rule,self.cfg.scope,source="eat")
+        row=TenderHistory.objects.get(source="eat")
+        self.assertEqual(row.reason_code,"needs_details")
+        self.assertIsNone(row.filtered_out)
+        self.adapter.plan(self.cfg,self.cfg.scope,self.now,None,None)
+        self.assertEqual(EisCollectionCell.objects.filter(source="eat",period="info").count(),1)
+        detail={**history_facts(row),"law":"fz44","needs_details":False,"enrichment":True,"okpd2":["17.23.13"]}
+        self.assertEqual(observe(detail,{"platform":"eat","card":{}},rule),"admitted")
+        self.assertEqual(TenderHistory.objects.filter(source="eat").count(),1)
+        self.assertEqual(Tender.objects.get().law,"fz44")
+        self.assertIsNone(Tender.objects.get().published_at)
+        self.assertEqual(observe(facts,None,rule),"duplicate")
+
+    def test_uid_is_resumable_without_second_initial_request(self):
+        from xml.etree import ElementTree as ET
+        from .models import EisCollectionCell,TenderHistory
+        from .intake_adapters.eat import eat_api
+        from django.utils import timezone
+        import os
+        import xml.etree.ElementTree as ET
+        self.adapter.plan(self.cfg,self.cfg.scope,self.now,None,None)
+        cell=EisCollectionCell.objects.get(source="eat",period="snap")
+        rule=LocalFilter(self.cfg.rules)
+        initial=ET.fromstring("<responseConfirmation/>")
+        processing=ET.fromstring("<responseProcessingResult><ProcessingState>processing</ProcessingState></responseProcessingResult>")
+        result=ET.Element("responseProcessingResult")
+        ET.SubElement(result,"ProcessingState").text="complete"
+        container=ET.SubElement(result,"orderNotificationList");container.append(self.row())
+        with patch.dict(os.environ,{"EAT_API_TOKEN":"offline","EAT_EXT_SYSTEM":"offline"}),patch("tender_selection.intake_adapters.eat.reserve"),patch("tender_selection.eat_api._send",side_effect=[initial,processing,result]) as send,patch("tender_selection.intake_runtime.release_memory"):
+            first=self.adapter.execute(cell,rule)
+            self.assertTrue(first["waiting"],first)
+            uid=first["uid"];self.adapter.finish(cell,first);cell.refresh_from_db()
+            second=self.adapter.execute(cell,rule)
+            self.assertEqual(second["uid"],uid)
+            self.assertEqual(second["delay"],60)
+            self.adapter.finish(cell,second);cell.refresh_from_db()
+            self.assertIsNone(self.adapter.next_task(self.cfg.scope,timezone.now(),None))
+            third=self.adapter.execute(cell,rule)
+            self.assertEqual(third["notices"],1,third)
+            self.adapter.finish(cell,third);cell.refresh_from_db()
+            self.assertEqual(cell.state,"done")
+            self.assertEqual([call.args[0] for call in send.call_args_list],["order/requestOrderList","processingResult","processingResult"])
+        self.assertEqual(TenderHistory.objects.filter(source="eat").count(),1)
+
+    def test_stale_enrichment_does_not_change_law(self):
+        from .intake_adapters.eat import list_facts
+        from .eis_intake_store import observe,history_facts
+        from .models import TenderHistory,Tender
+        rule=LocalFilter(self.cfg.rules)
+        facts=list_facts(self.row());observe(facts,None,rule)
+        row=TenderHistory.objects.get(source="eat")
+        stale={**history_facts(row),"fingerprint":"old","law":"fz44","enrichment":True,"needs_details":False}
+        self.assertEqual(observe(stale,{},rule),"stale")
+        row.refresh_from_db();self.assertEqual(row.law,"unknown")
+        self.assertFalse(Tender.objects.exists())
+
+class ProviderQuotaIsolationTests(TransactionTestCase):
+    def test_eat_and_eis_have_independent_ledgers(self):
+        if connection.vendor!="postgresql":self.skipTest("PostgreSQL integration test")
+        from .intake_registry import adapter_for
+        from .intake_quota import reserve,block,available
+        from .models import EisRequestReceipt
+        from .eis_intake_transport import MINUTE_LIMIT,SafeError
+        cfg=EisIntakeSettings.load();cfg.enabled=True;cfg.scope={**cfg.scope,"sources":["eis","eat"]};cfg.controller={"authorized_sources":{"eat":True}};cfg.save()
+        eis=adapter_for("eis");eat=adapter_for("eat")
+        EisRequestReceipt.objects.bulk_create([EisRequestReceipt(source="eis",at=timezone.now(),kind="primary_soap") for _ in range(MINUTE_LIMIT)])
+        self.assertFalse(available(eis,timezone.now()))
+        self.assertTrue(available(eat,timezone.now()))
+        reserve(eat,"primary_soap",timeout=0)
+        self.assertEqual(EisRequestReceipt.objects.filter(source="eat").count(),1)
+        block(eat,60)
+        self.assertFalse(available(eat,timezone.now()))
+        self.assertFalse(EisRequestReceipt.objects.filter(source="eis",kind="quota_block").exists())

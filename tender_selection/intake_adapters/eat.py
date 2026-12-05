@@ -38,7 +38,7 @@ def list_facts(row):
            "price":str(price) if price is not None else None,"deadline":eat_api._datetime(v(row,"expireTime")),
            "published":None,"revision":0,"region":int(region) if region.isdigit() and 0<int(region)<100 else None,
            "purchase_type":"eatSession","okpd2":[],"customer_inn":"","url":valid_url(v(row,"url")),
-           "needs_details":True,"provider_data":{"categories":categories,"state":v(row,"state"),"session_start":v(row,"startTime")}}
+           "needs_details":True,"provider_data":{"categories":categories,"state":v(row,"state"),"session_start":v(row,"startTime"),"present":True}}
     # Only fields that affect search/admission and schedule, not changing best bid.
     facts["fingerprint"]=hashlib.sha256(json.dumps(facts,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
     return facts
@@ -67,9 +67,9 @@ class Adapter:
     def recover(self,now):
         pass
     def scope_query(self,query,scope):
-        return query.filter(law__in=[*scope["eat_laws"],"unknown"])
+        return query.filter(law__in=[*scope["eat_laws"],"unknown"]).exclude(eis_index__provider_data__present=False)
     def accepts(self,facts,scope):
-        return facts.get("law") in [*scope["eat_laws"],"unknown"]
+        return facts.get("law") in [*scope["eat_laws"],"unknown"] and facts.get("provider_data",{}).get("present",True)
     def status_description(self,scope):
         return "Действующие и запланированные сессии · закон уточняется по деталям"
     def legacy_report(self,config,values):
@@ -100,10 +100,19 @@ class Adapter:
                 cell.save(update_fields=["state","stats","error","retry_at"])
         return None
     def next_task(self,scope,now,context):
-        qs=self.cells(scope).filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
-        # A ready list poll has first priority; while it is waiting, detail jobs
-        # may run but no second list request is initiated.
-        return qs.filter(period="snap").order_by("window_start").first() or qs.filter(period="info").order_by("window_start","pk").first()
+        all_cells=self.cells(scope)
+        qs=all_cells.filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
+        # A provider with unknown quotas has only one outstanding upstream UID.
+        # A pending poll does not occupy a thread or prevent other providers.
+        outstanding=all_cells.filter(state__in=["retry","running"],stats__has_key="uid").first()
+        if outstanding:
+            return qs.filter(pk=outstanding.pk).first()
+        snapshot=qs.filter(period="snap").order_by("window_start").first()
+        detail=qs.filter(period="info").order_by("window_start","pk").first()
+        if snapshot and detail:
+            last=all_cells.filter(state="done").order_by("-finished_at").first()
+            return detail if last and last.period=="snap" else snapshot
+        return snapshot or detail
     def execute(self,cell,rule):
         from ..models import TenderHistory
         from ..eis_intake_store import observe,history_facts
@@ -142,10 +151,22 @@ class Adapter:
                     if not any(eat_api._local(x.tag)=="orderNotificationList" for x in root.iter()) and not eat_api._orders(root):
                         raise SafeError("EAT response without list container")
                     orders=eat_api._orders(root)
+                    seen=set()
                     for item in orders:
-                        facts=list_facts(item)
+                        facts=list_facts(item);seen.add(facts["number"])
                         counts[observe(facts,None,rule)]+=1
                         counts["notices"]+=1
+                    # A complete rich-list response may stop listing a session
+                    # before the saved deadline. Do not admit it from stale data.
+                    from django.db import transaction
+                    with transaction.atomic():
+                        missing=TenderHistory.objects.select_for_update().filter(source=self.key,tender__isnull=True,
+                            decision_source="auto",eis_index__provider_data__present=True).exclude(purchase_number__in=seen)
+                        for old in missing.iterator(chunk_size=200):
+                            old.eis_index={**old.eis_index,"provider_data":{**old.eis_index.get("provider_data",{}),"present":False}}
+                            old.rule_version="";old.filtered_out=True;old.reason_code="source_unavailable"
+                            old.reason_text="Не присутствует в последнем полном списке источника"
+                            old.save(update_fields=["eis_index","rule_version","filtered_out","reason_code","reason_text"])
                 else:
                     if eat_api._value(root,"OrderNumber")!=row.purchase_number:raise SafeError("EAT detail number mismatch")
                     law=eat_api.legal_basis(root)

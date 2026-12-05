@@ -26,6 +26,7 @@ REASONS={
     "law_unknown":"Закон не подтверждён",
     "primary_scope":"Вне первичного фильтра",
     "identity_conflict":"Номер уже существует у другого источника",
+    "source_unavailable":"Нет в последнем полном списке источника",
 }
 
 def notice_facts(node, region):
@@ -72,10 +73,10 @@ def without_items(index):
 def expired_unadmitted(now):
     return TenderHistory.objects.filter(
         tender__isnull=True, decision_source="auto",
-        own_funnel=False, was_opened=False, filtered_out=True,
+        own_funnel=False, was_opened=False,
         eis_observed_at__isnull=False, collecting_finished_at__lte=now,
         eis_index__has_key="item_names",
-    ).filter(outcome_status="")
+    ).filter(Q(filtered_out=True)|Q(reason_code="needs_details"),outcome_status="")
 
 def prune_expired_index(now=None):
     """Trim only expired, automatically excluded, never-worked records.
@@ -90,7 +91,11 @@ def prune_expired_index(now=None):
             if history is None:
                 continue
             history.eis_index = without_items(history.eis_index)
-            history.save(update_fields=["eis_index"])
+            fields_to_save=["eis_index"]
+            if history.reason_code=="needs_details":
+                history.reason_code="expired";history.reason_text=REASONS["expired"];history.filtered_out=True
+                fields_to_save+=["reason_code","reason_text","filtered_out"]
+            history.save(update_fields=fields_to_save)
             removed += 1
     return removed
 
@@ -181,7 +186,7 @@ def observe(facts,payload,rule):
         old=history.eis_index
         if facts.get("enrichment") and old.get("fingerprint")!=facts["fingerprint"]:
             return "stale"
-        if old.get("fingerprint")==facts["fingerprint"] and not (old.get("needs_details") and not facts.get("needs_details")):
+        if old.get("fingerprint")==facts["fingerprint"] and not (old.get("needs_details") and not facts.get("needs_details")) and old.get("provider_data",{}).get("present",True):
             return "duplicate"
     elif history.eis_index:
         previous=(int(history.eis_index.get("revision",0)),_dt(history.eis_index.get("published")))

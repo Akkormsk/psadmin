@@ -61,7 +61,13 @@ def run(watch=True):
                     a,cell=futures.pop(f)
                     try:result=f.result()
                     except Exception as exc:result={"error":type(exc).__name__,"elapsed":0}
-                    a.finish(cell,result)
+                    try:
+                        a.finish(cell,result)
+                    except Exception as exc:
+                        # Keep a recoverable durable task, isolate one adapter's failure.
+                        EisCollectionCell.objects.filter(pk=cell.pk).update(state="retry",retry_at=timezone.now()+timedelta(seconds=a.policy.poll_interval),error=type(exc).__name__)
+                        errors[a.key]=type(exc).__name__
+                        result={"error":type(exc).__name__,"elapsed":0}
                     adaptives[a.key].adjust(result,1+sum(1 for x,_ in futures.values() if x.key==a.key),resources())
                     if a.fatal(result):
                         fault(a,result.get("error","access rejected"))
