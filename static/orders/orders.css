@@ -1,0 +1,37 @@
+.order-page .panel { padding: 1rem; margin-block: 1rem; }
+.order-header, .order-actions, .order-settings, .order-markup, .order-totals, .order-saved li {
+  display: flex; align-items: end; flex-wrap: wrap; gap: .75rem;
+}
+.order-header { margin-bottom: 1rem; }
+.order-header label { flex: 1 1 16rem; }
+.order-page label { display: grid; gap: .25rem; font-size: .875rem; min-width: 0; }
+.order-page input { width: 100%; min-width: 0; }
+.order-line {
+  display: grid; grid-template-columns: auto minmax(8rem, 3fr) repeat(3, minmax(5rem, 1.3fr)) minmax(4rem, 1fr) auto;
+  align-items: end; gap: .5rem; padding-block: .5rem;
+}
+.order-page button[hidden] { display: none; }
+.order-sale { position: relative; }
+.order-sale input { border-color: #658d72; }
+.order-sale .is-manual { border-color: #86909c; padding-inline-end: 1.8rem; }
+.order-grip, .order-remove, .order-reset { background: none; border: 0; color: inherit; padding: .35rem; }
+.order-grip { cursor: grab; touch-action: none; }
+.order-reset { position: absolute; inset-inline-end: .1rem; bottom: .2rem; }
+.order-line-totals { display: grid; font-variant-numeric: tabular-nums; font-size: .875rem; }
+.order-settings { margin-block: 1rem; }
+.order-settings > label, .order-markup label { flex: 1 1 7rem; max-width: 13rem; }
+.order-markup { flex: 1 1 14rem; }
+.order-markup output { align-self: center; font-variant-numeric: tabular-nums; }
+.order-totals > div { flex: 1 1 8rem; }
+.order-totals dd { margin: .25rem 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.order-saved { padding: 0; }
+.order-saved li { padding-block: .45rem; align-items: center; }
+.order-saved li > a { flex: 1 1 10rem; }
+#order-error { color: #ac2424; }
+@media (max-width: 48rem) {
+  .order-line { grid-template-columns: auto repeat(3, minmax(0, 1fr)) auto; }
+  .order-line label:has([data-field="name"]) { grid-column: 2 / 5; }
+  .order-grip { grid-row: 1 / 3; align-self: center; }
+  .order-remove { grid-column: 5; grid-row: 1; }
+  .order-line-totals { grid-column: 2 / 5; grid-auto-flow: column; justify-content: end; gap: .75rem; }
+}

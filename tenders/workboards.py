@@ -81,13 +81,56 @@ def create_tender_card(board, tender):
     )
 
 
+def visible_boards(user):
+    if not user.is_authenticated:
+        return WorkBoard.objects.none()
+    boards = WorkBoard.objects.all() if user.is_superuser else WorkBoard.objects.filter(created_by=user)
+    return boards.order_by("name", "pk")
+
+
+@transaction.atomic
+def send_order_to_board(estimate, actor):
+    from django.core.exceptions import PermissionDenied
+    from orders.models import Order, OrderPreferences
+
+    if not actor.is_superuser and estimate.owner_id != actor.pk:
+        raise PermissionDenied
+    order = Order.objects.select_for_update().get(pk=estimate.order_id)
+    existing = WorkBoardCard.objects.filter(order=order).first()
+    boards = visible_boards(actor)
+    if existing:
+        if not boards.filter(pk=existing.board_id).exists():
+            raise PermissionDenied
+        return existing
+    preferred = OrderPreferences.objects.filter(user=actor).values_list("default_board_id", flat=True).first()
+    board = (boards.filter(pk=preferred).first() if preferred else None) or boards.first()
+    if board is None:
+        raise ValidationError("Создайте доску, чтобы передать заказ в работу.")
+    column = board.columns.select_for_update().order_by("position", "pk").first()
+    if column is None:
+        raise ValidationError("Добавьте колонку на выбранную доску.")
+    lines = list(estimate.lines.all())
+    if not lines:
+        raise ValidationError("Добавьте товары, чтобы передать заказ в работу.")
+    last = order.commercial_items.aggregate(value=Max("position"))["value"]
+    start = 0 if last is None else last + 1
+    for position, line in enumerate(lines, start=start):
+        TenderCommercialItem.objects.get_or_create(
+            order=order, order_line=line,
+            defaults={"source_key": f"order-line:{line.pk}", "position": position},
+        )
+    return WorkBoardCard.objects.create(
+        board=board, column=column, order=order, position=_next_card_position(column),
+    )
+
+
 @transaction.atomic
 def move_card(card, column):
     locked = WorkBoardCard.objects.select_for_update().get(pk=card.pk)
     if column.board_id != locked.board_id:
         raise ValidationError("Нельзя перенести карточку на чужую доску через выбор колонки.")
-    if locked.task_id and column.kind == WorkBoardColumn.Kind.DONE:
-        progress = task_progress(locked.task)
+    if locked.work_subject and column.kind == WorkBoardColumn.Kind.DONE:
+        progress = task_progress(locked.work_subject)
         if progress["total"] and progress["done"] != progress["total"]:
             raise ValidationError("Сначала завершите обязательные критерии всех подзадач.")
     locked.column = column
@@ -125,19 +168,19 @@ def _lock_task_card(card, actor):
     from django.core.exceptions import PermissionDenied
     if not actor.is_superuser and locked.board.created_by_id != actor.pk:
         raise PermissionDenied
-    if not locked.task_id:
-        raise ValidationError("Редактирование ручного маршрута доступно только для задачи.")
+    if locked.work_subject is None:
+        raise ValidationError("Ручной маршрут доступен для задачи или заказа.")
     return locked
 
 
 def _task_item(card, item_id):
     from django.shortcuts import get_object_or_404
-    return get_object_or_404(TenderCommercialItem, pk=item_id, task_id=card.task_id, status="active")
+    return get_object_or_404(card.work_subject.commercial_items, pk=item_id, status="active")
 
 
 def _task_step(card, step_id):
     from django.shortcuts import get_object_or_404
-    return get_object_or_404(ComponentOperationStep, pk=step_id, route_plan__commercial_item__task_id=card.task_id,
+    return get_object_or_404(ComponentOperationStep, pk=step_id, route_plan__commercial_item__in=card.work_subject.commercial_items.all(),
                              route_plan__commercial_item__status="active")
 
 
@@ -146,7 +189,7 @@ def _task_check(card, checkpoint_id):
     return get_object_or_404(
         WorkCheckpoint,
         pk=checkpoint_id,
-        step__route_plan__commercial_item__task_id=card.task_id,
+        step__route_plan__commercial_item__in=card.work_subject.commercial_items.all(),
         step__route_plan__commercial_item__status="active",
     )
 
@@ -198,7 +241,7 @@ def _delete_checkpoints(checkpoints):
 def _reopen_if_needed(card):
     if card.column.kind != WorkBoardColumn.Kind.DONE:
         return
-    progress = task_progress(card.task)
+    progress = task_progress(card.work_subject)
     if progress["done"] != progress["total"]:
         target = card.board.columns.filter(kind=WorkBoardColumn.Kind.STANDARD).first()
         target = target or card.board.columns.get(kind=WorkBoardColumn.Kind.QUEUE)
@@ -211,6 +254,8 @@ def _reopen_if_needed(card):
 def edit_task_work(card, actor, action, data):
     """Shared server executor for task card mutations, scoped to the authorized card."""
     card = _lock_task_card(card, actor)
+    if card.order_id and action in {"edit_task", "add_item", "edit_item", "delete_item", "archive_item", "restore_item"}:
+        raise ValidationError("Состав заказа редактируется в расчёте.")
     if action in ("edit_task", "add_item", "edit_item", "add_step", "add_check"):
         name = _clean_name(data.get("name"), label="название", max_length=300)
     if action == "edit_task":
@@ -260,7 +305,7 @@ def edit_task_work(card, actor, action, data):
                                       required=data.get("required") in (True, "1", "on"))
     elif action == "move_item":
         _move_in_order(
-            card.task.commercial_items.filter(status="active"),
+            card.work_subject.commercial_items.filter(status="active"),
             data.get("item_id"),
             data.get("direction"), data.get("anchor_id"),
         )

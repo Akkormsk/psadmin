@@ -13,6 +13,7 @@ urlpatterns = [
     path("cash/", include("cash.urls")),
     path("payroll/", include("payroll.urls")),
     path("finance/", include("finance.urls")),
+    path("orders/", include("orders.urls")),
     path("tenders/", include("tenders.urls")),
     path("tender-selection/", include("tender_selection.urls")),
     path("", include("django.contrib.auth.urls")),  # login/logout

@@ -163,7 +163,7 @@ class AssistantToolRegistryTests(TestCase):
         self.assertEqual(areas["cash"]["name"], "Касса")
         self.assertEqual(
             set(areas),
-            {"calculator", "cash", "payroll", "finance", "tenders", "tender_selection"},
+            {"calculator", "cash", "payroll", "finance", "orders", "tenders", "tender_selection"},
         )
         self.assertNotIn("schema", areas)
         self.assertNotIn("action", areas)
@@ -172,8 +172,9 @@ class AssistantToolRegistryTests(TestCase):
             "cash": {"cash.bank_payments", "cash.reconciliations", "cash.transactions"},
             "finance": {"finance.kpi_rates", "finance.kpi_tiers", "finance.manager_settings", "finance.operating_expenses", "finance.payroll_lines", "finance.period_expenses", "finance.periods"},
             "payroll": {"finance.kpi_rates", "finance.kpi_tiers", "finance.manager_settings", "finance.payroll_lines", "payroll.order_records"},
-            "tenders": {"tenders.catalog_categories", "tenders.catalog_products", "tenders.catalog_suppliers", "tenders.counterparties", "tenders.lessons", "tenders.order_estimates", "tenders.order_lines", "tenders.orders", "tenders.production_stages", "tenders.production_types", "tenders.settings", "tenders.stage_counterparties", "tenders.tasks", "tenders.tender_estimates", "tenders.tender_lines", "tenders.workboard_cards", "tenders.workboard_columns", "tenders.workboards"},
-            "tender_selection": {"tender_selection.contract_statistics", "tender_selection.customers", "tender_selection.filter_settings", "tender_selection.tenders"},
+            "orders": {"orders.estimates", "orders.lines", "orders.orders"},
+            "tenders": {"tenders.catalog_categories", "tenders.catalog_products", "tenders.catalog_suppliers", "tenders.counterparties", "tenders.lessons", "tenders.production_stages", "tenders.production_types", "tenders.settings", "tenders.stage_counterparties", "tenders.tasks", "tenders.tender_estimates", "tenders.tender_lines", "tenders.workboard_cards", "tenders.workboard_columns", "tenders.workboards"},
+            "tender_selection": {"tender_selection.contract_statistics", "tender_selection.customers", "tender_selection.filter_settings", "tender_selection.tender_history", "tender_selection.tenders"},
         }
         for area_id, identifiers in expected_resources.items():
             resources = {item["id"]: item for item in available_resources(self.admin, area_id)}
@@ -1006,38 +1007,6 @@ class AssistantToolRegistryTests(TestCase):
             "period": "2026-10", "closed": False
         }, confirmed=True)["is_closed"])
 
-    def test_saved_order_and_tender_estimates_copy_and_delete_using_shared_service(self):
-        from .models import OrderEstimate, OrderLine, TenderEstimate, TenderLine
-
-        order = OrderEstimate.objects.create(owner=self.admin, name="Заказ", order_number="O-1")
-        OrderLine.objects.create(estimate=order, name="Тираж", quantity=10, nmck_unit=20)
-        with self.assertRaises(AssistantToolConfirmationRequired):
-            execute_tool("estimate.duplicate", self.admin, {"estimate_id": order.pk, "pipeline": False})
-        copy_id = execute_tool("estimate.duplicate", self.admin, {"estimate_id": order.pk, "pipeline": False}, confirmed=True)["estimate_id"]
-        copied = OrderEstimate.objects.get(pk=copy_id)
-        self.assertEqual(copied.order_number, "O-1")
-        self.assertEqual(copied.lines.count(), 1)
-        tender = TenderEstimate.objects.create(owner=self.admin, name="Тендер", tender_number="T-1")
-        TenderLine.objects.create(estimate=tender, name="Папки", quantity=5, nmck_unit=100)
-        tender_copy = execute_tool("estimate.duplicate", self.admin, {"estimate_id": tender.pk, "pipeline": True}, confirmed=True)
-        self.assertEqual(TenderEstimate.objects.get(pk=tender_copy["estimate_id"]).lines.count(), 1)
-        self.assertTrue(execute_tool("estimate.delete", self.admin, {"estimate_id": copy_id, "pipeline": False}, confirmed=True)["deleted"])
-        self.assertFalse(OrderEstimate.objects.filter(pk=copy_id).exists())
-        self.assertTrue(OrderEstimate.objects.filter(pk=order.pk).exists())
-
-    def test_shared_order_estimate_status_checks_owner_and_writes_status(self):
-        from .models import Order, OrderEstimate
-        estimate = OrderEstimate.objects.create(owner=self.admin, name="Заказ со статусом", order_number="O-ST")
-        params = {"estimate_id": estimate.pk, "status": Order.PENDING}
-        with self.assertRaises(AssistantToolConfirmationRequired):
-            execute_tool("estimate.order_status", self.admin, params)
-        with self.assertRaisesRegex(Exception, "Недостаточно прав"):
-            execute_tool("estimate.order_status", self.user, params, confirmed=True)
-        result = execute_tool("estimate.order_status", self.admin, params, confirmed=True)
-        self.assertEqual(result["status"], Order.PENDING)
-        estimate.refresh_from_db()
-        self.assertEqual(estimate.order.status, Order.PENDING)
-
     def test_complete_tender_filters_macro_updates_only_specified_fields(self):
         from tender_selection.models import FilterSettings
 
@@ -1107,28 +1076,6 @@ class AssistantToolRegistryTests(TestCase):
         self.assertEqual(OwnerFeedbackEvent.objects.filter(interaction=question).count(), 1)
         self.assertEqual(execute_tool("tender.owner_question_answer", self.admin, args, confirmed=True)["status"], "resolved")
         self.assertEqual(OwnerFeedbackEvent.objects.filter(interaction=question).count(), 1)
-
-    def test_estimate_save_recomputes_and_updates_same_record(self):
-        from .models import TenderEstimate
-        args = {
-            "pipeline": True, "tender_number": "CALC-007",
-            "name": "Папки", "lines": [{
-                "name": "Папка", "quantity": "10", "nmck_unit": "300",
-                "material_unit": "100", "application_unit": "20",
-                "logistics_unit": "10",
-            }],
-        }
-        with self.assertRaises(AssistantToolConfirmationRequired):
-            execute_tool("estimate.save", self.admin, args)
-        created = execute_tool("estimate.save", self.admin, args, confirmed=True)
-        self.assertFalse(created["incomplete"])
-        saved = TenderEstimate.objects.get(pk=created["estimate_id"])
-        self.assertEqual(saved.lines.count(), 1)
-        args.update(estimate_id=saved.pk, name="Папки изменены")
-        updated = execute_tool("estimate.save", self.admin, args, confirmed=True)
-        self.assertEqual(updated["estimate_id"], saved.pk)
-        self.assertEqual(TenderEstimate.objects.get(pk=saved.pk).name, "Папки изменены")
-        self.assertEqual(TenderEstimate.objects.count(), 1)
 
     def test_feedback_decision_rejects_unknown_batch(self):
         with self.assertRaisesRegex(Exception, "Неверный идентификатор"):

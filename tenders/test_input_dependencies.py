@@ -28,13 +28,13 @@ class InputDependenciesSmokeTests(TestCase):
             engine_key='saved', dedupe_key='saved', input_fingerprint='saved', result={'cost': '500'})
         self.estimate = TenderEstimate.objects.get(pk=push_to_estimate(self.tender, self.admin))
         import json
-        from .estimate_actions import persist_estimate
+        from .estimate_actions import persist_tender_estimate
         from .models import TenderSettings
         lines = [{'id': line.pk, 'name': line.name, 'quantity': str(line.quantity), 'nmck_unit': str(line.nmck_unit),
             'material_unit': str(line.nmck_unit / 2), 'application_unit': '0', 'logistics_unit': '0', 'requirements': line.requirements}
             for line in self.estimate.lines.all()]
-        self.estimate, error, _ = persist_estimate(self.admin, {'tender_number': self.estimate.tender_number,
-            'name': self.estimate.name, 'lines_json': json.dumps(lines)}, self.estimate, TenderSettings.objects.get(pk=1), pipeline=True)
+        self.estimate, error, _ = persist_tender_estimate(self.admin, {'tender_number': self.estimate.tender_number,
+            'name': self.estimate.name, 'lines_json': json.dumps(lines)}, self.estimate, TenderSettings.objects.get(pk=1))
         self.assertIsNone(error)
         self.old_summary = deepcopy(self.estimate.summary_snapshot)
         _save_risk_result(self.tender, {'risk_factors': [], 'risk_facts': {'documents_sufficient': True}, 'legal_risks': 'Прежняя оценка'}, ['ТЗ'])
@@ -63,8 +63,10 @@ class InputDependenciesSmokeTests(TestCase):
         self.assertEqual(source_route_snapshots(self.tender)[proposal.pk]['state'], 'stale')
         from django.urls import reverse
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid read')):
-            response = self.client.get(reverse('tender_worklist_estimate', args=[self.estimate.pk]))
-        self.assertContains(response, 'Исходные данные изменились')
+            response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]))
+        self.assertContains(response, 'Сохранённые товары и суммы')
+        self.assertEqual(response.context['product_calculation']['input_status']['state'], 'stale')
+        self.assertFalse(response.context['product_calculation']['editable'])
 
     def test_route_refresh_keeps_existing_operations_and_saved_work_unit(self):
         self.prepare()

@@ -29,11 +29,10 @@ class EstimateSourceTransferTests(TestCase):
         self.assertEqual(facts, {'Материал': 'металл', 'Нанесение': 'гравировка'})
         self.assertTrue(line.requirements['source_item_id'])
         self.assertEqual(line.requirements['source_name'], 'Ручка')
-        import json
         from django.urls import reverse
-        response = self.client.get(reverse('tender_pipeline_estimate', args=[estimate.pk]))
+        response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]))
         self.assertEqual(response.status_code, 200)
-        displayed = next(row for row in json.loads(response.context['initial_lines_json']) if row['name'] == 'Ручка')
+        displayed = next(row for row in response.context['product_calculation']['lines'] if row['name'] == 'Ручка')
         self.assertEqual(displayed['requirements']['requirements'], line.requirements['requirements'])
 
     def test_unaccepted_proposals_are_not_used_and_existing_calculation_is_not_overwritten(self):

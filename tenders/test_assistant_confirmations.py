@@ -141,7 +141,7 @@ class AssistantConfirmationSafetyTests(TestCase):
     def test_generic_choices_and_conditional_references_do_not_change_arguments(self):
         from copy import deepcopy
         from uuid import uuid4
-        from .models import OrderEstimate
+        from orders.models import OrderEstimate
         from .assistant_tools import AssistantTool, register_tool
         from . import assistant_tools
 
@@ -154,7 +154,7 @@ class AssistantConfirmationSafetyTests(TestCase):
             selector: {"type": "boolean", "label": "Выбранный вид"},
             identifier: {"type": "integer", "label": "Объект", "reference": {
                 "model": [{"when": {selector: True}, "model": "tenders.TenderEstimate"},
-                          {"when": {selector: False}, "model": "tenders.OrderEstimate"}], "label": "name"}},
+                          {"when": {selector: False}, "model": "orders.OrderEstimate"}], "label": "name"}},
             choice: {"type": "string", "label": "Решение", "choices": [("arbitrary-code", "Понятное решение")]},
         }, False, True, True, lambda user, payload: payload))
         try:

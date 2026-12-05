@@ -20,7 +20,7 @@ from .services import TenderAIError
 
 @login_required
 def console(request):
-    return redirect("tender_home")
+    return redirect("orders:home")
 
 
 @login_required

@@ -4,6 +4,9 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Optional
 
 CENT = Decimal("0.01")
+PERCENT = Decimal("100")
+DEFAULT_VAT = Decimal("5")
+COEFFICIENT_UNIT = Decimal("0.0001")
 ZERO = Decimal("0")
 
 
@@ -28,6 +31,7 @@ class LinePrice:
     quantity: Optional[Decimal]
     unit_cost: Optional[Decimal]
     manual_unit_price: Optional[Decimal] = None
+    fixed_unknown: bool = False
 
     def __post_init__(self):
         for key in ("quantity", "unit_cost", "manual_unit_price"):
@@ -39,13 +43,13 @@ class LinePrice:
         coefficient = number(coefficient)
         if self.manual_unit_price is not None:
             return money(self.manual_unit_price)
-        if self.unit_cost is None:
+        if self.fixed_unknown or self.unit_cost is None:
             return None
         return money(self.unit_cost * coefficient)
 
     def reset(self):
         # Never discard a fixed price when automatic pricing is impossible.
-        return replace(self, manual_unit_price=None) if self.unit_cost is not None else self
+        return replace(self, manual_unit_price=None, fixed_unknown=False) if self.unit_cost is not None else self
 
 
 def apply_to_all(lines):
@@ -57,7 +61,18 @@ def total_known(values):
     return sum(values, ZERO) if values and all(v is not None for v in values) else None
 
 
-def calculate_order(lines, coefficient, vat_rate=Decimal("5"), delivery=ZERO, extra_expenses=ZERO):
+def line_amounts(quantity, cost, price, *, manual):
+    return {
+        "sale_unit": price,
+        "sale_total": money(price * quantity) if price is not None and quantity is not None else None,
+        "cost_total": money(cost * quantity) if cost is not None and quantity is not None else None,
+        "coefficient": (price / cost).quantize(COEFFICIENT_UNIT, rounding=ROUND_HALF_UP)
+        if manual and price is not None and cost else None,
+        "is_manual": manual,
+    }
+
+
+def calculate_order(lines, coefficient, vat_rate=DEFAULT_VAT, delivery=ZERO, extra_expenses=ZERO):
     """Sale prices include VAT; costs are expense amounts actually entered.
 
     A missing cost is unknown, not zero. Order-wide expenses are counted once.
@@ -65,23 +80,18 @@ def calculate_order(lines, coefficient, vat_rate=Decimal("5"), delivery=ZERO, ex
     silently recalculated during migration or read-only access.
     """
     coefficient, vat_rate = number(coefficient), number(vat_rate)
-    if vat_rate > 100:
+    if vat_rate > PERCENT:
         raise ValueError("VAT rate exceeds 100 percent")
     delivery, extra_expenses = money(number(delivery)), money(number(extra_expenses))
-    rows = []
-    for line in lines:
-        price = line.sale_unit(coefficient)
-        qty, cost = line.quantity, line.unit_cost
-        rows.append({
-            "sale_unit": price,
-            "sale_total": money(price * qty) if price is not None and qty is not None else None,
-            "cost_total": money(cost * qty) if cost is not None and qty is not None else None,
-            "is_manual": line.manual_unit_price is not None,
-        })
+    rows = [
+        line_amounts(line.quantity, line.unit_cost, line.sale_unit(coefficient),
+                     manual=line.fixed_unknown or line.manual_unit_price is not None)
+        for line in lines
+    ]
     sale = total_known(row["sale_total"] for row in rows)
     products = total_known(row["cost_total"] for row in rows)
     cost = None if products is None else products + delivery + extra_expenses
-    net = None if sale is None else money(sale / (1 + vat_rate / 100))
+    net = None if sale is None else money(sale / (1 + vat_rate / PERCENT))
     return rows, {
         "product_cost": products,
         "delivery": delivery,

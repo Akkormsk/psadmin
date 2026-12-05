@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 import json
 import re
 
-from .models import Order, OrderEstimate, OrderLine, TenderEstimate, TenderLine
+from .models import TenderEstimate, TenderLine
 from .services import calculate_tender, calculation_group_quotes
 
 
@@ -14,59 +14,21 @@ class EstimateActionError(ValueError):
     pass
 
 
-def estimate_for_user(user, estimate_id, pipeline):
-    model = TenderEstimate if pipeline else OrderEstimate
-    estimate = model.objects.filter(pk=estimate_id).first()
+def estimate_for_user(user, estimate_id):
+    estimate = TenderEstimate.objects.filter(pk=estimate_id, tender__isnull=False).first()
     if estimate is None or (not user.is_superuser and estimate.owner_id != user.pk):
         raise EstimateActionError("Расчёт не найден или недоступен")
     return estimate
 
 
 @transaction.atomic
-def duplicate_estimate(user, estimate_id, pipeline):
-    original = estimate_for_user(user, estimate_id, pipeline)
-    model = TenderEstimate if pipeline else OrderEstimate
-    line_model = TenderLine if pipeline else OrderLine
-    name = f"{original.name} (копия)"[:300]
-    fields = {
-        "owner": user, "name": name,
-        "reduction_percent": original.reduction_percent,
-        "russia_delivery": original.russia_delivery,
-        "vat_rate_snapshot": original.vat_rate_snapshot,
-        "summary_snapshot": original.summary_snapshot,
-        "document_analysis": original.document_analysis,
-    }
-    if pipeline:
-        fields.update(tender=original.tender, tender_number=original.tender_number, result_notes="")
-    else:
-        fields.update(order=Order.objects.create(name=name), order_number=original.order_number, notes="")
-    new_estimate = model.objects.create(**fields)
-    line_model.objects.bulk_create([
-        line_model(
-            estimate=new_estimate, sort_order=line.sort_order, name=line.name,
-            quantity=line.quantity, nmck_unit=line.nmck_unit,
-            material_unit=line.material_unit, application_unit=line.application_unit,
-            logistics_unit=line.logistics_unit, product_url=line.product_url,
-            comment=line.comment, requirements=line.requirements, group_key=line.group_key, group_name=line.group_name,
-            **({"commercial_item_id": line.commercial_item_id, "component_id": line.component_id} if pipeline else {}),
-        )
-        for line in original.lines.all()
-    ])
-    return {"estimate_id": new_estimate.pk, "pipeline": bool(pipeline)}
-
-
-@transaction.atomic
-def delete_estimate(user, estimate_id, pipeline):
-    estimate = estimate_for_user(user, estimate_id, pipeline)
-    estimate.delete()
-    return {"deleted": True, "estimate_id": estimate_id, "pipeline": bool(pipeline)}
-
-@transaction.atomic
 def set_tender_estimate_status(user, estimate_id, status):
     from tender_selection.models import Tender
     from tender_selection.services import archive_tender
 
-    estimate = estimate_for_user(user, estimate_id, True)
+    if not user.is_superuser:
+        raise EstimateActionError("Изменение стадии тендера доступно владельцу системы.")
+    estimate = estimate_for_user(user, estimate_id)
     if not estimate.tender_id or status not in dict(Tender.OUTCOME_STATUS_CHOICES):
         raise EstimateActionError("Неверный статус или тендер недоступен")
     if status == Tender.OUTCOME_PENDING and (estimate.summary_snapshot or {}).get("is_incomplete", True):
@@ -84,37 +46,28 @@ def set_tender_estimate_status(user, estimate_id, status):
             "requires_result": status in {Tender.OUTCOME_LOST, Tender.OUTCOME_WON}}
 
 
-@transaction.atomic
-def set_order_estimate_status(user, estimate_id, status):
-    estimate = estimate_for_user(user, estimate_id, False)
-    if status not in dict(Order.STATUS_CHOICES):
-        raise EstimateActionError("Недопустимый статус заказа")
-    if not estimate.order_id:
-        estimate.order = Order.objects.create(name=estimate.name)
-        estimate.save(update_fields=["order"])
-    order = estimate.order
-    order.status = status
-    order.save(update_fields=["status", "updated_at"])
-    return {"status": status, "label": order.get_status_display(), "order_id": order.pk}
-
 def _number(value, default="0"):
     return Decimal(str(value or default).replace(",", "."))
 
 @transaction.atomic
-def persist_estimate(user, data, estimate, settings, *, pipeline=False):
+def persist_tender_estimate(user, data, estimate, settings):
     """Parse the posted tender state and write it to ``estimate`` (creating
     one when it is ``None``). Returns ``(estimate, error, meta)`` — ``error``
     is a message string when nothing was saved, ``meta`` carries
     ``incomplete`` and the parsed ``posted_lines`` / ``posted_analysis``
     (kept even on a validation error so the form can re-render them).
     Shared by the plain form POST and the autosave endpoint."""
+    if not isinstance(estimate, TenderEstimate) or not estimate.tender_id:
+        raise EstimateActionError("Откройте расчёт внутри карточки тендера.")
+    if not user.is_superuser:
+        raise EstimateActionError("Изменение цен доступно владельцу системы.")
     meta = {"incomplete": False, "posted_lines": None, "posted_analysis": None}
-    if pipeline and estimate and estimate.tender_id:
+    if estimate.tender_id:
         from tender_selection.models import Tender
         Tender.objects.select_for_update().get(pk=estimate.tender_id)
     if estimate and estimate.pk:
         estimate = type(estimate).objects.select_for_update().get(pk=estimate.pk)
-    if pipeline and estimate and estimate.tender_id and estimate.tender.v2_commercial_items.filter(provenance__card_edit__isnull=False).exists():
+    if estimate.tender_id and estimate.tender.v2_commercial_items.filter(provenance__card_edit__isnull=False).exists():
         from .product_editing import save_route_prices
         try:
             estimate = save_route_prices(user, estimate, data)
@@ -122,7 +75,7 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
             return estimate, str(exc), meta
         meta['incomplete'] = estimate.summary_snapshot.get('is_incomplete', True)
         return estimate, None, meta
-    if pipeline and estimate and estimate.status == TenderEstimate.Status.FINALIZED:
+    if estimate.status == TenderEstimate.Status.FINALIZED:
         return estimate, "Зафиксированный расчёт нельзя изменить. Создайте его копию.", meta
     try:
         raw_lines = json.loads(data.get("lines_json", "[]"))
@@ -177,7 +130,7 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
                 "comment": str(row.get("comment", "")).strip(),
                 "requirements": requirements if isinstance(requirements, dict) else {},
             }
-            if pipeline and existing:
+            if existing:
                 line.update(commercial_item_id=existing.commercial_item_id, component_id=existing.component_id)
                 if existing.commercial_item_id or existing.component_id:
                     source_id = (existing.requirements or {}).get('source_item_id')
@@ -207,7 +160,7 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
         return estimate, "Проверьте реквизиты тендера и товарные позиции.", meta
 
     quotes = calculation_group_quotes(lines)
-    if pipeline and estimate and estimate.tender_id:
+    if estimate.tender_id:
         from .tender_data import prepare_tender_for_write
         try:
             prepare_tender_for_write(estimate.tender)
@@ -216,7 +169,6 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
     if any(line["nmck_unit"] <= 0 and line.get("group_key") not in quotes for line in lines):
         calculation_complete = False
     _calculated, summary = calculate_tender(lines, reduction_percent, russia_delivery, settings.vat_rate)
-    estimate = estimate or (TenderEstimate(owner=user) if pipeline else OrderEstimate(owner=user))
     if user.is_superuser and data.get("owner_id"):
         estimate.owner = get_object_or_404(get_user_model(), pk=data["owner_id"])
     estimate.tender_number = tender_number[:100]
@@ -225,23 +177,17 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
     estimate.russia_delivery = russia_delivery
     estimate.result_notes = data.get("result_notes", "").strip()[:5000]
     estimate.vat_rate_snapshot = settings.vat_rate
-    conditions_basis = (estimate.summary_snapshot or {}).get('conditions_fingerprint') if pipeline else None
+    conditions_basis = (estimate.summary_snapshot or {}).get('conditions_fingerprint')
     estimate.summary_snapshot = {key: value if key == "groups" else str(value) for key, value in summary.items()}
     estimate.summary_snapshot["is_incomplete"] = not calculation_complete
     if conditions_basis is not None:
         estimate.summary_snapshot['conditions_fingerprint'] = conditions_basis
     estimate.document_analysis = meta["posted_analysis"] or {}
-    if not pipeline and not estimate.order_id:
-        estimate.order = Order.objects.create(name=estimate.name)
-    elif not pipeline:
-        estimate.order.name = estimate.name
-        estimate.order.save(update_fields=["name", "updated_at"])
     estimate.save()
-    line_model = TenderLine if pipeline else OrderLine
     kept, created, updated = [], [], []
     for index, (line, pk) in enumerate(zip(lines, line_ids)):
         if pk is None:
-            created.append(line_model(estimate=estimate, sort_order=index, **line))
+            created.append(TenderLine(estimate=estimate, sort_order=index, **line))
         else:
             obj = existing_lines[pk]
             obj.sort_order = index
@@ -251,9 +197,9 @@ def persist_estimate(user, data, estimate, settings, *, pipeline=False):
             kept.append(pk)
     estimate.lines.exclude(pk__in=kept).delete()
     if updated:
-        line_model.objects.bulk_update(updated, ['sort_order', *lines[0].keys()])
+        TenderLine.objects.bulk_update(updated, ['sort_order', *lines[0].keys()])
     if created:
-        line_model.objects.bulk_create(created)
+        TenderLine.objects.bulk_create(created)
     meta["incomplete"] = not calculation_complete
     return estimate, None, meta
 
