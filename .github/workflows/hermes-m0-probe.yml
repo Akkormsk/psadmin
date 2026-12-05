@@ -1,0 +1,38 @@
+name: Hermes isolated M0 probe
+on:
+  push:
+    branches: [feature/hermes-implementation]
+    paths: [.github/workflows/hermes-m0-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psadmin-hermes-m0-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/feature/hermes-implementation'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate script
+        run: bash -n scripts/hermes_m0_probe.sh
+      - name: Configure strict TEST SSH
+        env:
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Run isolated probe (no deploy, no model calls)
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+        run: |
+          set -eu
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" 'timeout --signal=TERM --kill-after=30 480 bash -s' < scripts/hermes_m0_probe.sh
