@@ -4,6 +4,11 @@ on:
     branches: [feature/discovery-eis-mirror]
     paths: ['scripts/audit_discovery_readonly.py', '.github/workflows/audit-discovery-readonly.yml']
   workflow_dispatch:
+    inputs:
+      audit_scope:
+        type: choice
+        options: [discovery, inventory]
+        default: discovery
 permissions:
   contents: read
 jobs:
@@ -14,6 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Read collection counters from both databases
         env:
+          AUDIT_SCOPE: ${{ inputs.audit_scope }}
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
@@ -23,11 +29,18 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          audit_script=scripts/audit_discovery_readonly.py
+          if [ "$AUDIT_SCOPE" = inventory ]; then audit_script=scripts/release_inventory_readonly.py; fi
+          mkdir -p inventory-results
           for container in psadmin-web-1 psadmin-test-test-web-1; do
             echo "Read-only audit: $container"
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
-              "docker exec -i $container python manage.py shell --no-imports" < scripts/audit_discovery_readonly.py
+              "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' $container python manage.py shell --no-imports" < "$audit_script" > "inventory-results/$container.json"
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-readonly-inventory
+          path: inventory-results/
       - name: Inspect collection process identities without arguments or secrets
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
