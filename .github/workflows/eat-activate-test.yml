@@ -1,0 +1,88 @@
+name: EAT TEST owner-authorized activation
+on:
+  push:
+    branches: [feature/tender-intake-manual]
+    paths: ['.github/workflows/eat-activate-test.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eat-start-test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Verify installed release and authorize EAT only on TEST
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /home/deploy/psadmin-test/deploy/vds
+          test "$(sed -n 's/^sha=//p' ../../.twin-version)" = 7121ba126472a18d7e99a50568ba369aa417e760
+          cid="$(docker compose -f compose.test.yml ps -q test-discovery-collector)"
+          test -n "$cid"
+          test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' "$cid")" = "true false"
+          docker compose -f compose.test.yml exec -T test-discovery-collector python - <<'PY'
+          import os,json
+          from pathlib import Path
+          from datetime import timedelta
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from django.db import connection,transaction
+          from django.db.migrations.recorder import MigrationRecorder
+          from django.contrib.auth import get_user_model
+          from django.core.management import call_command
+          from django.test import RequestFactory,override_settings
+          from django.urls import reverse
+          from django.utils import timezone
+          from tender_selection.models import EisIntakeSettings
+          from tender_selection.intake_registry import adapters
+          from tender_selection.intake_runtime import resources,database_capacity
+          from tender_selection.views import filter_settings
+          assert "sha=7121ba126472a18d7e99a50568ba369aa417e760" in Path("/app/.twin-version").read_text().splitlines()
+          assert os.getenv("EIS_DIRECT_INTAKE")=="1" and os.getenv("GOSPLAN_API_DISABLED")=="1"
+          assert os.getenv("EAT_PULL_ENABLED")=="0" and os.getenv("TENDER_AUTOPULL_ENABLED")=="0"
+          assert os.getenv("EAT_API_TOKEN") and os.getenv("EAT_EXT_SYSTEM")
+          assert connection.vendor=="postgresql"
+          assert MigrationRecorder.Migration.objects.filter(app="tender_selection",name="0054_intake_source_queue").exists()
+          assert {a.key for a in adapters()}=={"eis","eat"}
+          cfg=EisIntakeSettings.load()
+          assert cfg.enabled and cfg.controller.get("activation_verified")
+          assert cfg.controller.get("providers",{}).get("eat",{}).get("updated_at")
+          assert timezone.now()-timezone.datetime.fromisoformat(cfg.controller["providers"]["eat"]["updated_at"])<timedelta(minutes=2)
+          assert database_capacity()>0 and resources()["headroom"]>0
+          owner=get_user_model().objects.filter(is_superuser=True,is_active=True).first()
+          assert owner
+          with override_settings(ALLOWED_HOSTS=["testserver"],SECURE_SSL_REDIRECT=False):
+              for query in ("","?tab=monitor","?tab=monitor&excluded=1"):
+                  req=RequestFactory().get(reverse("tender_selection:settings")+query);req.user=owner
+                  response=filter_settings(req)
+                  assert response.status_code==200
+                  assert "Мониторинг".encode() in response.content and "ЕАТ".encode() in response.content
+          print("PREFLIGHT",json.dumps({"installed_sha":"7121ba126472a18d7e99a50568ba369aa417e760","migration":True,"monitor":True,"credentials_present":True,"resources":resources()},default=str),flush=True)
+          with transaction.atomic():
+              cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+              scope=dict(cfg.scope)
+              scope["sources"]=list(dict.fromkeys([*scope.get("sources",["eis"]),"eat"]))
+              scope.setdefault("eat_laws",["fz44"])
+              cfg.scope=scope
+              cfg.controller={**cfg.controller,"eat_activation_authorized_at":timezone.now().isoformat(),"eat_activation_release":"7121ba126472a18d7e99a50568ba369aa417e760"}
+              cfg.save(update_fields=["scope","controller"])
+              call_command("collect_eis","--enable-source","eat")
+          cfg.refresh_from_db()
+          assert cfg.controller["authorized_sources"]["eat"] and "eat" in cfg.scope["sources"]
+          print("ACTIVATED",json.dumps({"sources":cfg.scope["sources"],"eat_laws":cfg.scope["eat_laws"],"eat":True,"eis":cfg.enabled}),flush=True)
+          PY
+          REMOTE
