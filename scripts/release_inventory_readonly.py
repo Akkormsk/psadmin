@@ -8,9 +8,12 @@ from django.conf import settings
 
 def digest(v): return hashlib.sha256(json.dumps(v,sort_keys=True,default=str).encode()).hexdigest()
 with transaction.atomic():
- with connection.cursor() as cursor: cursor.execute('SET TRANSACTION READ ONLY')
+ with connection.cursor() as cursor:
+  cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+  cursor.execute('SELECT transaction_timestamp()')
+  captured_at=str(cursor.fetchone()[0])
  tables=set(connection.introspection.table_names())
- output={'database_vendor':connection.vendor,'migrations':list(MigrationRecorder.Migration.objects.order_by('app','name').values_list('app','name')),'models':{},'flags':{},'versions':{}}
+ output={'captured_at':captured_at,'database_vendor':connection.vendor,'migrations':list(MigrationRecorder.Migration.objects.order_by('app','name').values_list('app','name')),'models':{},'flags':{},'versions':{}}
  for model in apps.get_models():
   if not model._meta.managed or model._meta.proxy or model._meta.db_table not in tables:continue
   label=model._meta.label
