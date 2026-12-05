@@ -35,7 +35,7 @@ class LayeredWorkspaceNavigationTests(TestCase):
         self.assertContains(response, 'id="app-workspace-stack"')
         self.assertContains(response, 'data-workspace-open')
         self.assertContains(response, "const browserHistory = window.history;")
-        self.assertContains(response, "removeToDepth(layers.length - 1);")
+        self.assertContains(response, "if (removeToDepth(layers.length - 1) === false)")
         self.assertContains(response, "if (reloadPage) window.location.reload();")
         self.assertContains(response, reverse("tender_selection:detail", args=[tender.pk]))
         self.assertContains(response, "let workspaceApi = null;")
@@ -53,7 +53,7 @@ class LayeredWorkspaceNavigationTests(TestCase):
         self.assertNotContains(response, 'data-navigation-back>← Назад')
         self.assertNotContains(response, "window.PSWorkspace")
 
-    def test_embedded_tender_opens_calculation_as_next_layer(self):
+    def test_embedded_tender_keeps_working_calculation_in_single_card(self):
         tender = Tender.objects.create(
             purchase_number="43",
             title="Тендер с расчётом",
@@ -75,13 +75,17 @@ class LayeredWorkspaceNavigationTests(TestCase):
 
         self.assertEqual(response.headers["X-Frame-Options"], "SAMEORIGIN")
         self.assertContains(response, '<body class="has-account-bar workspace-embedded ">', html=False)
-        self.assertContains(response, 'data-workspace-open')
+        # The accepted M2 workspace integrates calculation into Products,
+        # Analysis and Results; the old extra calculation layer was removed.
+        self.assertEqual(response.context["estimate"].pk, estimate.pk)
+        self.assertContains(response, 'class="container ts-detail ts-detail--document" data-workspace-single-layer')
         self.assertContains(response, 'data-tender-transition')
-        self.assertContains(response, reverse("tender_pipeline_estimate", args=[estimate.pk]))
-        self.assertContains(response, 'data-workspace-title="Расчёт"')
         self.assertContains(response, "ps-workspace-open")
-        self.assertContains(response, 'class="container ts-detail ts-detail--document"')
-        self.assertContains(response, 'class="workspace-action-stack"')
+        for tab in ("products", "analysis", "results"):
+            self.assertContains(response, f'id="ts-tab-{tab}" role="tab" aria-controls="ts-panel-{tab}"')
+            self.assertContains(response, f'id="ts-panel-{tab}" role="tabpanel"')
+        self.assertNotContains(response, 'data-workspace-title="Расчёт"')
+        self.assertNotContains(response, 'class="app-navigation"')
 
     def test_embedded_workspace_does_not_render_a_second_assistant(self):
         tender = Tender.objects.create(

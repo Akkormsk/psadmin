@@ -44,3 +44,30 @@ page('/cash/?date=2026-12-01',{current:collection('/cash/','/cash/','date'),y:30
 const differentDate = page('/cash/operations/new/',{back:parent('/cash/?date=2026-12-02','/cash/','date')});
 assert.equal(differentDate.back.href,'/cash/?date=2026-12-02');
 console.log('PASS: sibling tabs, URL filters, scroll, user isolation and fixed parent context');
+
+// Execute the existing workspace close functions against a small deterministic
+// stack. This protects behavior, not just the old spelling of a JS statement.
+const base = fs.readFileSync('templates/base.html', 'utf8');
+const removeStart = base.indexOf('function removeToDepth(depth) {');
+const removeEnd = base.indexOf('function open(rawUrl, title)', removeStart);
+const closeStart = base.indexOf('closeOne: function (refresh) {', removeEnd);
+const closeEnd = base.indexOf('closeAll: function () {', closeStart);
+assert.ok(removeStart >= 0 && removeEnd > removeStart && closeStart > removeEnd && closeEnd > closeStart);
+const closeCode = base.slice(removeStart, removeEnd) + '\nconst api = {' + base.slice(closeStart, closeEnd) + '}; api.closeOne(refresh);';
+function closeWorkspace({allow = true, depth = 2, refresh = false} = {}) {
+  const state = {removed: 0, history: 0, rootReloads: 0, frameReloads: 0, renders: 0};
+  const layers = Array.from({length: depth}, (_, i) => ({
+    element: {remove: () => state.removed++},
+    frame: {contentWindow: {psConfirmProductLeave: () => i !== depth - 1 || allow,
+      scrollY: 0, location: {reload: () => state.frameReloads++}}, addEventListener() {}},
+  }));
+  vm.runInNewContext(closeCode, {layers, refresh, refreshAfterBack: false,
+    historyEnabled: true, browserHistory: {back: () => state.history++},
+    renderStack: () => state.renders++, window: {location: {reload: () => state.rootReloads++}}});
+  return {...state, depth: layers.length};
+}
+assert.deepEqual(closeWorkspace({allow:false, refresh:true}), {removed:0, history:0, rootReloads:0, frameReloads:0, renders:0, depth:2});
+assert.deepEqual(closeWorkspace(), {removed:1, history:1, rootReloads:0, frameReloads:0, renders:1, depth:1});
+assert.deepEqual(closeWorkspace({depth:1, refresh:true}), {removed:1, history:0, rootReloads:1, frameReloads:0, renders:1, depth:0});
+assert.deepEqual(closeWorkspace({refresh:true}), {removed:1, history:1, rootReloads:0, frameReloads:1, renders:1, depth:1});
+console.log('PASS: workspace Up removes one layer, honors unsaved edits and refreshes the correct parent');
