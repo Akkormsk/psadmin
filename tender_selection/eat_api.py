@@ -53,7 +53,7 @@ def _xml_message(name, ext_system, uid, *, dates=None, order_number=None):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def _send(path, body, token, *, timeout=35):
+def _send(path, body, token, *, timeout=35, reserve=None):
     if path not in {
         "order/requestOrderList",
         "order/requestOrderListLite",
@@ -70,12 +70,26 @@ def _send(path, body, token, *, timeout=35):
             "Accept": "text/xml",
         },
     )
+    from .eis_intake_rules import direct_mode
+    if reserve is not None:
+        reserve()
+    elif direct_mode():
+        from .intake_registry import adapter_for
+        from .intake_quota import reserve as acquire,SafeError
+        try:
+            acquire(adapter_for("eat"),"secondary_soap",require_enabled=False,timeout=timeout)
+        except SafeError as exc:
+            raise EatError(str(exc)) from exc
     try:
         with urlopen(req, timeout=timeout) as res:
             if res.status != 200:
                 raise EatError(f"EAT HTTP {res.status}")
             payload = res.read(20 * 1024 * 1024 + 1)
     except HTTPError as exc:
+        if exc.code==429 and (reserve is not None or direct_mode()):
+            from .intake_registry import adapter_for
+            from .intake_quota import block
+            block(adapter_for("eat"),exc.headers.get("Retry-After"))
         raise EatError(f"EAT HTTP {exc.code} ({path})") from None
     except (URLError, OSError, TimeoutError):
         raise EatError("EAT connection failed") from None

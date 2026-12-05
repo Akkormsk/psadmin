@@ -6,7 +6,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from .models import Tender, TenderHistory, EisIntakeSettings
-from .eis_intake_rules import LocalFilter, default_rules, eis_selected
+from .eis_intake_rules import LocalFilter, default_rules, default_scope
+from .intake_registry import adapter_for, selected
 from .notification import parse_notification, _dt
 from .eis_source import _object
 
@@ -20,6 +21,10 @@ REASONS={
     "price":"НМЦК вне диапазона",
     "price_unknown":"НМЦК не подтверждена",
     "okpd2":"ОКПД2 не совпадает",
+    "needs_details":"Ожидает подтверждения реквизитов",
+    "law_unknown":"Закон не подтверждён",
+    "primary_scope":"Вне первичного фильтра",
+    "identity_conflict":"Номер уже существует у другого источника",
 }
 
 def notice_facts(node, region):
@@ -45,7 +50,7 @@ def notice_facts(node, region):
             price=None
     except (InvalidOperation,ValueError):
         price=None
-    facts={"number":number,"title":str(card.get("title") or ""),"item_names":[str(it["name"]) for it in items if it.get("name")],
+    facts={"source":Tender.EIS,"law":"fz44","number":number,"title":str(card.get("title") or ""),"item_names":[str(it["name"]) for it in items if it.get("name")],
            "okpd2":sorted({str(code) for it in items for code in (it.get("okpd2_codes") or ([it["code"]] if it.get("code") else []))}),"price":str(price) if price is not None else None,
            "deadline":(card.get("dates") or {}).get("collect_end"),"published":_dt(date),"revision":revision,"region":int(region),
            "purchase_type":payload["doc_type"],"customer_inn":str((card.get("customer") or {}).get("inn") or ""),
@@ -53,7 +58,10 @@ def notice_facts(node, region):
     return facts,payload
 
 def compact(facts):
-    return {"item_names":facts["item_names"],"revision":facts["revision"],"published":facts["published"].isoformat(),"parser_version":INDEX_PARSER_VERSION}
+    result={"item_names":facts["item_names"],"revision":facts.get("revision",0),"published":facts["published"].isoformat() if facts.get("published") else None,"parser_version":INDEX_PARSER_VERSION}
+    for key in ("fingerprint","needs_details","provider_data"):
+        if key in facts:result[key]=facts[key]
+    return result
 
 def without_items(index):
     # Keep version/publication metadata: an old duplicate cannot resurrect
@@ -62,7 +70,7 @@ def without_items(index):
 
 def expired_unadmitted(now):
     return TenderHistory.objects.filter(
-        source=Tender.EIS, tender__isnull=True, decision_source="auto",
+        tender__isnull=True, decision_source="auto",
         own_funnel=False, was_opened=False, filtered_out=True,
         eis_observed_at__isnull=False, collecting_finished_at__lte=now,
         eis_index__has_key="item_names",
@@ -86,7 +94,7 @@ def prune_expired_index(now=None):
     return removed
 
 def history_facts(history):
-    return {"number":history.purchase_number,"title":history.title,"item_names":history.eis_index.get("item_names",[]),
+    return {"source":history.source,"law":history.law,"fingerprint":history.eis_index.get("fingerprint"),"needs_details":history.eis_index.get("needs_details",False),"provider_data":history.eis_index.get("provider_data",{}),"number":history.purchase_number,"title":history.title,"item_names":history.eis_index.get("item_names",[]),
             "okpd2":history.okpd2,"price":history.max_price,"deadline":history.collecting_finished_at,
             "published":history.published_at,"revision":history.eis_index.get("revision",0),"region":history.region,
             "purchase_type":history.purchase_type,"customer_inn":history.customer_inn,"url":history.source_url}
@@ -97,17 +105,29 @@ def fields(facts, now):
                 published_at=facts["published"],collecting_finished_at=facts["deadline"],eis_url=facts["url"],
                 last_pulled_at=now)
 
-def apply_decision(history,facts,rule,now,payload=None):
-    reason,hits=rule.decide(facts,now)
-    history.rule_version=rule.version
+def apply_decision(history,facts,rule,now,payload=None,scope=None):
+    scope=scope or default_scope()
+    # Missing provider details must not be misclassified as an OKPD mismatch.
+    # Only preliminarily suitable records request enrichment.
+    effective=LocalFilter({**rule.rules,"okpd2":[]}) if facts.get("needs_details") else rule
+    reason,hits=effective.decide(facts,now)
+    if not adapter_for(history.source).accepts(facts,scope):
+        reason="primary_scope"
+    elif not reason and facts.get("needs_details"):
+        reason="needs_details"
+    elif not reason and history.law not in dict(Tender.LAW_CHOICES):
+        reason="law_unknown"
+    if not reason and Tender.objects.filter(law=history.law,purchase_number=facts["number"]).exclude(source=history.source).exists():
+        reason="identity_conflict"
+    history.rule_version="" if reason=="primary_scope" else rule.version
     history.plus_hits=hits["title_plus"]+hits["items_plus"]
     history.minus_hits=hits["title_minus"]+hits["items_minus"]
-    history.filter_snapshot={"intake":{"source":"eis","admitted":not reason},"hits":hits}
+    history.filter_snapshot={"intake":{"source":history.source,"admitted":not reason},"hits":hits}
     history.decision_source="auto"
     history.decision_at=now
     history.reason_code=reason
     history.reason_text=REASONS.get(reason,"")
-    history.filtered_out=bool(reason)
+    history.filtered_out=None if reason=="needs_details" else bool(reason)
     if reason:
         history.status=Tender.DISMISSED
         history.own_funnel=False
@@ -116,11 +136,11 @@ def apply_decision(history,facts,rule,now,payload=None):
         if facts.get("deadline") is not None and facts["deadline"] <= now:
             history.eis_index = without_items(history.eis_index)
         history.save()
-        return "excluded"
+        return "needs_details" if reason=="needs_details" else "excluded"
     values=fields(facts,now)
     if payload is not None:
         values.update(notification_raw=payload,notification_checked_at=now,notification_error="")
-    tender=Tender.objects.create(source=Tender.EIS,law="fz44",purchase_number=facts["number"],first_seen_at=now,**values)
+    tender=Tender.objects.create(source=history.source,law=history.law,purchase_number=facts["number"],first_seen_at=now,**values)
     # Tender.save links the same history row. Refresh before persisting decision
     # to avoid overwriting the saved identity or lifecycle metadata.
     TenderHistory.objects.filter(pk=history.pk).update(rule_version=rule.version,
@@ -132,11 +152,35 @@ def apply_decision(history,facts,rule,now,payload=None):
 @transaction.atomic
 def observe(facts,payload,rule):
     now=timezone.now()
-    identity=dict(source=Tender.EIS,law="fz44",purchase_number=facts["number"])
-    # Per-record row locking and unique identity make retries idempotent.
-    history,_=TenderHistory.objects.select_for_update().get_or_create(**identity,defaults={"own_funnel":False})
+    facts={**facts,"source":facts.get("source",Tender.EIS),"law":facts.get("law","fz44")}
+    identity=dict(source=facts["source"],law=facts["law"],purchase_number=facts["number"])
+    # Snapshot sources may initially lack legal basis. Keep the same index row
+    # when detail confirms it, instead of inventing a law or creating duplicates.
+    history=None
+    if facts.get("fingerprint"):
+        candidates=list(TenderHistory.objects.select_for_update().filter(source=facts["source"],purchase_number=facts["number"]).order_by("-own_funnel","pk")[:2])
+        if len(candidates)>1:
+            return "identity_conflict"
+        if candidates:
+            history=candidates[0]
+            if history.law in dict(Tender.LAW_CHOICES):
+                if facts["law"] in dict(Tender.LAW_CHOICES) and facts["law"]!=history.law:
+                    return "identity_conflict"
+                facts["law"]=history.law
+            elif facts["law"] in dict(Tender.LAW_CHOICES):
+                history.law=facts["law"]
+                history.save(update_fields=["law"])
+            identity["law"]=history.law
+    if history is None:
+        history,_=TenderHistory.objects.select_for_update().get_or_create(**identity,defaults={"own_funnel":False})
     existing=Tender.objects.filter(**identity).first()
-    if history.eis_index:
+    if facts.get("fingerprint"):
+        old=history.eis_index
+        if facts.get("enrichment") and old.get("fingerprint")!=facts["fingerprint"]:
+            return "stale"
+        if old.get("fingerprint")==facts["fingerprint"] and not (old.get("needs_details") and not facts.get("needs_details")):
+            return "duplicate"
+    elif history.eis_index:
         previous=(int(history.eis_index.get("revision",0)),_dt(history.eis_index.get("published")))
         current=(facts["revision"],facts["published"])
         if previous[1] is not None and current<=previous:
@@ -174,9 +218,10 @@ def observe(facts,payload,rule):
         for key,value in fields(facts,now).items():
             if value not in (None,"",[]):
                 setattr(existing,key,value)
-        existing.notification_raw=payload
-        existing.notification_checked_at=now
-        existing.notification_error=""
+        if payload is not None:
+            existing.notification_raw=payload
+            existing.notification_checked_at=now
+            existing.notification_error=""
         existing.save()
         return "updated"
     # A previously manually processed/dismissed detached history is protected.
@@ -190,7 +235,7 @@ def observe(facts,payload,rule):
     # Serialize admission with settings saves so an in-flight old rule cannot
     # admit a card after a user closes the faucet.
     config=EisIntakeSettings.objects.select_for_update().get(pk=1)
-    if not config.enabled or not eis_selected(config.scope):
+    if not config.enabled or not selected(config.scope,history.source) or not adapter_for(history.source).authorized(config.controller):
         # Persisted index is replayed later, not admitted while paused.
         history.rule_version=""
         history.decision_source="auto"
@@ -202,7 +247,7 @@ def observe(facts,payload,rule):
         history.save()
         return "excluded"
     current=LocalFilter({**default_rules(),**config.rules})
-    return apply_decision(history,facts,current,now,payload)
+    return apply_decision(history,facts,current,now,payload,scope={**default_scope(),**config.scope})
 
 def replay_one(pk,rule):
     with transaction.atomic():
@@ -213,25 +258,26 @@ def replay_one(pk,rule):
                 or (history.collecting_finished_at is not None and history.collecting_finished_at <= timezone.now())):
             return "protected"
         config=EisIntakeSettings.objects.select_for_update().get(pk=1)
-        if not config.enabled or not eis_selected(config.scope):
+        if not config.enabled or not selected(config.scope,history.source) or not adapter_for(history.source).authorized(config.controller):
             return "paused"
         current=LocalFilter({**default_rules(),**config.rules})
         if history.rule_version==current.version:
             return "protected"
-        return apply_decision(history,history_facts(history),current,timezone.now())
+        return apply_decision(history,history_facts(history),current,timezone.now(),scope={**default_scope(),**config.scope})
 
-def replay(rule,scope):
-    if not eis_selected(scope):
-        return
-    # Initial backfill depth is not an expiry date for already collected notices.
-    query=TenderHistory.objects.filter(source=Tender.EIS,law="fz44",tender__isnull=True,
-        decision_source="auto",own_funnel=False,was_opened=False,outcome_status="",
-        eis_observed_at__isnull=False,eis_index__has_key="item_names"
-    ).filter(Q(collecting_finished_at__gt=timezone.now())|Q(collecting_finished_at__isnull=True)).exclude(rule_version=rule.version)
-    if scope["regions"]:
-        query=query.filter(region__in=[int(x) for x in scope["regions"]])
-    query=query.filter(purchase_type__in=scope["methods"])
-    for pk in query.values_list("pk",flat=True).iterator(chunk_size=200):
-        if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
-            break
-        replay_one(pk,rule)
+def replay(rule,scope,source=None):
+    # No network work: providers supply only the local scope predicate.
+    from .intake_registry import adapters
+    scope={**default_scope(),**scope}
+    for adapter in adapters():
+        if (source is not None and source!=adapter.key) or not selected(scope,adapter.key):
+            continue
+        query=TenderHistory.objects.filter(source=adapter.key,tender__isnull=True,
+            decision_source="auto",own_funnel=False,was_opened=False,outcome_status="",
+            eis_observed_at__isnull=False,eis_index__has_key="item_names"
+        ).filter(Q(collecting_finished_at__gt=timezone.now())|Q(collecting_finished_at__isnull=True)).exclude(rule_version=rule.version)
+        query=adapter.scope_query(query,scope)
+        for pk in query.values_list("pk",flat=True).iterator(chunk_size=200):
+            if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
+                return
+            replay_one(pk,rule)

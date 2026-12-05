@@ -100,7 +100,7 @@ def run(watch=True):
                         try:
                             cell=a.next_task(scope,now,contexts[a.key])
                             if cell is None:continue
-                            if cell.error=="index parser repair":cell.stats={**cell.stats,"index_repair":True}
+                            a.claim(cell)
                             cell.state="running";cell.save(update_fields=["state","stats"])
                             futures[pool.submit(a.execute,cell,rule)]=(a,cell)
                             progress=True

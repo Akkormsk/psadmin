@@ -89,7 +89,7 @@ def _reserve(adapter,kind,require_enabled,timeout,start):
                 if not row or not row[0]:
                     raise SafeError("collection disabled")
                 scope,controller=(json.loads(x) if isinstance(x,str) else x for x in row[1:])
-                if not selected(scope,adapter.key) or not adapter.authorized(controller):
+                if not selected(scope,adapter.key) or not adapter.authorized(controller) or controller.get("source_faults",{}).get(adapter.key):
                     raise SafeError("collection disabled")
             now,delay=quota_state(cursor,adapter)
             if delay<=0:

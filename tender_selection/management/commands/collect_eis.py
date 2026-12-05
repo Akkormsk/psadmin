@@ -9,11 +9,27 @@ class Command(BaseCommand):
         parser.add_argument("--watch", action="store_true")
         parser.add_argument("--enable", action="store_true")
         parser.add_argument("--disable", action="store_true")
+        from tender_selection.intake_registry import source_choices
+        parser.add_argument("--enable-source",choices=[k for k,_ in source_choices()])
+        parser.add_argument("--disable-source",choices=[k for k,_ in source_choices()])
 
     def handle(self, *args, **options):
         if not direct_mode():
             raise CommandError("Direct intake is only available in its designated environment.")
         cfg=EisIntakeSettings.load()
+        if options["enable_source"] or options["disable_source"]:
+            from django.db import transaction
+            key=options["enable_source"] or options["disable_source"]
+            with transaction.atomic():
+                cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+                if options["enable_source"] and not cfg.controller.get("activation_verified"):
+                    raise CommandError("Activation preflight not verified.")
+                sources={**cfg.controller.get("authorized_sources",{}),key:bool(options["enable_source"])}
+                faults={**cfg.controller.get("source_faults",{})};faults.pop(key,None)
+                cfg.controller={**cfg.controller,"authorized_sources":sources,"source_faults":faults}
+                cfg.save(update_fields=["controller"])
+            self.stdout.write(f"{key}: authorization updated")
+            return
         if options["enable"]:
             # Deployment/acceptance does not run this command. Operational
             # release will separately verify token isolation and resource headroom.

@@ -1,7 +1,6 @@
 """EIS: retain the verified region/time/archive protocol and existing queue."""
 from datetime import timedelta
 from django.db.models import Q
-from . import __name__ as _package
 from ..intake_registry import Setting, Policy
 from ..eis_intake_rules import METHODS,region_directory
 from ..eis_intake_transport import MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL
@@ -21,7 +20,7 @@ class Adapter:
         return {"laws":["fz44"],**{s.name:s.default for s in self.settings()}}
     def authorized(self,controller):
         # Global activation is already checked by the controller/ledger.
-        return True
+        return controller.get("authorized_sources",{}).get(self.key,True)
     def prepare(self,config,now):
         from ..eis_intake_controller import collection_directory,set_controller
         regions,origin,error=collection_directory(config.controller.get("directory"))
@@ -44,6 +43,8 @@ class Adapter:
     def next_task(self,scope,now,context):
         from ..eis_intake_controller import next_collection_cell
         return next_collection_cell(scope["regions"] or [r["code"] for r in context],scope["methods"],now)
+    def claim(self,cell):
+        if cell.error=="index parser repair":cell.stats={**cell.stats,"index_repair":True}
     def execute(self,cell,rule):
         from ..eis_intake_controller import process_cell
         return process_cell(cell,rule)
