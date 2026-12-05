@@ -1,7 +1,7 @@
 name: EIS Moscow week five types
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-moscow-week-pilot.yml']
 permissions:
   contents: read

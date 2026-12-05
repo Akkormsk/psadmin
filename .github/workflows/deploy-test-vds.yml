@@ -146,7 +146,7 @@ concurrency:
 
 jobs:
   eis_manifest:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/tender-intake-manual' && inputs.inspect_eis_capacity && startsWith(inputs.eis_probe_mode, 'manifest:') && inputs.inspect_tender_number == '' && !inputs.inspect_eis_full_week && inputs.refresh_estimates == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/tender-intake' && inputs.inspect_eis_capacity && startsWith(inputs.eis_probe_mode, 'manifest:') && inputs.inspect_tender_number == '' && !inputs.inspect_eis_full_week && inputs.refresh_estimates == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -199,7 +199,7 @@ jobs:
           if-no-files-found: ignore
 
   eis_full_week:
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_eis_full_week && !startsWith(inputs.eis_probe_mode, 'manifest:') && github.ref == 'refs/heads/feature/tender-intake-manual'
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_eis_full_week && !startsWith(inputs.eis_probe_mode, 'manifest:') && github.ref == 'refs/heads/feature/tender-intake'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:

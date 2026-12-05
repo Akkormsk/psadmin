@@ -1,7 +1,7 @@
 name: EIS official region directory audit
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-region-directory-audit.yml']
 permissions:
   contents: read

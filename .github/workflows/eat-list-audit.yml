@@ -1,7 +1,7 @@
 name: EAT TEST list comparison
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eat-list-audit.yml']
 permissions:
   contents: read

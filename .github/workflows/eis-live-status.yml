@@ -1,7 +1,7 @@
 name: EIS TEST live status audit
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-live-status.yml']
 permissions:
   contents: read

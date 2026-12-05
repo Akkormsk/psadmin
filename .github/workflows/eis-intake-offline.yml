@@ -1,7 +1,7 @@
 name: EIS intake offline acceptance
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths:
       - 'tender_selection/eis_intake*.py'
       - 'tender_selection/intake_*.py'

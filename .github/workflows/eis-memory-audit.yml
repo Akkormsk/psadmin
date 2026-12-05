@@ -1,7 +1,7 @@
 name: EIS TEST memory audit
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-memory-audit.yml']
 permissions:
   contents: read

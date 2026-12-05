@@ -1,7 +1,7 @@
 name: EIS quota root cause audit
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-quota-audit.yml']
 permissions:
   contents: read

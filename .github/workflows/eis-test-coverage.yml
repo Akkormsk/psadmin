@@ -1,7 +1,7 @@
 name: EIS TEST coverage
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
   workflow_dispatch:
     inputs:
       action:
@@ -10,7 +10,7 @@ on:
         default: status
 jobs:
   coverage:
-    if: github.ref == 'refs/heads/feature/tender-intake-manual' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[start-eis-coverage]'))
+    if: github.ref == 'refs/heads/feature/tender-intake' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[start-eis-coverage]'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

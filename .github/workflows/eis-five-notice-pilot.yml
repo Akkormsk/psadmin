@@ -1,7 +1,7 @@
 name: EIS five notice types one day
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-five-notice-pilot.yml']
 permissions:
   contents: read

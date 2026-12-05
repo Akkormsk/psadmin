@@ -1,7 +1,7 @@
 name: EIS read-only activation preflight
 on:
   push:
-    branches: [feature/tender-intake-manual]
+    branches: [feature/tender-intake]
     paths: ['.github/workflows/eis-activation-preflight.yml']
 permissions:
   contents: read
