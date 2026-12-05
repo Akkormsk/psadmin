@@ -1,11 +1,10 @@
 {% for provider in source_cards %}
 <div class="intake-provider{% if not forloop.first %} eis-disclosure{% endif %}">
-<div class="panel-header"><h2 class="panel-title">{{ provider.label }}</h2><strong>{{ provider.state }}</strong></div>
+<div class="panel-header"><h2 class="panel-title">{{ provider.label }}</h2><span class="eis-provider-state" data-tone="{{ provider.tone }}"{% if provider.heartbeat %} title="Контроллер: {{ provider.heartbeat|date:'d.m.Y H:i:s' }}"{% endif %}><i aria-hidden="true"></i>{{ provider.state }}{% if provider.detail %}<span class="eis-state-detail">· {{ provider.detail }}</span>{% endif %}</span></div>
 <p class="eis-muted">{{ provider.description }}</p>
 {% if provider.metrics %}<div class="eis-metrics">{% for metric in provider.metrics %}<div><small>{{ metric.label }}</small><b>{{ metric.value }}{{ metric.suffix }}{% if metric.limit %} / {{ metric.limit }}{% endif %}</b>{% if metric.limit %}<progress max="{{ metric.limit }}" value="{{ metric.value }}"></progress>{% endif %}</div>{% endfor %}</div>{% endif %}
 {% if provider.progress %}<div class="eis-disclosure"><label>{{ provider.progress.label }}: {{ provider.progress.done }} / {{ provider.progress.total }}</label><progress max="{{ provider.progress.total|default:1 }}" value="{{ provider.progress.done }}"></progress><p class="eis-muted">{{ provider.progress.details }}</p></div>{% endif %}
-{% if provider.last_run %}<p class="eis-muted">Последний запуск: {{ provider.last_run|date:"d.m.Y H:i" }}</p>{% endif %}
-{% if provider.message %}<p>{{ provider.message }}</p>{% endif %}
+{% if provider.tone == 'warning' or provider.tone == 'error' %}<p class="eis-muted">{% if provider.last_run %}Последнее успешное завершение: {{ provider.last_run|date:"d.m.Y H:i:s" }}{% endif %}{% if provider.tone == 'warning' and provider.heartbeat %} · Контроллер: {{ provider.heartbeat|date:"H:i:s" }}{% endif %}</p>{% endif %}
 {% if provider.warning %}<p class="eis-muted">{{ provider.warning }}</p>{% endif %}
 </div>
 {% endfor %}

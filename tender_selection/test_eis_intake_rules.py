@@ -734,3 +734,36 @@ class AdaptiveQuotaDatabaseTests(TransactionTestCase):
         self.assertTrue(cfg.controller["quota_rejections"]["eis"]["legacy_recalculated"])
         self.assertFalse(EisRequestReceipt.objects.filter(source="eis",kind="quota_block").exists())
         self.assertLess(cfg.controller["quota_recovery"]["eis"]["interval"],60)
+
+
+class LiveMonitorStatusTests(TestCase):
+    def test_latest_failure_and_conditional_update(self):
+        from django.core.cache import cache
+        from django.test import RequestFactory
+        from .eis_intake_views import settings_page
+        import json
+        cache.clear()
+        cfg=EisIntakeSettings.load()
+        now=timezone.now()
+        cfg.enabled=True
+        cfg.scope={**cfg.scope,"sources":["eis"]}
+        cfg.controller={**cfg.controller,"providers":{"eis":{"updated_at":now.isoformat(),"in_flight":0,
+            "last_result":{"at":now.isoformat(),"error":"URLError","waiting":False}}}}
+        cfg.save()
+        factory=RequestFactory()
+        try:
+            first=json.loads(settings_page(factory.get("/?tab=monitor&live=1&stats_revision=")).content)
+            self.assertIn("Ошибка сети",first["status_html"])
+            self.assertIn("URLError",first["status_html"])
+            self.assertIn("stats_html",first)
+            second=json.loads(settings_page(factory.get("/?tab=monitor&live=1",{
+                "tab":"monitor","live":"1","status_revision":first["status_revision"],"stats_revision":first["stats_revision"]})).content)
+            self.assertNotIn("status_html",second)
+            self.assertNotIn("stats_html",second)
+            cfg.controller["providers"]["eis"]["last_result"]={"at":(now+timedelta(seconds=1)).isoformat(),"error":"","waiting":False}
+            cfg.save(update_fields=["controller"])
+            next_data=json.loads(settings_page(factory.get("/",{"tab":"monitor","live":"1","status_revision":first["status_revision"],"stats_revision":first["stats_revision"]})).content)
+            self.assertIn("Штатная работа",next_data["status_html"])
+            self.assertNotIn("URLError",next_data["status_html"])
+            self.assertIn("stats_html",next_data)
+        finally:cache.clear()

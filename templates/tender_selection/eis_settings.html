@@ -36,11 +36,11 @@
 </form>
 {% else %}
 <section class="panel">
-<div class="eis-live-toolbar"><small id="eis-live-state">Автообновление · каждые 5 сек.</small></div>
+<div class="eis-live-toolbar"><small id="eis-live-state" role="status" aria-live="polite">Подключение…</small></div>
 <div id="eis-live-status">{% include "tender_selection/_eis_monitor_status.html" %}</div>
 </section>
 <section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get" class="eis-period"><input type="hidden" name="tab" value="monitor"><div class="form-group"><label for="monitor-source">Источник</label><select id="monitor-source" name="source"><option value="all">Все источники</option>{% for key,label in monitor_sources %}<option value="{{ key }}"{% if monitor_source == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div><div class="form-group"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"></div><button type="submit" class="button-secondary">Показать</button></form></div>
-<div id="eis-live-stats">{% include "tender_selection/_eis_monitor_stats.html" %}</div>
+<div id="eis-live-stats" data-revision="{{ stats_revision }}">{% include "tender_selection/_eis_monitor_stats.html" %}</div>
 <div class="workspace-action-row eis-monitor-actions"><a class="button-secondary" aria-expanded="{% if request.GET.excluded == '1' %}true{% else %}false{% endif %}" href="?tab=monitor&amp;days={{ days }}&amp;source={{ monitor_source }}{% if request.GET.excluded != '1' %}&amp;excluded=1{% endif %}">{% if request.GET.excluded == '1' %}Скрыть исключённые{% else %}Показать исключённые{% endif %}</a></div>
 {% if page %}<div class="eis-table"><table><thead><tr><th>Закупка</th><th>Причина</th><th>НМЦК</th></tr></thead><tbody>{% for r in page %}<tr><td>{% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener noreferrer">{{ r.purchase_number }}</a>{% else %}{{ r.purchase_number }}{% endif %}<div>{{ r.title }}</div></td><td>{{ r.reason_text }}</td><td>{{ r.max_price|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="3">Нет исключённых закупок</td></tr>{% endfor %}</tbody></table></div><div class="eis-head">{% if page.has_previous %}<a href="?tab=monitor&amp;days={{ days }}&amp;source={{ monitor_source }}&amp;excluded=1&amp;page={{ page.previous_page_number }}">Назад</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?tab=monitor&amp;days={{ days }}&amp;source={{ monitor_source }}&amp;excluded=1&amp;page={{ page.next_page_number }}">Далее</a>{% endif %}</div>{% endif %}
 </section>
@@ -95,6 +95,13 @@
 @media(max-width:480px) { .eis-chart { grid-template-columns:40px minmax(0,1fr) 52px 64px; gap:6px; } }
 .eis-live-toolbar { display:flex; justify-content:flex-end; margin-bottom:10px; }
 .eis-live-toolbar small { font-variant-numeric:tabular-nums; }
+.eis-provider-state { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; color:var(--ink-2); font-size:13px; font-weight:500; }
+.eis-provider-state i { display:inline-block; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
+.eis-provider-state[data-tone="neutral"] { color:var(--ink-3); }
+.eis-provider-state[data-tone="warning"] { color:var(--warning-ink,#9a6c20); }
+.eis-provider-state[data-tone="error"],#eis-live-state[data-offline="true"] { color:var(--negative-ink,#b13d44); }
+.eis-state-detail { overflow-wrap:anywhere; }
+.eis-provider-state[data-tone="normal"] i { background:var(--ink-3); }
 </style>
 {% if tab == 'filters' %}<script>
 (function(){
@@ -112,31 +119,40 @@
 </script>{% else %}<script>
 (function(){
  const status=document.getElementById('eis-live-status'), stats=document.getElementById('eis-live-stats'), label=document.getElementById('eis-live-state');
- let timer=null,busy=false,lastStats=Date.now(),stopped=false;
- function schedule(){clearTimeout(timer);if(!stopped&&!document.hidden)timer=setTimeout(refresh,5000);}
+ let timer=null,busy=false,stopped=false,failures=0,lastSeen=null,statusRevision='',statsRevision=stats.dataset.revision||'';
+ function setConnection(message,offline=false){
+   if(label.textContent!==message)label.textContent=message;
+   label.dataset.offline=String(offline);
+   label.title=lastSeen?'Последний ответ монитора: '+lastSeen.toLocaleString('ru-RU'):'';
+ }
+ function schedule(){clearTimeout(timer);if(!stopped&&!document.hidden)timer=setTimeout(refresh,Math.min(10000,1000*2**failures));}
  async function refresh(){
    if(stopped||document.hidden||busy)return;
    busy=true;
-   const full=Date.now()-lastStats>=30000;
    const url=new URL(window.location.href);
    url.searchParams.set('tab','monitor');url.searchParams.set('live','1');
    url.searchParams.set('days','{{ days }}');url.searchParams.set('source','{{ monitor_source }}');url.searchParams.delete('excluded');url.searchParams.delete('page');
-   if(full)url.searchParams.set('stats','1');
+   url.searchParams.delete('stats');
+   url.searchParams.set('status_revision',statusRevision);url.searchParams.set('stats_revision',statsRevision);
+   const controller=new AbortController();
+   const timeout=setTimeout(()=>controller.abort(),10000);
    try{
-     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-     if(response.redirected||response.status===401||response.status===403){stopped=true;label.textContent='Автообновление остановлено — обновите страницу';return;}
+     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
+     if(response.redirected||response.status===401||response.status===403){stopped=true;setConnection('Сеанс завершён — обновите страницу',true);return;}
      if(!response.ok)throw new Error('refresh');
      const data=await response.json();
-     status.innerHTML=data.status_html;
-     if(typeof data.stats_html==='string'){stats.innerHTML=data.stats_html;lastStats=Date.now();}
-     label.textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
-   }catch(e){label.textContent='Связь прервана — повторим автоматически';}
-   finally{busy=false;schedule();}
+     if(typeof data.status_html==='string')status.innerHTML=data.status_html;
+     if(typeof data.stats_html==='string')stats.innerHTML=data.stats_html;
+     statusRevision=data.status_revision||'';statsRevision=data.stats_revision||'';
+     lastSeen=new Date(data.checked_at);failures=0;
+     setConnection('Данные актуальны');
+   }catch(e){failures++;setConnection('Нет связи'+(lastSeen?' · '+lastSeen.toLocaleTimeString('ru-RU'):''),true);}
+   finally{clearTimeout(timeout);busy=false;schedule();}
  }
  document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden&&!stopped)refresh();});
  window.addEventListener('pagehide',()=>{clearTimeout(timer);});
- window.addEventListener('pageshow',schedule);
- schedule();
+ window.addEventListener('pageshow',()=>refresh());
+ refresh();
 })();
 </script>{% endif %}
 {% endblock %}

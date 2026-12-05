@@ -12,7 +12,7 @@ from .intake_runtime import Adaptive,database_capacity,resources
 from .eis_intake_rules import LocalFilter,default_rules
 from .eis_intake_store import replay,prune_expired_index
 
-def report(providers,active,adaptives,errors,config,now):
+def report(providers,active,adaptives,errors,config,now,outcomes=None):
     with transaction.atomic():
         cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
         old=cfg.controller
@@ -24,6 +24,9 @@ def report(providers,active,adaptives,errors,config,now):
             enabled=cfg.enabled and selected(cfg.scope,key) and adapter.authorized(old) and not old.get("source_faults",{}).get(key)
             message=errors.get(key) or ("Сбор работает" if n else ("Ожидание доступных задач / квоты / ресурсов" if enabled else "Сбор не разрешён"))
             values={"message":message,"in_flight":n,"parallelism":adaptives[key].target,"rss_mb":resources()["rss_mb"],"updated_at":now.isoformat()}
+            values["runtime_error"]=str(errors.get(key) or "")[:160]
+            if outcomes and key in outcomes:
+                values["last_result"]=outcomes[key]
             state[key]={**old.get("providers",{}).get(key,{}),**values}
             legacy.update(adapter.legacy_report(cfg,values))
         cfg.controller={**old,**legacy,"providers":state}
@@ -46,7 +49,7 @@ def run(watch=True):
     ceiling=max(1,database_capacity())
     adaptives={a.key:Adaptive(ceiling,a.policy) for a in providers}
     global_resources=Adaptive(ceiling,Policy())
-    futures={};contexts={};planned={};replayed={};errors={};pruned_hour=None
+    futures={};contexts={};planned={};replayed={};errors={};outcomes={};pruned_hour=None
     try:
         now=timezone.now()
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=now)
@@ -69,6 +72,8 @@ def run(watch=True):
                         EisCollectionCell.objects.filter(pk=cell.pk).update(state="retry",retry_at=timezone.now()+timedelta(seconds=a.policy.poll_interval),error=type(exc).__name__)
                         errors[a.key]=type(exc).__name__
                         result={"error":type(exc).__name__,"elapsed":0}
+                    outcomes[a.key]={"at":timezone.now().isoformat(),"error":str(result.get("error") or "")[:160],
+                                     "waiting":bool(result.get("waiting"))}
                     adaptives[a.key].adjust(result,1+sum(1 for x,_ in futures.values() if x.key==a.key),resources())
                     if a.fatal(result):
                         fault(a,result.get("error","access rejected"))
@@ -113,7 +118,8 @@ def run(watch=True):
                             progress=True
                         except Exception as exc:errors[a.key]=str(exc) if isinstance(exc,SafeError) else type(exc).__name__
                     if not progress:break
-                report(providers,futures,adaptives,errors,cfg,now)
+                report(providers,futures,adaptives,errors,cfg,now,outcomes)
+                outcomes.clear()
                 # Receipts retained for the longest known window or hourly monitoring.
                 for a in providers:
                     keep=max([3600]+[s for s,_ in a.policy.limits])
