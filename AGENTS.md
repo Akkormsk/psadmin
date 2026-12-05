@@ -14,6 +14,7 @@
 
 - **Navigation:** Use the shared structural parent registry for every page; never use browser history for Up. Register new routes and preserve collection context; enforce coverage in TEST.
 - **Responsive UI:** Use fluid widths, relative sizing and responsive grid/container breakpoints. Every screen must work on desktop, tablet and phone; avoid fixed pixel widths for content, forms and layout. Reuse shared controls.
+- **UI/UX discussion:** Do not draft or revise a UI/UX prompt until the owner explicitly requests it at the current discussion stage. Discuss behavior and alternatives first; an earlier prompt request is not ongoing authorization to generate new prompts.
 - **Minimal UI:** Do not add unrequested explanatory text, routine statuses, banners, or disclosures. Show visible messages only when they change a decision, require an action, or identify an actual blocker. Put necessary secondary detail in an existing accessible info indicator or compact disclosure; use the shared disclosure style. Do not repeat facts already shown by a label, value, badge, or control. Remove redundant messages in the affected UI. Never hide actionable errors or material uncertainty.
 - **Interactive performance:** For a change to a numerical input, request only the affected values through the shared calculator. Do not rebuild cards, reload documents, routes, risk or market data, or chain redundant refreshes. Update existing DOM from the save response; use a scoped refresh only when necessary.
 
