@@ -38,7 +38,7 @@ def _display_summary(summary, *, delivery, extra, product_cost=None):
     if "product_cost" not in result:
         result["product_cost"] = product_cost
     result["expense_total"] = (
-        str(delivery + extra) if delivery is not None and extra is not None else None
+        f"{delivery + extra:.2f}" if delivery is not None and extra is not None else None
     )
     return result
 

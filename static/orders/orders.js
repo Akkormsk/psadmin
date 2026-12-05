@@ -19,7 +19,7 @@
     if (!/^\d+(?:\.\d*)?$/.test(value) || Number(value) > 999999.9999) return;
     const [whole, fraction = ""] = value.split(".");
     const tenths = Number(whole) * 10 + Number(fraction[0] || 0) + (Number(fraction[1] || 0) >= 5 ? 1 : 0);
-    if (tenths >= 10000000) return;
+    if (tenths >= 10000000) { field.value = "999999.9"; return; }
     field.value = (tenths / 10).toString();
   }
   const input = (row, key) => row.querySelector(`[data-field="${key}"]`);

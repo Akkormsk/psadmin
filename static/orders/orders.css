@@ -16,7 +16,7 @@ body.has-account-bar:not(.workspace-embedded) .order-page.container { padding-to
 .order-count { color: var(--ink-3); font-weight: 400; font-size: .75rem; margin-inline-start: .3rem; }
 .order-table-wrap { overflow-x: auto; scrollbar-width: thin; }
 .order-table { table-layout: fixed; margin: 0; }
-.order-products-table { min-width: 46rem; }
+.order-page .order-table-wrap > .order-products-table { min-width: 46rem; }
 .order-products-table :is(.order-col-grip, .order-col-action) { width: 2.5rem; }
 .order-products-table .order-col-name { width: 30%; }
 .order-products-table .order-col-qty { width: 11%; }
