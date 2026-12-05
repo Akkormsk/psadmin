@@ -616,7 +616,12 @@ class ProviderQuotaIsolationTests(TransactionTestCase):
         d=cfg.controller["quota_rejections"]["eis"]
         self.assertEqual(d["scope"],"service")
         self.assertEqual(d["local_hour"],MINUTE_LIMIT)
-        self.assertGreater(EisRequestReceipt.objects.get(source="eis",kind="quota_block").at,timezone.now()+timedelta(minutes=59))
+        pace=cfg.controller["quota_recovery"]["eis"]
+        self.assertGreater(pace["interval"],0)
+        self.assertLess(pace["interval"],60)
+        self.assertFalse(EisRequestReceipt.objects.filter(source="eis",kind="quota_block").exists())
+        self.assertFalse(available(eis,timezone.now()))
+        self.assertFalse(available(eat,timezone.now()))
 
 
 class UniversalControllerIntegrationTests(TransactionTestCase):
