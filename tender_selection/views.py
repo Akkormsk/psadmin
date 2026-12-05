@@ -1815,7 +1815,10 @@ def import_by_number(request):
         if as_json:
             return JsonResponse({'error': str(exc)}, status=400)
         messages.error(request, str(exc))
-        return redirect('tender_selection:list')
+        from urllib.parse import urlencode
+        return redirect(reverse('tender_selection:list') + '?' + urlencode({
+            'view': 'list', 'q': request.POST.get('purchase_number', ''),
+        }))
     url = reverse('tender_selection:detail', args=[result['tender_id']])
     if as_json:
         return JsonResponse({**result, 'url': url})
