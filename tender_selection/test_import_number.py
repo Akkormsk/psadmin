@@ -94,16 +94,14 @@ class ImportByNumberTests(TestCase):
         with patch.dict(os.environ, {"PSADMIN_MANUAL_SYNC_UI": "1"}), patch("tender_selection.views.pull_tenders_now") as pull:
             page = self.client.get(url)
             self.assertContains(page, "data-manual-sync")
-            # The shared .ts-menu summary supplies the disclosure chevron.
-            import re
-            summary = re.search(r'<details class="ts-menu ts-sync-menu"[^>]*>\s*<summary>(.*?)</summary>', page.content.decode(), re.S)
-            self.assertIsNotNone(summary)
-            self.assertEqual(summary.group(1).count("<svg"), 1)
-            self.assertContains(page, "За последние сутки")
-            self.assertContains(page, "За последние 3 дня")
-            self.assertContains(page, "За последнюю неделю")
-            self.assertContains(page, "Ручной запуск по периоду ещё не подключён.")
-            self.assertNotContains(page, 'id="ts-pull-form"')
+            self.assertContains(page, 'id="ts-pull-form"')
+            self.assertContains(page, reverse("tender_selection:pull"))
+            self.assertContains(page, 'class="ts-sync-button" disabled')
+            self.assertContains(page, "Разовый запуск по глубине обхода из настроек ещё не подключён")
+            self.assertNotContains(page, "ts-sync-menu")
+            self.assertNotContains(page, "За последние сутки")
+            self.assertNotContains(page, "За последние 3 дня")
+            self.assertNotContains(page, "За последнюю неделю")
             pull.assert_not_called()
 
     def test_assistant_requires_confirmation_and_uses_same_executor(self):

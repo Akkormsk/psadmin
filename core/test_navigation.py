@@ -116,5 +116,6 @@ class NavigationRenderingTests(TestCase):
     def test_incoming_toolbar_does_not_show_obsolete_filter_summary(self):
         response = self.client.get(reverse("tender_selection:list") + "?view=list")
         self.assertContains(response, reverse("tender_selection:settings"))
-        self.assertContains(response, "Настроить отбор")
+        self.assertContains(response, 'class="ts-refresh__settings"')
+        self.assertContains(response, "<span>Настройки</span>")
         self.assertNotContains(response, 'class="ts-refresh__params"')
