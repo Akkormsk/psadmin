@@ -2,7 +2,7 @@
 {% load static tz tender_selection_extras %}
 
 {% block title %}Тендеры{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261205-incoming">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261205-number-search">{% endblock %}
 
 {% block content %}
 <div class="container">
@@ -20,15 +20,22 @@
           {% if expired_count %}<span>{{ expired_count }} срок истёк</span>{% endif %}
         </p>
       </div>
-      <div class="ts-refresh">
-        {% if request.user.is_superuser %}<form method="post" action="{% url 'tender_selection:import_by_number' %}" id="ts-import-form" class="ts-import">
-          {% csrf_token %}<input class="form-control" name="purchase_number" aria-label="Номер закупки по 44-ФЗ" placeholder="Номер закупки · 44-ФЗ" pattern="[0-9]{19}" maxlength="19" inputmode="numeric" required><button type="submit">Добавить</button>
-          <span role="status" id="ts-import-status"></span>
-        </form>{% endif %}
-        <form method="post" action="{% url 'tender_selection:pull' %}" id="ts-pull-form">
-          {% csrf_token %}<button type="submit">↻ Обновить</button>
-        </form>
-        <a class="ts-refresh__settings" href="{% url 'tender_selection:settings' %}">☷ Настроить отбор</a>
+      <div class="ts-refresh ts-incoming-actions">
+        {% if manual_sync_ui %}
+        <details class="ts-menu ts-sync-menu" data-manual-sync>
+          <summary><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg><span>Обновить</span><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+          <div class="ts-menu__list">
+            <span class="ts-sync-caption">Период публикации</span>
+            {# The shared collector does not yet expose a bounded manual run. Never submit a fake period. #}
+            <button type="button" disabled>За последние сутки</button>
+            <button type="button" disabled>За последние 3 дня</button>
+            <button type="button" disabled>За последнюю неделю</button>
+            <small class="ts-sync-note">Ручной запуск по периоду ещё не подключён.</small>
+            <a href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг сбора <span aria-hidden="true">↗</span></a>
+          </div>
+        </details>
+        {% endif %}
+        <a class="ts-refresh__settings" href="{% url 'tender_selection:settings' %}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.6 1.8 1 2.6-.7 2 3.5-1.9 1.9v2.1l1.9 1.9-2 3.5-2.6-.7-1.8 1L14 21h-4l-.7-2.6-1.8-1-2.6.7-2-3.5 1.9-1.9v-2.1L2.9 9.7l2-3.5 2.6.7 1.8-1L10 3Z"/><circle cx="12" cy="12" r="3"/></svg><span>Настройки</span></a>
       </div>
     </div>
 
@@ -114,7 +121,30 @@
         </div>
       </li>
       {% empty %}
-      <li class="ts-empty">{% if query %}По запросу «{{ query }}» ничего не найдено.{% else %}Ничего не подходит под фильтр. Нажмите «Обновить» или ослабьте фильтр в настройках.{% endif %}</li>
+      {% if number_cards or number_history or external_lookup %}
+      <li class="ts-empty ts-number-result">
+        {% if number_cards or number_history %}
+          <strong>Закупка найдена в базе</strong>
+          {% for match in number_cards %}
+          <a class="ts-number-match" href="{% url 'tender_selection:detail' match.pk %}?{% if match.status == 'dismissed' %}from=archive&amp;return_to=incoming{% elif match.status == 'new' and match.review == 'unreviewed' %}return_to=incoming{% else %}return_to=board{% endif %}" data-workspace-open data-workspace-title="Тендер № {{ match.purchase_number }}">
+            <span><b>{{ match.title|default:match.purchase_number }}</b><small>{{ match.get_source_display }} · {{ match.get_law_display }} · {% if match.status == 'dismissed' %}Архив{% elif match.status == 'new' and match.review == 'unreviewed' %}Входящие{% else %}Торги{% endif %}</small></span><span aria-hidden="true">↗</span>
+          </a>
+          {% endfor %}
+          {% for match in number_history %}
+          <div class="ts-number-match"><span><b>{{ match.title|default:match.purchase_number }}</b><small>{{ match.get_source_display }} · История источников{% if match.reason_text %} · {{ match.reason_text }}{% endif %}</small></span></div>
+          {% endfor %}
+        {% else %}
+          <strong>Закупки с таким номером нет в базе</strong>
+          <form method="post" action="{% url 'tender_selection:import_by_number' %}" id="ts-number-lookup">
+            {% csrf_token %}<input type="hidden" name="purchase_number" value="{{ query }}">
+            <button type="submit" class="button-secondary">Найти и добавить из ЕИС <span aria-hidden="true">↗</span></button>
+          </form>
+          <span id="ts-number-status" role="status"></span>
+        {% endif %}
+      </li>
+      {% else %}
+      <li class="ts-empty">{% if query %}По запросу «{{ query }}» ничего не найдено.{% else %}Ничего не подходит под фильтр. Проверьте настройки отбора.{% endif %}</li>
+      {% endif %}
       {% endfor %}
     </ul>
 
@@ -135,22 +165,8 @@
   </section>
 </div>
 
-<div id="ts-overlay" hidden>
-  <div class="ts-overlay__box">
-    <div class="ts-spinner"></div>
-    <div>Обновляю список…<br><small>Запросы идут с паузами, чтобы не упереться в лимит сервиса. Это может занять до 2&nbsp;минут — страница обновится сама.</small></div>
-  </div>
-</div>
 {% csrf_token %}
 
-<style>
-  #ts-overlay { position: fixed; inset: 0; background: var(--overlay-scrim); z-index: 1000; display: none; align-items: center; justify-content: center; }
-  #ts-overlay:not([hidden]) { display: flex; }
-  .ts-overlay__box { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px 28px; max-width: 380px; text-align: center; box-shadow: var(--shadow-pop); font-size: 14px; }
-  .ts-overlay__box small { color: var(--ink-2); }
-  .ts-spinner { width: 34px; height: 34px; margin: 0 auto 14px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: ts-spin .8s linear infinite; }
-  @keyframes ts-spin { to { transform: rotate(360deg); } }
-</style>
 <script>
   function tsGo(key, val) {
     var p = new URLSearchParams(location.search);
@@ -164,10 +180,6 @@
     p.set("page", n);
     location.search = p.toString();
   }
-
-  document.getElementById("ts-pull-form").addEventListener("submit", function () {
-    document.getElementById("ts-overlay").hidden = false;
-  });
 
   document.addEventListener("keydown", function (e) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -223,20 +235,20 @@
 </script>
 <script>
 (() => {
-  const form = document.getElementById('ts-import-form');
+  const form = document.getElementById('ts-number-lookup');
   if (!form) return;
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    const button = form.querySelector('button'), status = document.getElementById('ts-import-status');
+    const button = form.querySelector('button'), status = document.getElementById('ts-number-status');
     button.disabled = true; status.textContent = 'Ищем…';
     try {
       const response = await fetch(form.getAttribute('action'), {method: 'POST', body: new FormData(form), headers: {'Accept': 'application/json'}});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Не удалось добавить тендер');
-      status.textContent = data.created ? 'Добавлен. Обычные фильтры списка сохраняются.' : 'Уже есть — открываем';
-      const link = document.createElement('a');
-      link.href = data.url; link.dataset.workspaceOpen = ''; link.dataset.workspaceTitle = 'Тендер';
-      document.body.appendChild(link); link.click(); link.remove(); form.reset();
+      status.textContent = data.created ? 'Добавлен. Открываем карточку…' : 'Уже есть — открываем';
+      const target = new URL(data.url, location.href);
+      target.searchParams.set('return_to', 'incoming');
+      location.assign(target.href);
     } catch (error) { status.textContent = error.message || 'Не удалось получить ответ. Повторите поиск по номеру.'; }
     finally { button.disabled = false; }
   });

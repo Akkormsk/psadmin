@@ -9,6 +9,7 @@ services:
       dockerfile: deploy/vds/Dockerfile
     env_file: ../../../psadmin-test.env
     environment:
+      PSADMIN_MANUAL_SYNC_UI: "1"
       GOSPLAN_API_DISABLED: "1"
       EIS_DIRECT_INTAKE: "1"
       EAT_PULL_ENABLED: "0"

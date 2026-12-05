@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -489,6 +490,14 @@ def tender_list(request):
             t.title, t.object_info, t.purchase_number, t.customer_inn, t.org.name if t.org else "",
         ]).casefold()]
 
+    # Do not contact an upstream provider during ordinary list searches.
+    number_cards, number_history = [], []
+    external_lookup = False
+    if query and not rows and len(query) <= 40 and query.isascii() and query.isdigit():
+        from .services import tender_number_matches, supports_number_lookup
+        number_cards, number_history = tender_number_matches(query)
+        external_lookup = not number_cards and not number_history and supports_number_lookup(query)
+
     page = Paginator(rows, 100).get_page(request.GET.get("page"))
     from tenders.analysis_presentation import resolve_tender_analysis_statuses
     presentations = resolve_tender_analysis_statuses(page.object_list)
@@ -526,6 +535,10 @@ def tender_list(request):
         "settings": settings,
         "last_run": PullRun.objects.first(),
         "query": query,
+        "number_cards": number_cards,
+        "number_history": number_history,
+        "external_lookup": external_lookup,
+        "manual_sync_ui": os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1",
         "nav_counts": {
             "incoming": sum(
                 not tender.filtered_out and (

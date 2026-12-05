@@ -2677,16 +2677,43 @@ def decide_all_document_proposals(user, tender_id, decision, proposal_ids):
     return {'tender_id': tender_id, 'decision': decision, 'changed': len(pending)}
 
 
+def supports_number_lookup(number):
+    """Only the verified direct EIS 44-FZ point lookup is available today."""
+    return len(number) == 19 and number.isascii() and number.isdigit()
+
+
+def tender_number_matches(number):
+    """Exact local identity across lifecycle stages and the compact source index."""
+    from .models import TenderHistory
+    cards = list(Tender.objects.filter(purchase_number=number).only(
+        "pk", "purchase_number", "title", "law", "source", "status", "review",
+    ).order_by("pk"))
+    history = list(TenderHistory.objects.filter(purchase_number=number, tender__isnull=True).only(
+        "pk", "purchase_number", "title", "source", "law", "reason_text", "status",
+    ).order_by("pk"))
+    return cards, history
+
+
+def _existing_number_import(number):
+    cards, history = tender_number_matches(number)
+    if len(cards) > 1:
+        raise ValueError("Найдено несколько карточек с этим номером. Выберите нужную в поиске.")
+    if cards:
+        return {"tender_id": cards[0].pk, "created": False}
+    if history:
+        raise ValueError("Закупка уже есть в истории источников; новая карточка не создана.")
+    return None
+
+
 def import_tender_by_number(user, purchase_number):
-    """Import one 44-FZ purchase through the existing intake mapping; never reset it."""
-    import re
+    """Import one verified purchase through the existing intake mapping; never reset it."""
     _require_tender_admin(user)
     number = str(purchase_number or '').strip()
-    if not re.fullmatch(r'[0-9]{19}', number):
+    if not supports_number_lookup(number):
         raise ValueError('Укажите номер закупки по 44-ФЗ: 19 цифр')
-    existing = Tender.objects.filter(law='fz44', purchase_number=number).first()
+    existing = _existing_number_import(number)
     if existing:
-        return {'tender_id': existing.pk, 'created': False}
+        return existing
     try:
         record = gosplan.fetch_purchase(number)
     except gosplan.GosplanNotFoundError as exc:
@@ -2697,10 +2724,14 @@ def import_tender_by_number(user, purchase_number):
         raise ValueError('Закупка пока не найдена в ЕИС. Попробуйте позже.')
     if str(record.get('purchase_number') or '').strip() != number or not str(record.get('object_info') or '').strip():
         raise ValueError('Источник не вернул полные данные нужной закупки. Тендер не создан.')
-    tender, created = Tender.objects.get_or_create(
-        law='fz44', purchase_number=number,
-        defaults={**_record_to_fields(record, timezone.now(), 'fz44'), 'source': Tender.EIS},
-    )
+    with transaction.atomic():
+        existing = _existing_number_import(number)
+        if existing:
+            return existing
+        tender, created = Tender.objects.get_or_create(
+            law='fz44', purchase_number=number,
+            defaults={**_record_to_fields(record, timezone.now(), 'fz44'), 'source': Tender.EIS},
+        )
     return {'tender_id': tender.pk, 'created': created}
 
 
