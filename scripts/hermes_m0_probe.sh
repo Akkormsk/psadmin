@@ -4,8 +4,18 @@ set -euo pipefail
 export LC_ALL=C
 name="psadmin-hermes-m0-probe"
 image="nousresearch/hermes-agent:stable"
-reserve_kib=786432
-disk_kib=8388608
+# Temporary experiment defaults; override per run, not application invariants.
+memory_mib=${HERMES_PROBE_MEMORY_MIB:-512}
+reserve_mib=${HERMES_PROBE_RESERVE_MIB:-256}
+disk_mib=${HERMES_PROBE_DISK_MIB:-8192}
+cpu_limit=${HERMES_PROBE_CPU_LIMIT:-1}
+for value in "$memory_mib" "$reserve_mib" "$disk_mib"; do
+  [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]] || { echo 'Invalid probe resource setting'; exit 2; }
+done
+[[ "$cpu_limit" =~ ^[0-9]+(\.[0-9]+)?$ ]] || exit 2
+reserve_kib=$(( (memory_mib + reserve_mib) * 1024 ))
+disk_kib=$(( disk_mib * 1024 ))
+abort_kib=$(( reserve_mib * 1024 ))
 preflight() {
   free -h
   docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
@@ -15,7 +25,7 @@ preflight() {
   free_disk=$(df -Pk "$docker_root" | awk 'NR==2 {print $4}')
   printf 'Available RAM KiB: %s; Docker disk free KiB: %s\n' "$available" "$free_disk"
   if (( available < reserve_kib || free_disk < disk_kib )); then
-    echo 'BLOCKED: need 768 MiB available RAM and 8 GiB Docker disk free; no workload started.'
+    echo "BLOCKED: need $((memory_mib + reserve_mib)) MiB available RAM and $disk_mib MiB Docker disk free; no workload started."
     return 1
   fi
 }
@@ -36,12 +46,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-docker run -d --name "$name" --restart=no --memory=512m --memory-swap=512m --cpus=1 --pids-limit=128 --network=none --log-opt max-size=5m --log-opt max-file=1 -v /opt/data -e API_SERVER_ENABLED=true -e API_SERVER_HOST=127.0.0.1 -e API_SERVER_KEY="$(openssl rand -hex 32)" -e HERMES_GATEWAY_NO_SUPERVISE=1 "$digest" gateway run >/dev/null
+docker run -d --name "$name" --restart=no --memory="${memory_mib}m" --memory-swap="${memory_mib}m" --cpus="$cpu_limit" --pids-limit=128 --network=none --log-opt max-size=5m --log-opt max-file=1 -v /opt/data -e API_SERVER_ENABLED=true -e API_SERVER_HOST=127.0.0.1 -e API_SERVER_KEY="$(openssl rand -hex 32)" -e HERMES_GATEWAY_NO_SUPERVISE=1 "$digest" gateway run >/dev/null
 ready=0
 for i in $(seq 1 18); do
   docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$name" || true
   available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-  if (( available < 262144 )); then echo 'ABORT: host available RAM below 256 MiB'; exit 1; fi
+  if (( available < abort_kib )); then echo "ABORT: host available RAM below $reserve_mib MiB"; exit 1; fi
   if docker exec "$name" /opt/hermes/.venv/bin/python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8642/health", timeout=2))["status"]=="ok"' 2>/dev/null; then
     ready=1
     break
@@ -59,7 +69,7 @@ for i in $(seq 1 6); do
   docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$name"
   docker exec "$name" sh -c 'cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events' || true
   available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-  if (( available < 262144 )); then echo 'ABORT: host available RAM below 256 MiB'; exit 1; fi
+  if (( available < abort_kib )); then echo "ABORT: host available RAM below $reserve_mib MiB"; exit 1; fi
   sleep 5
 done
 free -h
