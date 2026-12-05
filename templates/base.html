@@ -1,4 +1,4 @@
-{% load static %}
+{% load static app_navigation %}
 <!DOCTYPE html>
 <html lang="ru"{% if request.user.is_authenticated and request.user.profile.theme %} data-theme="{{ request.user.profile.theme }}"{% endif %}>
 <head>
@@ -25,8 +25,16 @@
     </nav>
     {% endif %}
     {% endblock %}
-    {% if request.user.is_authenticated and request.path != "/" and not request.GET.workspace %}
-    <nav class="app-navigation" aria-label="Навигация"><a href="{% if navigation_parent_url %}{{ navigation_parent_url }}{% else %}/{% endif %}" data-navigation-back>← Назад</a><a href="/" data-navigation-home>На главную</a></nav>
+    {% if request.user.is_authenticated and not request.GET.workspace %}
+    {% app_navigation as app_nav %}
+    {% if app_nav.parent %}
+    <nav class="app-navigation" aria-label="Навигация">
+      {% if app_nav.parent.url == '/' %}<a href="{% url 'index' %}" data-navigation-home>← На главную</a>
+      {% else %}<a href="{{ app_nav.parent.url }}" data-navigation-back data-navigation-scope="{{ app_nav.parent.scope }}" data-navigation-remember="{{ app_nav.parent.remember }}">← {{ app_nav.parent.label }}</a><a href="{% url 'index' %}" data-navigation-home>На главную</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% if app_nav.current and app_nav.current.scope %}<span hidden data-navigation-current data-navigation-user="{{ request.user.pk }}" data-navigation-url="{{ app_nav.current.url }}" data-navigation-scope="{{ app_nav.current.scope }}" data-navigation-remember="{{ app_nav.current.remember }}"></span>{% endif %}
+    <script defer src="{% static 'core/navigation.js' %}?v=20261205-1" data-navigation-user="{{ request.user.pk }}"></script>
     {% endif %}
     <div class="toast-stack" aria-live="polite" aria-atomic="true">
         {% for message in messages %}
@@ -191,7 +199,6 @@
       })();
     </script>
     {% endif %}
-    <script>(function(){const back=document.querySelector("[data-navigation-back]");const localBack = document.querySelector(".container > .back-link:first-child");if(back&&localBack)back.href=localBack.href;if(back&&document.referrer){const referrer=new URL(document.referrer);if(referrer.origin===location.origin)back.addEventListener("click",function(event){event.preventDefault();history.back();});}})();</script>
     <script>
       function initializeToast(toast, index = 0) {
         toast.addEventListener("click", function () { toast.classList.add("is-hiding"); });

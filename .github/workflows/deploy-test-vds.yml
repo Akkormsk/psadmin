@@ -370,7 +370,9 @@ jobs:
             tenders.test_workboards \
             tenders.test_task_routes \
             tenders.test_assistant_board_access \
-            tenders.test_workboard_capabilities --noinput -v 1 </dev/null
+            tenders.test_workboard_capabilities \
+            core.test_navigation \
+            tender_selection.test_workspace_navigation --noinput -v 1 </dev/null
           docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
           test "$(sed -n 's/^sha=//p' ../../.twin-version)" = "$deploy_sha"
           docker compose -f compose.test.yml exec -T test-web python - <<'PY'

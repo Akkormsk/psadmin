@@ -48,7 +48,9 @@ class LayeredWorkspaceNavigationTests(TestCase):
         self.assertContains(response, 'window.addEventListener("ps-workspace-context"')
         self.assertContains(response, 'type: "ps-workspace-context"')
         self.assertContains(response, 'window.addEventListener("load", reportWorkspaceContext);')
-        self.assertContains(response, 'const localBack = document.querySelector(".container > .back-link:first-child");')
+        self.assertContains(response, 'core/navigation.js')
+        self.assertNotContains(response, 'const localBack = document.querySelector')
+        self.assertNotContains(response, 'data-navigation-back>← Назад')
         self.assertNotContains(response, "window.PSWorkspace")
 
     def test_embedded_tender_opens_calculation_as_next_layer(self):
