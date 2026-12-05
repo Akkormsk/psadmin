@@ -7,8 +7,21 @@
   const error = document.getElementById("order-error");
   const fields = ["coefficient", "vat", "delivery", "extra_expenses"];
   const money = new Intl.NumberFormat("ru-RU", {style: "currency", currency: "RUB"});
-  const coefficient = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 4});
-  const percent = new Intl.NumberFormat("ru-RU", {style: "percent", maximumFractionDigits: 4});
+  const coefficient = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 1});
+  const vatFormat = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
+  const percent = new Intl.NumberFormat("ru-RU", {style: "percent", maximumFractionDigits: 1});
+  // Preserve historical precision until the user actually changes the field.
+  function trimCoefficient(value) {
+    return String(value).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  }
+  function normalizeCoefficient(field) {
+    const value = field.value.trim().replace(",", ".");
+    if (!/^\d+(?:\.\d*)?$/.test(value) || Number(value) > 999999.9999) return;
+    const [whole, fraction = ""] = value.split(".");
+    const tenths = Number(whole) * 10 + Number(fraction[0] || 0) + (Number(fraction[1] || 0) >= 5 ? 1 : 0);
+    if (tenths >= 10000000) return;
+    field.value = (tenths / 10).toString();
+  }
   const input = (row, key) => row.querySelector(`[data-field="${key}"]`);
   let previewController;
   let dragging;
@@ -38,13 +51,12 @@
     const value = Number(raw.replace(",", "."));
     document.getElementById("order-markup").textContent = raw && Number.isFinite(value) ? `${value > 1 ? "+" : ""}${percent.format(value - 1)}` : "";
     const vat = form.elements.vat.value.trim().replace(",", ".");
-    document.getElementById("order-vat-label").textContent = vat && Number.isFinite(Number(vat)) ? `НДС ${coefficient.format(Number(vat))}%` : "НДС";
+    document.getElementById("order-vat-label").textContent = vat && Number.isFinite(Number(vat)) ? `НДС ${vatFormat.format(Number(vat))}%` : "НДС";
   }
   function renderMode(row) {
     const sale = input(row, "sale_unit");
     const costKnown = Boolean(input(row, "unit_cost").value.trim());
     sale.classList.toggle("is-manual", row.manual);
-    sale.classList.toggle("is-unknown", !row.manual && !costKnown);
     const reset = row.querySelector(".order-reset");
     reset.hidden = !row.manual;
     reset.disabled = !costKnown;
@@ -121,7 +133,7 @@
     if (values.id != null) showLineAmounts(row, values);
     return row;
   }
-  fields.forEach(name => { form.elements[name].value = initial[name]; });
+  fields.forEach(name => { form.elements[name].value = name === "coefficient" ? trimCoefficient(initial[name]) : initial[name]; });
   if (initial.lines.length) initial.lines.forEach(addRow);
   else addRow();
   totals(initial.summary);
@@ -137,6 +149,7 @@
   form.addEventListener("change", event => {
     const el = event.target;
     const row = el.closest(".order-line");
+    if (el.name === "coefficient") normalizeCoefficient(el);
     if (el.dataset.field === "sale_unit") {
       const before = (el.dataset.beforePrice ?? "").trim().replace(",", ".");
       const after = el.value.trim().replace(",", ".");

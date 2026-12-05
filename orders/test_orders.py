@@ -72,7 +72,10 @@ class OrderWorkflowTests(TestCase):
         self.assertContains(response, 'class="order-coefficient-box"')
         self.assertContains(response, 'id="order-apply"')
         self.assertContains(response, 'class="order-bottom"')
-        self.assertContains(response, 'class="order-table order-products-table"')
+        self.assertContains(response, '<main class="container order-page">\n  <h1>Расчёт заказа</h1>', html=False)
+        self.assertContains(response, 'class="panel-actions order-actions"')
+        self.assertContains(response, 'class="hover-actions order-saved-actions"')
+        self.assertContains(response, 'class="table order-table order-products-table"')
         self.assertContains(response, 'Доставка после согласования')
         self.assertEqual(response.context["initial"]["summary"]["expense_total"], "15.00")
         self.assertEqual(response.context["saved_rows"][0]["sale"], "350,00")
@@ -86,6 +89,18 @@ class OrderWorkflowTests(TestCase):
         saved.refresh_from_db()
         self.assertEqual(saved.notes, "Новый комментарий")
         self.assertEqual(saved.summary_snapshot, snapshot)
+
+    def test_saved_list_is_scoped_to_owner(self):
+        self.assertEqual(self.post(self.payload()).status_code, 200)
+        own = OrderEstimate.objects.get()
+        foreign = OrderEstimate.objects.create(owner=self.admin, name="Чужой заказ для проверки")
+        response = self.client.get(reverse("orders:home"))
+        self.assertEqual([row["item"].pk for row in response.context["saved_rows"]], [own.pk])
+        self.assertNotContains(response, foreign.name)
+        self.assertEqual(self.client.get(reverse("orders:detail", args=[foreign.pk])).status_code, 404)
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("orders:home"))
+        self.assertEqual({row["item"].pk for row in response.context["saved_rows"]}, {own.pk, foreign.pk})
 
     def test_separate_urls_permissions_and_matching_ids(self):
         tender = Tender.objects.create(purchase_number="1", title="Чужой тендер")

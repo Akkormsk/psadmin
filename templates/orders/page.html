@@ -1,19 +1,12 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Расчёт заказов{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'orders/orders.css' %}?v=20261205-polish-v2">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'orders/orders.css' %}?v=20261205-shared-v3">{% endblock %}
 {% block content %}
 <main class="container order-page">
+  <h1>Расчёт заказа</h1>
   <form id="order-editor" data-preview="{% url 'orders:preview' %}" action="{% if estimate %}{% url 'orders:save' estimate.pk %}{% else %}{% url 'orders:create' %}{% endif %}" method="post">
     {% csrf_token %}
-    <div class="order-heading">
-      <h1>Расчёт заказа</h1>
-      <div class="order-actions">
-        <button class="button-secondary" type="submit">Сохранить</button>
-        {% if board_url %}<a class="button-success" href="{{ board_url }}">На доску <svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
-        {% elif not has_card %}<button class="button-success" name="to_board" type="submit">В работу <svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>{% endif %}
-      </div>
-    </div>
     <p id="order-error" role="alert" hidden></p>
     <section class="panel order-details">
       <div class="order-field">
@@ -24,11 +17,16 @@
         <label for="order-name">Название заказа</label>
         <input class="form-control" id="order-name" name="name" required maxlength="300" value="{{ estimate.name }}">
       </div>
+      <div class="panel-actions order-actions">
+        <button class="button-secondary" type="submit">Сохранить</button>
+        {% if board_url %}<a class="button-success" href="{{ board_url }}">На доску <svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+        {% elif not has_card %}<button class="button-success" name="to_board" type="submit">В работу <svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>{% endif %}
+      </div>
     </section>
     <section class="panel order-products" aria-labelledby="order-products-title">
-      <header class="order-section-head"><h2 id="order-products-title">Товары <span class="order-count" id="order-count"></span></h2></header>
-      <div class="order-table-wrap" tabindex="0" role="region" aria-label="Таблица товаров">
-        <table class="order-table order-products-table">
+      <header class="panel-header order-section-head"><h2 class="panel-title" id="order-products-title">Товары <span class="order-count" id="order-count"></span></h2></header>
+      <div class="table-wrapper order-table-wrap" tabindex="0" role="region" aria-label="Таблица товаров">
+        <table class="table order-table order-products-table">
           <colgroup><col class="order-col-grip"><col class="order-col-name"><col class="order-col-qty"><col class="order-col-cost"><col class="order-col-price"><col class="order-col-sum"><col class="order-col-action"></colgroup>
           <thead><tr><th scope="col"></th><th scope="col">Наименование</th><th scope="col" class="order-num">Кол-во</th><th scope="col" class="order-num">Себест., ₽ / шт.</th><th scope="col" class="order-num">Цена продажи, ₽ / шт.</th><th scope="col" class="order-num">Сумма, ₽</th><th scope="col"></th></tr></thead>
           <tbody id="order-lines"></tbody>
@@ -38,7 +36,7 @@
     </section>
     <div class="order-bottom">
       <section class="panel order-pricing">
-        <h2>Условия расчёта</h2>
+        <h2 class="panel-title">Условия расчёта</h2>
         <div class="order-settings">
           <div class="order-field">
             <label for="order-coefficient">Коэффициент</label>
@@ -55,7 +53,7 @@
         <div class="order-field order-comment"><label for="order-notes">Комментарий</label><textarea class="form-control" id="order-notes" name="notes" rows="1" maxlength="5000">{{ estimate.notes }}</textarea></div>
       </section>
       <section class="panel order-summary">
-        <h2>Итого по заказу</h2>
+        <h2 class="panel-title">Итого по заказу</h2>
         <dl class="order-totals">
           <div><dt>Товары по себестоимости</dt><dd data-total="product_cost">—</dd></div>
           <div><dt>Доставка и доп. расходы</dt><dd data-total="expense_total">—</dd></div>
@@ -68,23 +66,24 @@
     </div>
   </form>
   <section class="panel order-saved" aria-labelledby="order-saved-title">
-    <header class="order-section-head">
-      <h2 id="order-saved-title">Сохранённые заказы <span class="order-count">{{ saved_rows|length }}</span></h2>
+    <header class="panel-header order-section-head">
+      <h2 class="panel-title" id="order-saved-title">Сохранённые заказы <span class="order-count">{{ saved_rows|length }}</span></h2>
       <a class="button-secondary order-link-button" href="{% url 'orders:home' %}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Новый заказ</a>
     </header>
-    <div class="order-table-wrap" tabindex="0" role="region" aria-label="Сохранённые заказы">
-      <table class="order-table order-saved-table">
+    <div class="table-wrapper order-table-wrap" tabindex="0" role="region" aria-label="Сохранённые заказы">
+      <table class="table order-table order-saved-table">
         <colgroup><col class="order-saved-name-col"><col class="order-saved-money-col"><col class="order-saved-money-col"><col class="order-saved-action-col"></colgroup>
         <thead><tr><th scope="col">Заказ</th><th scope="col" class="order-num">Продажа, ₽</th><th scope="col" class="order-num">Прибыль, ₽</th><th scope="col"><span class="order-sr-only">Действия</span></th></tr></thead>
         <tbody>
           {% for row in saved_rows %}
-          <tr{% if estimate.pk == row.item.pk %} class="order-current"{% endif %}>
+          <tr class="table-row{% if estimate.pk == row.item.pk %} order-current{% endif %}">
             <td><a class="order-saved-link" href="{% url 'orders:detail' row.item.pk %}">{{ row.item.name }}</a><span class="order-saved-number">№ {{ row.item.order_number|default:"—" }}</span></td>
             <td class="order-num">{{ row.sale }}</td>
             <td class="order-num{% if row.profit_sign == 'positive' %} order-positive{% elif row.profit_sign == 'negative' %} order-negative{% endif %}">{{ row.profit }}</td>
-            <td><div class="order-saved-actions">
-              <form method="post" action="{% url 'orders:copy' row.item.pk %}">{% csrf_token %}<button class="button-secondary order-icon-button" type="submit" title="Копировать" aria-label="Копировать {{ row.item.name }}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></form>
-              <form method="post" action="{% url 'orders:delete' row.item.pk %}" onsubmit="return confirm('Удалить этот расчёт заказа?')">{% csrf_token %}<button class="button-secondary order-icon-button order-delete" type="submit" title="Удалить" aria-label="Удалить {{ row.item.name }}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></form>
+            <td class="row-actions order-row-actions"><div class="hover-actions order-saved-actions">
+              <button type="button" class="mobile-actions-toggle" aria-label="Действия с заказом {{ row.item.name }}">⋯</button>
+              <form method="post" action="{% url 'orders:copy' row.item.pk %}">{% csrf_token %}<button class="hover-action" type="submit" title="Копировать" aria-label="Копировать {{ row.item.name }}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></form>
+              <form method="post" action="{% url 'orders:delete' row.item.pk %}" onsubmit="return confirm('Удалить этот расчёт заказа?')">{% csrf_token %}<button class="hover-action order-delete" type="submit" title="Удалить" aria-label="Удалить {{ row.item.name }}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></form>
             </div></td>
           </tr>
           {% empty %}<tr><td colspan="4" class="order-empty">Нет сохранённых заказов</td></tr>{% endfor %}
@@ -107,6 +106,6 @@
     </tr>
   </template>
   {{ initial|json_script:"order-initial" }}
-  <script src="{% static 'orders/orders.js' %}?v=20261205-polish-v2" defer></script>
+  <script src="{% static 'orders/orders.js' %}?v=20261205-shared-v3" defer></script>
 </main>
 {% endblock %}
