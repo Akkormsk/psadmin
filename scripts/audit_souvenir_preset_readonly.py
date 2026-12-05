@@ -26,14 +26,15 @@ def main():
         now=timezone.now()
         cfg=EisIntakeSettings.objects.filter(pk=1).first()
         emit("CURRENT_WORDS",{k:cfg.rules.get(k) for k in ("title_plus","title_minus","items_plus","items_minus")} if cfg else {})
-        plus="сувенир, подарочн+набор, подарочн+комплект, промопродукц, брендирован, фирменн+символик, имиджев+продукц, рекламн+сувенир, продукц+логотип"
-        items="термос, термокруж, шоппер, флеш, пауэрбанк, повербанк, ежедневник+логотип, блокнот+логотип, кружк+логотип, ручк+логотип, подарочн+набор, сувенир"
-        minus="наградн+продукц, спортивн+наград, кубк+медал, медал+награжден, памятн+медал, государственн+наград, типографск+бланк, учебник, медицинск, лекарственн, продукт+питан, нефтепродукт, строительн+работ"
+        plus="сувенир, подарочн+набор, подарочн+комплект, промопродукц, брендирован+продукц, брендирован+товар, продукц+символик, продукц+логотип, имиджев+продукц"
+        items="сувенир, нанесен+логотип, нанесен+символик, подарочн+набор, брендирован+набор, термокруж, шоппер, термос+логотип, флеш+логотип"
+        minus="наградн+продукц, спортивн+наград, кубк+медал, памятн+медал, конфетн+набор, сладк+подар, кондитерск+набор"
         variants={
-          "compact":LocalFilter({**default_rules(),"title_plus":plus,"items_plus":items,"title_minus":minus}),
-          "no_minus":LocalFilter({**default_rules(),"title_plus":plus,"items_plus":items}),
-          "title_only":LocalFilter({**default_rules(),"title_plus":plus,"title_minus":minus})
+          "refined":LocalFilter({**default_rules(),"title_plus":plus,"items_plus":items,"title_minus":minus}),
+          "current":LocalFilter({**default_rules(),"title_plus":"сувенир"}),
+          "without_minus":LocalFilter({**default_rules(),"title_plus":plus,"items_plus":items})
         }
+        emit("PRESET",variants["refined"].rules)
         counts=Counter(); rows={k:[] for k in variants}; rejected=[]; all_active=Counter()
         for h in TenderHistory.objects.filter(eis_observed_at__isnull=False).only("source","law","purchase_number","title","eis_index","okpd2","max_price","collecting_finished_at","published_at","region","purchase_type","customer_inn","source_url").iterator(chunk_size=300):
             f=history_facts(h); counts[(h.source,"total")]+=1
@@ -43,11 +44,11 @@ def main():
                 counts[(h.source,name,reason or "match")]+=1
                 if not reason:
                     rows[name].append({"source":h.source,"number":h.purchase_number,"title":h.title,"price":h.max_price,"deadline":f["deadline"],"items":f["item_names"][:25],"n_items":len(f["item_names"]),"hits":hits,"needs_details":f["needs_details"]})
-                elif name=="compact" and reason=="minus_words" and (hits["title_plus"] or hits["items_plus"]) and f["deadline"] and f["deadline"]>now:
+                elif name=="refined" and reason=="minus_words" and (hits["title_plus"] or hits["items_plus"]) and f["deadline"] and f["deadline"]>now:
                     rejected.append({"source":h.source,"title":h.title,"number":h.purchase_number,"items":f["item_names"][:12],"hits":hits})
         emit("COUNTS",{"|".join(k):v for k,v in counts.items()})
         emit("ACTIVE",dict(all_active))
         for name,data in rows.items():
-            emit("MATCHES",{"variant":name,"total":len(data),"rows":sorted(data,key=lambda x:(-x["n_items"],x["title"]))[:45 if name=="compact" else 12]})
+            emit("MATCHES",{"variant":name,"total":len(data),"rows":sorted(data,key=lambda x:(-x["n_items"],x["title"]))[:45 if name=="refined" else 12]})
         emit("REJECTED",rejected[:25])
 main()
