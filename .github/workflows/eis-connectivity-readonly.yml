@@ -1,0 +1,34 @@
+name: EIS connectivity read-only audit
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['scripts/audit_eis_connectivity_readonly.py', '.github/workflows/eis-connectivity-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-connectivity-readonly]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: DNS TCP TLS from TEST collector and VDS host
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          opts=(-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null)
+          ssh "${opts[@]}" "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-discovery-collector python -B -' < scripts/audit_eis_connectivity_readonly.py | sed 's/^/TEST_COLLECTOR /' &
+          p1=$!
+          ssh "${opts[@]}" "deploy@$SSH_HOST" 'python3 -B -' < scripts/audit_eis_connectivity_readonly.py | sed 's/^/VDS_HOST /' &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+      - name: Independent runner DNS TCP TLS
+        run: python -B scripts/audit_eis_connectivity_readonly.py
