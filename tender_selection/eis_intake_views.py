@@ -94,10 +94,13 @@ def monitor_status(config, scope, now):
         active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
         quota = active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gte=now-timedelta(minutes=1))))
         return {"states":states,"total_cells":sum(states.values()),"done_cells":states.get("done",0),**quota}
-    return {"config":config,"scope":scope,"eis_selected":eis_selected(scope),"region_count":len(scope["regions"]) or len(region_directory()),
+    status={"config":config,"scope":scope,"eis_selected":eis_selected(scope),"region_count":len(scope["regions"]) or len(region_directory()),
             **cache.get_or_set("eis:monitor:status:v2:"+",".join(sorted(scope["methods"]))+":"+ ",".join(sorted(scope["regions"])),read,timeout=5)}
+    from .intake_monitor import source_cards
+    status["source_cards"]=source_cards(config,scope,status)
+    return status
 
-def monitor_statistics(observed, days):
+def monitor_statistics(observed, days, source="all"):
     def read():
         admission = Q(filter_snapshot__intake__admitted=True)
         rejection = Q(tender__isnull=True,filtered_out=True)
@@ -114,7 +117,7 @@ def monitor_statistics(observed, days):
             row["label"]=REASONS.get(row["reason_code"],row["reason_code"])
         return {"daily":daily,"reasons":reasons,"observed":sum(r["total"] for r in daily),
                 "admitted":sum(r["admitted"] for r in daily),"rejected":sum(r["rejected"] for r in daily)}
-    return cache.get_or_set("eis:monitor:stats:v1:"+str(days),read,timeout=30)
+    return cache.get_or_set("intake:monitor:stats:v2:"+source+":"+str(days),read,timeout=30)
 
 def monitor_page(request, config, scope):
     now=timezone.now()
@@ -124,11 +127,16 @@ def monitor_page(request, config, scope):
         days=7
     days=min(max(days,1),365)
     status=monitor_status(config,scope,now)
-    observed=TenderHistory.objects.filter(eis_observed_at__gte=now-timedelta(days=days))
+    source=request.GET.get("source","all")
+    if source not in dict(SOURCES):
+        source="all"
+    observed=TenderHistory.objects.filter(eis_observed_at__gte=now-timedelta(days=days),source__in=dict(SOURCES))
+    if source!="all":
+        observed=observed.filter(source=source)
     if request.method=="GET" and request.GET.get("live")=="1":
         result={"status_html":render_to_string("tender_selection/_eis_monitor_status.html",status)}
         if request.GET.get("stats")=="1":
-            result["stats_html"]=render_to_string("tender_selection/_eis_monitor_stats.html",monitor_statistics(observed,days))
+            result["stats_html"]=render_to_string("tender_selection/_eis_monitor_stats.html",monitor_statistics(observed,days,source))
         response=JsonResponse(result)
         response["Cache-Control"]="no-store"
         return response
@@ -137,5 +145,5 @@ def monitor_page(request, config, scope):
         rejected=observed.filter(tender__isnull=True,filtered_out=True)
         page=Paginator(rejected.order_by("-eis_observed_at","-pk").only(
             "purchase_number","title","reason_text","max_price","collecting_finished_at","source_url"),50).get_page(request.GET.get("page"))
-    return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,
-                  **status,**monitor_statistics(observed,days)})
+    return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,"monitor_source":source,"monitor_sources":SOURCES,
+                  **status,**monitor_statistics(observed,days,source)})

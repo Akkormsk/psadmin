@@ -4,7 +4,7 @@
 <div class="container eis-settings">
 <a href="{% url 'tender_selection:list' %}" class="back-link">← Подбор тендеров</a>
 <div class="eis-head"><h1>Настройки подбора</h1></div>
-<nav class="eis-tabs"><a class="{% if tab == 'filters' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}">Фильтры</a><a class="{% if tab == 'monitor' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг ЕИС</a></nav>
+<nav class="eis-tabs"><a class="{% if tab == 'filters' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}">Фильтры</a><a class="{% if tab == 'monitor' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг</a></nav>
 {% if tab == 'filters' %}
 <form id="eis-filter-form" method="post" class="content-stack">{% csrf_token %}
 <section class="panel">
@@ -36,10 +36,10 @@
 <div class="eis-live-toolbar"><small id="eis-live-state">Автообновление · каждые 5 сек.</small></div>
 <div id="eis-live-status">{% include "tender_selection/_eis_monitor_status.html" %}</div>
 </section>
-<section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get" class="eis-period"><input type="hidden" name="tab" value="monitor"><div class="form-group"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"></div><button type="submit" class="button-secondary">Показать</button></form></div>
+<section class="panel"><div class="panel-header"><h2 class="panel-title">Статистика отбора</h2><form method="get" class="eis-period"><input type="hidden" name="tab" value="monitor"><div class="form-group"><label for="monitor-source">Источник</label><select id="monitor-source" name="source"><option value="all">Все источники</option>{% for key,label in monitor_sources %}<option value="{{ key }}"{% if monitor_source == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div><div class="form-group"><label for="days">Период, дней</label><input type="number" id="days" name="days" min="1" max="365" value="{{ days }}"></div><button type="submit" class="button-secondary">Показать</button></form></div>
 <div id="eis-live-stats">{% include "tender_selection/_eis_monitor_stats.html" %}</div>
-<div class="workspace-action-row eis-monitor-actions"><a class="button-secondary" aria-expanded="{% if request.GET.excluded == '1' %}true{% else %}false{% endif %}" href="?tab=monitor&amp;days={{ days }}{% if request.GET.excluded != '1' %}&amp;excluded=1{% endif %}">{% if request.GET.excluded == '1' %}Скрыть исключённые{% else %}Показать исключённые{% endif %}</a></div>
-{% if page %}<div class="eis-table"><table><thead><tr><th>Закупка</th><th>Причина</th><th>НМЦК</th></tr></thead><tbody>{% for r in page %}<tr><td>{% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener noreferrer">{{ r.purchase_number }}</a>{% else %}{{ r.purchase_number }}{% endif %}<div>{{ r.title }}</div></td><td>{{ r.reason_text }}</td><td>{{ r.max_price|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="3">Нет исключённых закупок</td></tr>{% endfor %}</tbody></table></div><div class="eis-head">{% if page.has_previous %}<a href="?tab=monitor&amp;days={{ days }}&amp;excluded=1&amp;page={{ page.previous_page_number }}">Назад</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?tab=monitor&amp;days={{ days }}&amp;excluded=1&amp;page={{ page.next_page_number }}">Далее</a>{% endif %}</div>{% endif %}
+<div class="workspace-action-row eis-monitor-actions"><a class="button-secondary" aria-expanded="{% if request.GET.excluded == '1' %}true{% else %}false{% endif %}" href="?tab=monitor&amp;days={{ days }}&amp;source={{ monitor_source }}{% if request.GET.excluded != '1' %}&amp;excluded=1{% endif %}">{% if request.GET.excluded == '1' %}Скрыть исключённые{% else %}Показать исключённые{% endif %}</a></div>
+{% if page %}<div class="eis-table"><table><thead><tr><th>Закупка</th><th>Причина</th><th>НМЦК</th></tr></thead><tbody>{% for r in page %}<tr><td>{% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener noreferrer">{{ r.purchase_number }}</a>{% else %}{{ r.purchase_number }}{% endif %}<div>{{ r.title }}</div></td><td>{{ r.reason_text }}</td><td>{{ r.max_price|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="3">Нет исключённых закупок</td></tr>{% endfor %}</tbody></table></div><div class="eis-head">{% if page.has_previous %}<a href="?tab=monitor&amp;days={{ days }}&amp;source={{ monitor_source }}&amp;excluded=1&amp;page={{ page.previous_page_number }}">Назад</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?tab=monitor&amp;days={{ days }}&amp;source={{ monitor_source }}&amp;excluded=1&amp;page={{ page.next_page_number }}">Далее</a>{% endif %}</div>{% endif %}
 </section>
 {% endif %}
 </div>
@@ -117,7 +117,7 @@
    const full=Date.now()-lastStats>=30000;
    const url=new URL(window.location.href);
    url.searchParams.set('tab','monitor');url.searchParams.set('live','1');
-   url.searchParams.set('days','{{ days }}');url.searchParams.delete('excluded');url.searchParams.delete('page');
+   url.searchParams.set('days','{{ days }}');url.searchParams.set('source','{{ monitor_source }}');url.searchParams.delete('excluded');url.searchParams.delete('page');
    if(full)url.searchParams.set('stats','1');
    try{
      const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});

@@ -475,3 +475,30 @@ class SourceSelectionTests(TestCase):
         cfg.scope["sources"]=["eis","eat"];cfg.save(update_fields=["scope"])
         replay(rule,cfg.scope)
         self.assertEqual(Tender.objects.count(),1)
+
+
+class UniversalMonitorTests(TestCase):
+    def test_source_cards_and_filter_are_local_only(self):
+        from django.core.cache import cache
+        from django.test import RequestFactory
+        from .eis_intake_views import settings_page
+        from .models import TenderHistory,Tender
+        import json
+        cache.clear()
+        cfg=EisIntakeSettings.load()
+        cfg.scope={**cfg.scope,"sources":["eis","eat"]}
+        cfg.save(update_fields=["scope"])
+        TenderHistory.objects.create(source=Tender.EIS,law="fz44",purchase_number="123",eis_observed_at=timezone.now(),filtered_out=True)
+        factory=RequestFactory()
+        try:
+            with patch("tender_selection.eat_api.request",side_effect=AssertionError("network forbidden")),patch("tender_selection.eis_intake_transport.Client.call",side_effect=AssertionError("network forbidden")):
+                data=json.loads(settings_page(factory.get("/?tab=monitor&live=1&stats=1&source=eat")).content)
+                self.assertIn("ЕАТ «Берёзка»",data["status_html"])
+                self.assertIn("Ожидает подключения",data["status_html"])
+                self.assertIn("Нет данных нового индекса",data["stats_html"])
+                data=json.loads(settings_page(factory.get("/?tab=monitor&live=1&stats=1&source=eis")).content)
+                self.assertNotIn("Нет данных нового индекса",data["stats_html"])
+            cfg.refresh_from_db()
+            self.assertFalse(cfg.enabled)
+        finally:
+            cache.clear()
