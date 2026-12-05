@@ -460,7 +460,7 @@ class SourceSelectionTests(TestCase):
         from .eis_intake_views import IntakeForm
         from .eis_intake_store import observe,replay
         from .models import Tender,TenderHistory
-        form=IntakeForm({"sources":["eat"],"eat_modes":["active"]})
+        form=IntakeForm({"sources":["eat"],"eat_laws":["fz44"]})
         self.assertTrue(form.is_valid(),form.errors)
         self.assertFalse(IntakeForm({"sources":["eis"]}).is_valid())
         cfg=EisIntakeSettings.load();cfg.enabled=True
@@ -494,7 +494,7 @@ class UniversalMonitorTests(TestCase):
             with patch("tender_selection.eat_api.request",side_effect=AssertionError("network forbidden")),patch("tender_selection.eis_intake_transport.Client.call",side_effect=AssertionError("network forbidden")):
                 data=json.loads(settings_page(factory.get("/?tab=monitor&live=1&stats=1&source=eat")).content)
                 self.assertIn("ЕАТ «Берёзка»",data["status_html"])
-                self.assertIn("Ожидает подключения",data["status_html"])
+                self.assertIn("Ожидает разрешения",data["status_html"])
                 self.assertIn("Нет данных нового индекса",data["stats_html"])
                 data=json.loads(settings_page(factory.get("/?tab=monitor&live=1&stats=1&source=eis")).content)
                 self.assertNotIn("Нет данных нового индекса",data["stats_html"])

@@ -10,11 +10,14 @@
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">1. Первичный фильтр</h2><button class="button-success" type="submit">Сохранить настройки</button></div>
 <div class="eis-field-label">Источники закупок</div><div class="eis-options">{% for option in form.sources %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.sources.errors }}
-<div class="eis-disclosure" id="source-eis"><h3>ЕИС</h3><p class="eis-muted">Документы и протоколы не входят в массовый поиск извещений.</p>
-<div class="settings-grid settings-grid--two eis-section"><div><div class="eis-field-label">Закон о закупках</div><div class="eis-choice"><input type="checkbox" checked disabled>44-ФЗ</div><div class="eis-choice"><input type="checkbox" disabled>223-ФЗ <small>после проверки</small></div></div><div class="form-group">{{ form.window_days.label_tag }}{{ form.window_days }}{{ form.window_days.errors }}<small>Регулярный сбор: каждый доступный час, автоматически.</small></div></div>
-<div class="eis-field-label eis-section">{{ form.methods.label }}</div><div class="eis-options">{% for option in form.methods %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.methods.errors }}
-<details class="eis-disclosure"><summary>Регионы — {% if scope.regions %}выбрано {{ scope.regions|length }}{% else %}все {{ region_count }}{% endif %}</summary><p class="eis-muted">Пустой выбор — все регионы официального справочника.</p><div class="eis-options eis-regions">{% for option in form.regions %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.regions.errors }}</details></div>
-<div class="eis-disclosure" id="source-eat"><h3>ЕАТ «Берёзка»</h3><div class="eis-options">{% for option in form.eat_modes %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.eat_modes.errors }}<p class="eis-muted">Настройки сохраняются. Сбор ЕАТ пока не подключён; режим запланированных закупок требует проверки API.</p></div>
+{% for provider in source_blocks %}
+<div class="eis-disclosure" id="source-{{ provider.key }}"><h3>{{ provider.label }}</h3><p class="eis-muted">{{ provider.description }}</p>
+{% for spec in provider.fields %}
+{% if spec.kind == 'disclosure' %}<details class="eis-disclosure"><summary>{{ spec.field.label }}</summary><p class="eis-muted">{{ spec.field.help_text }}</p><div class="eis-options eis-regions">{% for option in spec.field %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ spec.field.errors }}</details>
+{% elif spec.kind == 'checkbox' %}<div class="eis-field-label eis-section">{{ spec.field.label }}</div><div class="eis-options">{% for option in spec.field %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ spec.field.errors }}{% if spec.field.help_text %}<small>{{ spec.field.help_text }}</small>{% endif %}
+{% else %}<div class="form-group eis-section">{{ spec.field.label_tag }}{{ spec.field }}{{ spec.field.errors }}{% if spec.field.help_text %}<small>{{ spec.field.help_text }}</small>{% endif %}</div>{% endif %}
+{% endfor %}</div>
+{% endfor %}
 </section>
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">2. Вторичный фильтр — отбор во «Входящие»</h2></div>

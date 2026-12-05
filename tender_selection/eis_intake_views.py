@@ -11,15 +11,12 @@ from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.shortcuts import render, redirect
 from django.utils import timezone
-from .eis_intake_rules import METHODS, WORDS, SOURCES, EAT_MODES, eis_selected, default_scope, default_rules, region_directory
+from .eis_intake_rules import WORDS, default_scope, default_rules
+from .intake_registry import adapters,source_choices,selected
 from .models import EisIntakeSettings, EisWordPreset, EisCollectionCell, EisRequestReceipt, TenderHistory
 
 class IntakeForm(forms.Form):
-    sources = forms.MultipleChoiceField(label="Источники закупок", choices=SOURCES, required=False, widget=forms.CheckboxSelectMultiple)
-    eat_modes = forms.MultipleChoiceField(label="Режим сбора ЕАТ", choices=EAT_MODES, required=False, widget=forms.CheckboxSelectMultiple)
-    methods = forms.MultipleChoiceField(label="Способы закупок 44-ФЗ", choices=METHODS, required=False, widget=forms.CheckboxSelectMultiple)
-    regions = forms.MultipleChoiceField(label="Регионы", required=False, widget=forms.CheckboxSelectMultiple)
-    window_days = forms.IntegerField(label="Глубина первого обхода, суток", required=False, min_value=1, max_value=365)
+    sources = forms.MultipleChoiceField(label="Источники закупок", required=False, widget=forms.CheckboxSelectMultiple)
     title_plus = forms.CharField(label="Плюс-слова", required=False, widget=forms.Textarea(attrs={"rows":3}))
     title_minus = forms.CharField(label="Минус-слова", required=False, widget=forms.Textarea(attrs={"rows":3}))
     items_plus = forms.CharField(label="Плюс-слова", required=False, widget=forms.Textarea(attrs={"rows":3}))
@@ -30,20 +27,32 @@ class IntakeForm(forms.Form):
     active_only = forms.BooleanField(label="Только открытая подача заявок", required=False)
     preset_name = forms.CharField(required=False, max_length=150)
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["regions"].choices = [(r["code"], r["name"]) for r in region_directory()]
-
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.fields["sources"].choices=source_choices()
+        for adapter in adapters():
+            for spec in adapter.settings():
+                if spec.kind in ("checkbox","disclosure"):
+                    field=forms.MultipleChoiceField(label=spec.label,choices=spec.choices,required=False,widget=forms.CheckboxSelectMultiple,help_text=spec.help)
+                elif spec.kind=="number":
+                    field=forms.IntegerField(label=spec.label,required=False,min_value=spec.minimum,max_value=spec.maximum,help_text=spec.help)
+                elif spec.kind=="choice":
+                    field=forms.ChoiceField(label=spec.label,required=False,choices=spec.choices,help_text=spec.help)
+                else:
+                    field=forms.CharField(label=spec.label,required=False,help_text=spec.help)
+                self.fields[spec.name]=field
+    def source_blocks(self):
+        return [{"key":a.key,"label":a.label,"description":a.description,
+                 "fields":[{"field":self[s.name],"kind":s.kind} for s in a.settings()]}
+                for a in adapters()]
     def clean(self):
         import re
-        data = super().clean()
-        if "eis" in data.get("sources", []):
-            if not data.get("methods"):
-                self.add_error("methods", "Выберите хотя бы один способ закупок.")
-            if not data.get("window_days"):
-                self.add_error("window_days", "Укажите глубину обхода.")
-        if "eat" in data.get("sources", []) and not data.get("eat_modes"):
-            self.add_error("eat_modes", "Выберите режим сбора ЕАТ.")
+        data=super().clean()
+        for adapter in adapters():
+            if adapter.key not in data.get("sources",[]):continue
+            for spec in adapter.settings():
+                if spec.required and not data.get(spec.name):
+                    self.add_error(spec.name,"Заполните настройку источника.")
         low, high = data.get("min_price"), data.get("max_price")
         if low is not None and high is not None and low > high:
             self.add_error("max_price", "Максимум меньше минимума.")
@@ -63,10 +72,9 @@ def settings_page(request):
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         new_scope = {**scope, "sources":data["sources"]}
-        if "eis" in data["sources"]:
-            new_scope.update({k:data[k] for k in ("methods","regions","window_days")})
-        if "eat" in data["sources"]:
-            new_scope["eat_modes"] = data["eat_modes"]
+        for adapter in adapters():
+            if adapter.key in data["sources"]:
+                new_scope.update({spec.name:data[spec.name] for spec in adapter.settings()})
         new_rules = {**{k:data[k] for k in WORDS}, "okpd2":data["okpd2"], "active_only":data["active_only"]}
         for key in ("min_price","max_price"):
             new_rules[key] = str(data[key]) if data[key] is not None else ""
@@ -77,28 +85,15 @@ def settings_page(request):
             if data["preset_name"].strip():
                 EisWordPreset.objects.update_or_create(name=data["preset_name"].strip(),
                     defaults={"words":{k:data[k] for k in WORDS}})
-        messages.success(request, "Настройки сохранены. ЕАТ пока не запускается: интеграция готовится.")
+        messages.success(request, "Настройки сохранены. Для новых источников требуется отдельное разрешение на сбор.")
         return redirect("tender_selection:settings")
     presets = list(EisWordPreset.objects.order_by("name").values("id","name","words"))
     return render(request, "tender_selection/eis_settings.html", {"form":form,"config":config,
-        "presets":presets,"region_count":len(region_directory()),"scope":scope,"tab":"filters"})
+        "presets":presets,"source_blocks":form.source_blocks(),"scope":scope,"tab":"filters"})
 
-def monitor_status(config, scope, now):
-    # The short-lived shared-in-process cache bounds the number of aggregate
-    # reads when multiple browser tabs are open. No provider/network requests.
-    cells = EisCollectionCell.objects.filter(document_type__in=scope["methods"])
-    if scope["regions"]:
-        cells = cells.filter(region__in=scope["regions"])
-    def read():
-        states = dict(cells.values("state").annotate(n=Count("id")).values_list("state","n"))
-        active = EisRequestReceipt.objects.filter(at__gte=now-timedelta(hours=1),at__lte=now).exclude(kind="quota_block")
-        quota = active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gte=now-timedelta(minutes=1))))
-        return {"states":states,"total_cells":sum(states.values()),"done_cells":states.get("done",0),**quota}
-    status={"config":config,"scope":scope,"eis_selected":eis_selected(scope),"region_count":len(scope["regions"]) or len(region_directory()),
-            **cache.get_or_set("eis:monitor:status:v2:"+",".join(sorted(scope["methods"]))+":"+ ",".join(sorted(scope["regions"])),read,timeout=5)}
+def monitor_status(config,scope,now):
     from .intake_monitor import source_cards
-    status["source_cards"]=source_cards(config,scope,status)
-    return status
+    return {"config":config,"scope":scope,"source_cards":source_cards(config,scope,now)}
 
 def monitor_statistics(observed, days, source="all"):
     def read():
@@ -106,7 +101,7 @@ def monitor_statistics(observed, days, source="all"):
         rejection = Q(tender__isnull=True,filtered_out=True)
         daily = list(observed.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(
             total=Count("pk"),admitted=Count("pk",filter=admission),
-            rejected=Count("pk",filter=rejection)).order_by("day"))
+            rejected=Count("pk",filter=rejection),pending=Count("pk",filter=Q(reason_code="needs_details"))).order_by("day"))
         peak=max(1,max((r["total"] for r in daily),default=0))
         for row in daily:
             row["width"]=round(row["total"]*100/peak,2)
@@ -116,7 +111,7 @@ def monitor_statistics(observed, days, source="all"):
         for row in reasons:
             row["label"]=REASONS.get(row["reason_code"],row["reason_code"])
         return {"daily":daily,"reasons":reasons,"observed":sum(r["total"] for r in daily),
-                "admitted":sum(r["admitted"] for r in daily),"rejected":sum(r["rejected"] for r in daily)}
+                "admitted":sum(r["admitted"] for r in daily),"rejected":sum(r["rejected"] for r in daily),"pending":sum(r["pending"] for r in daily)}
     return cache.get_or_set("intake:monitor:stats:v2:"+source+":"+str(days),read,timeout=30)
 
 def monitor_page(request, config, scope):
@@ -128,9 +123,9 @@ def monitor_page(request, config, scope):
     days=min(max(days,1),365)
     status=monitor_status(config,scope,now)
     source=request.GET.get("source","all")
-    if source not in dict(SOURCES):
+    if source not in dict(source_choices()):
         source="all"
-    observed=TenderHistory.objects.filter(eis_observed_at__gte=now-timedelta(days=days),source__in=dict(SOURCES))
+    observed=TenderHistory.objects.filter(eis_observed_at__gte=now-timedelta(days=days),source__in=dict(source_choices()))
     if source!="all":
         observed=observed.filter(source=source)
     if request.method=="GET" and request.GET.get("live")=="1":
@@ -145,5 +140,5 @@ def monitor_page(request, config, scope):
         rejected=observed.filter(tender__isnull=True,filtered_out=True)
         page=Paginator(rejected.order_by("-eis_observed_at","-pk").only(
             "purchase_number","title","reason_text","max_price","collecting_finished_at","source_url"),50).get_page(request.GET.get("page"))
-    return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,"monitor_source":source,"monitor_sources":SOURCES,
+    return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,"monitor_source":source,"monitor_sources":source_choices(),
                   **status,**monitor_statistics(observed,days,source)})
