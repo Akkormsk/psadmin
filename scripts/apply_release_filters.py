@@ -6,6 +6,7 @@ import sys
 import django
 from django.db import transaction
 
+sys.path.insert(0, os.getcwd())
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "mysite.settings")
 django.setup()
 
