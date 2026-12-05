@@ -646,3 +646,18 @@ class UniversalControllerIntegrationTests(TransactionTestCase):
         self.assertEqual(EisRequestReceipt.objects.filter(source="eat",kind="primary_soap").count(),2)
         cfg.refresh_from_db()
         self.assertEqual(set(cfg.controller["providers"]),{"eis","eat"})
+
+
+class ProviderQuotaDiagnosticTests(SimpleTestCase):
+    def test_global_quota_not_misinterpreted_as_user_limit(self):
+        from .eis_intake_transport import quota_diagnostic
+        raw='<root><errorInfo><code>13</code><message>Превышено количество допустимых запросов к сервису (от всех пользователей). Для данного сервиса количество запросов в час ограничено значением: 4,000,000. SECRET</message></errorInfo></root>'.encode()
+        d=quota_diagnostic(raw,"13",method="getDocsByOrgRegion",request_id="29ad3798-7dee-463b-a6fe-22c8ff435e94")
+        self.assertEqual(d["scope"],"service");self.assertEqual(d["reported_limit"],4000000);self.assertEqual(d["window_seconds"],3600)
+        self.assertNotIn("SECRET",str(d))
+    def test_user_limit_and_unknown(self):
+        from .eis_intake_transport import quota_diagnostic
+        raw='<root><errorInfo><code>13</code><message>Для данного пользователя число запросов в минуту ограничено значением: 90</message></errorInfo></root>'.encode()
+        d=quota_diagnostic(raw,"13");self.assertEqual(d["scope"],"user");self.assertEqual(d["reported_limit"],90);self.assertEqual(d["window_seconds"],60)
+        d=quota_diagnostic(b'<root><errorInfo><code>13</code><message>error</message></errorInfo></root>',"13")
+        self.assertEqual(d["scope"],"unknown");self.assertIsNone(d["reported_limit"])

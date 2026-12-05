@@ -116,8 +116,8 @@ def _soap_call(reestr_number: str, *, timeout: float = REQUEST_TIMEOUT) -> str:
                         if code in ("13","34"):
                             from .eis_intake_rules import direct_mode
                             if direct_mode():
-                                from .eis_intake_transport import block_quota
-                                block_quota()
+                                from .eis_intake_transport import block_quota,quota_diagnostic
+                                block_quota(diagnostic=quota_diagnostic(text.encode("utf-8"),code,method="getDocsByReestrNumber"))
                         if code == "34":
                             cache.set(block_key, True, timeout=int(os.getenv("EIS_ACCESS_BLOCK_RETRY_SECONDS", "3600")))
             except ET.ParseError:

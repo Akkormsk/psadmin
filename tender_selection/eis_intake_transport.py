@@ -109,6 +109,28 @@ def error_code(node):
     return str(int(code))
 
 
+def quota_diagnostic(raw,code,*,method="",request_id=""):
+    """Extract only approved fields from a quota error. Never retain raw XML/message."""
+    root=parse(raw)
+    message=next((val(n,"message") for n in root.iter() if name(n)=="errorInfo" and error_code(n)==str(code)),"")
+    normalized=" ".join(message.casefold().split())
+    if re.search(r"от всех пользовател|всеми пользовател|all users",normalized):
+        scope="service"
+    elif re.search(r"одним пользовател|данного пользовател|для пользовател|от пользователя|персональн|индивидуальн|токен",normalized):
+        scope="user"
+    else:
+        scope="unknown"
+    window=3600 if re.search(r"в час|в течение часа|за час|часов|per hour",normalized) else 60 if re.search(r"в минуту|за минуту|per minute",normalized) else None
+    # Extract the number only when attached to an explicit quota phrase.
+    match=re.search(r"(?:ограничено значением|лимит(?: составляет| равен)?|limit(?: is)?)[\s:]+([0-9][0-9 ,\.\u00a0\u202f]*[0-9]|[0-9])",normalized)
+    digits=re.sub(r"[^0-9]","",match.group(1)) if match else ""
+    limit=int(digits) if digits and len(digits)<=10 else None
+    try: safe_id=str(uuid.UUID(request_id)) if request_id else ""
+    except (ValueError,AttributeError): safe_id=""
+    return {"code":str(code),"scope":scope,"reported_limit":limit,"window_seconds":window,
+            "method":method if method in ("getDocsByOrgRegion","getPreparedPart","getDocsByReestrNumber","getNsi") else "other",
+            "request_id":safe_id}
+
 def archive_url(url, request_id):
     p = urlsplit(url)
     if p.scheme != "https" or p.hostname != HOST or p.username or p.password or p.port not in (None,443):
@@ -142,9 +164,9 @@ def acquire(kind,*,require_enabled=True,timeout=None):
     from .intake_registry import adapter_for
     return reserve(adapter_for("eis"),kind,require_enabled=require_enabled,timeout=timeout)
 
-def block_quota(retry_after=None):
+def block_quota(retry_after=None,*,diagnostic=None):
     from .intake_registry import adapter_for
-    return block(adapter_for("eis"),retry_after)
+    return block(adapter_for("eis"),retry_after,diagnostic=diagnostic)
 
 def secondary_open(request, *, timeout, kind):
     # Point requests have priority within the same rolling budget and wait
@@ -190,7 +212,7 @@ class Client:
             raw=response.read()
         info,error=decode_response(raw,method,request_id,original_uid)
         if error in ("13","34"):
-            block_quota()
+            block_quota(diagnostic=quota_diagnostic(raw,error,method=method,request_id=request_id))
         return request_id,info,error
 
     def manifest(self, region, start, period, target):

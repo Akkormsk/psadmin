@@ -99,16 +99,29 @@ def _reserve(adapter,kind,require_enabled,timeout,start):
             raise SafeError("quota busy; request deferred")
         time.sleep(min(delay,adapter.policy.poll_interval))
 
-def block(adapter,retry_after=None):
+def block(adapter,retry_after=None,*,diagnostic=None):
     with quota_cursor(source=adapter.key) as cursor:
         now,delay=quota_state(cursor,adapter)
         if retry_after and str(retry_after).isdigit():
             delay=max(delay,int(retry_after))
-        elif delay<=0:
-            # Known provider window, or the adapter's explicit retry policy.
-            delay=max((s for s,_ in adapter.policy.limits),default=adapter.policy.poll_interval)
+        else:
+            # A provider rejection is not the same as our local rolling wait.
+            # Respect the reported window, even if the minute ledger is full.
+            window=(diagnostic or {}).get("window_seconds") or max((s for s,_ in adapter.policy.limits),default=adapter.policy.poll_interval)
+            delay=max(delay,window)
         cursor.execute("DELETE FROM tender_selection_eisrequestreceipt WHERE source=%s AND kind=%s",[adapter.key,QUOTA_BLOCK])
-        cursor.execute("INSERT INTO tender_selection_eisrequestreceipt (source,at,kind) VALUES (%s,%s,%s)",[adapter.key,now+dt.timedelta(seconds=delay),QUOTA_BLOCK])
+        until=now+dt.timedelta(seconds=delay)
+        cursor.execute("INSERT INTO tender_selection_eisrequestreceipt (source,at,kind) VALUES (%s,%s,%s)",[adapter.key,until,QUOTA_BLOCK])
+        if diagnostic is not None:
+            import json
+            cursor.execute("SELECT count(*) FILTER (WHERE at>%s),count(*) FROM tender_selection_eisrequestreceipt WHERE source=%s AND kind<>%s AND at>%s AND at<=%s",
+                [now-dt.timedelta(minutes=1),adapter.key,QUOTA_BLOCK,now-dt.timedelta(hours=1),now])
+            minute,hour=cursor.fetchone()
+            info={**diagnostic,"rejected_at":now.isoformat(),"blocked_until":until.isoformat(),"local_minute":minute,"local_hour":hour}
+            # Persist the latest rejection independently of rolling receipt cleanup.
+            # Atomic merge under row lock, do not replace other runtime fields.
+            cursor.execute("UPDATE tender_selection_eisintakesettings SET controller=jsonb_set(controller,'{quota_rejections}',COALESCE(controller->'quota_rejections','{}'::jsonb)||jsonb_build_object(%s,%s::jsonb),true) WHERE id=1",
+                [adapter.key,json.dumps(info,ensure_ascii=False)])
 
 def available(adapter,now):
     from .models import EisRequestReceipt
