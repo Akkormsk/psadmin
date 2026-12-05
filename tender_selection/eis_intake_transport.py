@@ -29,8 +29,7 @@ HOUR_LAG = dt.timedelta(hours=2)
 # Existing verified transport safety timeout, not a throughput restriction.
 TRANSPORT_TIMEOUT = 120
 
-class SafeError(Exception):
-    pass
+from .intake_quota import SafeError
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -133,110 +132,19 @@ def manifest_entries(info, tag, request_id):
 
 
 
-def quota_wait(now, events):
-    due = now
-    for seconds, limit in ((60, MINUTE_LIMIT), (3600, HOUR_LIMIT)):
-        window = [ts for ts in events if ts > now-dt.timedelta(seconds=seconds)]
-        if len(window) >= limit:
-            due = max(due, window[-limit] + dt.timedelta(seconds=seconds))
-    return max(0.0, (due-now).total_seconds())
+# Compatibility exports for existing callers and protocol tests.
+from .intake_quota import QUOTA_BLOCK, quota_wait as _quota_wait, reserve, block, point_priority, quota_cursor, quota_state
 
-# A separate short-lived PostgreSQL transaction commits a receipt BEFORE the
-# actual HTTP attempt, even if the calling business transaction later rolls back.
-# One advisory lock serializes quota accounting in all TEST processes.
-QUOTA_BLOCK = "quota_block"
-POINT_PRIORITY_LOCK = "psadmin-eis-point-priority"
+def quota_wait(now,events):
+    return _quota_wait(now,events,((60,MINUTE_LIMIT),(3600,HOUR_LIMIT)))
 
-@contextmanager
-def point_priority(timeout):
-    """A session lock signals a real waiting point request.
-    It is released automatically when the caller disconnects.
-    """
-    db=connections["default"].copy(alias="eis_point_priority")
-    try:
-        db.ensure_connection()
-        db.set_autocommit(True)
-        with db.cursor() as cursor:
-            if timeout is not None:
-                cursor.execute("SELECT set_config('statement_timeout', %s, false)",[str(max(1,int(timeout*1000)))])
-            cursor.execute("SELECT pg_advisory_lock_shared(hashtext(%s),0)",[POINT_PRIORITY_LOCK])
-        yield
-    finally:
-        db.close()
-
-@contextmanager
-def quota_cursor(*, primary=False):
-    db=connections["default"].copy(alias="eis_quota_direct")
-    if db.vendor!="postgresql":
-        raise SafeError("shared quota requires PostgreSQL")
-    try:
-        db.ensure_connection()
-        db.set_autocommit(False)
-        with db.cursor() as cursor:
-            # Wait for point callers before taking the quota lock.
-            if primary:
-                cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s),0)",[POINT_PRIORITY_LOCK])
-            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",["psadmin-eis-quota"])
-            yield cursor
-        db.commit()
-    except BaseException:
-        db.rollback()
-        raise
-    finally:
-        db.close()
-
-def quota_state(cursor):
-    cursor.execute("SELECT clock_timestamp()")
-    now=cursor.fetchone()[0]
-    cursor.execute("SELECT at FROM tender_selection_eisrequestreceipt WHERE kind<>%s AND at>%s AND at<=%s ORDER BY at",
-                   [QUOTA_BLOCK,now-dt.timedelta(hours=1),now])
-    events=[row[0] for row in cursor.fetchall()]
-    cursor.execute("SELECT max(at) FROM tender_selection_eisrequestreceipt WHERE kind=%s AND at>%s",[QUOTA_BLOCK,now])
-    blocked=cursor.fetchone()[0]
-    delay=quota_wait(now,events)
-    if blocked:
-        delay=max(delay,(blocked-now).total_seconds())
-    return now,delay
-
-def acquire(kind, *, require_enabled=True, timeout=None):
-    start=time.monotonic()
-    if kind.startswith("secondary_") and timeout != 0:
-        from django.db import DatabaseError
-        try:
-            with point_priority(timeout):
-                return _acquire(kind,require_enabled,timeout,start)
-        except DatabaseError as exc:
-            raise SafeError("priority quota reservation unavailable") from exc
-    return _acquire(kind,require_enabled,timeout,start)
-
-def _acquire(kind,require_enabled,timeout,start):
-    while True:
-        with quota_cursor(primary=kind.startswith("primary_")) as cursor:
-            if require_enabled:
-                cursor.execute("SELECT enabled, COALESCE(scope->'sources', jsonb_build_array('eis')) ? 'eis' FROM tender_selection_eisintakesettings WHERE id=1")
-                row=cursor.fetchone()
-                if not row or not row[0] or not row[1]:
-                    raise SafeError("collection disabled")
-            now,delay=quota_state(cursor)
-            if delay<=0:
-                cursor.execute("INSERT INTO tender_selection_eisrequestreceipt (at,kind) VALUES (%s,%s)",[now,kind])
-                return
-        if timeout is not None and time.monotonic()-start+delay>=timeout:
-            raise SafeError("quota busy; request deferred")
-        # Recheck the gate between documented quota windows; never sleep on a
-        # held lock or occupy a PostgreSQL connection while waiting.
-        time.sleep(min(delay,POLL_INTERVAL))
+def acquire(kind,*,require_enabled=True,timeout=None):
+    from .intake_registry import adapter_for
+    return reserve(adapter_for("eis"),kind,require_enabled=require_enabled,timeout=timeout)
 
 def block_quota(retry_after=None):
-    with quota_cursor() as cursor:
-        now,delay=quota_state(cursor)
-        if retry_after and str(retry_after).isdigit():
-            delay=max(delay,int(retry_after))
-        elif delay<=0:
-            delay=3600
-        cursor.execute("DELETE FROM tender_selection_eisrequestreceipt WHERE kind=%s",[QUOTA_BLOCK])
-        cursor.execute("INSERT INTO tender_selection_eisrequestreceipt (at,kind) VALUES (%s,%s)",
-                       [now+dt.timedelta(seconds=delay),QUOTA_BLOCK])
+    from .intake_registry import adapter_for
+    return block(adapter_for("eis"),retry_after)
 
 def secondary_open(request, *, timeout, kind):
     # Point requests have priority within the same rolling budget and wait

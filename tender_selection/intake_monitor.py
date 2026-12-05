@@ -1,55 +1,40 @@
-"""Read-only status adapters for the common intake monitoring screen.
-
-A provider registers one status reader returning the same presentation contract.
-No network calls, no collection startup, no invented limits or statistics.
-"""
+"""One monitor contract for all registered sources; no external requests."""
+from datetime import timedelta
 from django.core.cache import cache
-from .eis_intake_rules import SOURCES, eis_selected
+from django.db.models import Count,Q
+from .intake_registry import adapters,selected
+from .models import EisRequestReceipt
+from .intake_quota import QUOTA_BLOCK
+import json
 
-def eis_card(config,scope,status):
-    from .eis_intake_transport import MINUTE_LIMIT,HOUR_LIMIT
-    controller=config.controller
-    states=status["states"]
-    selected=eis_selected(scope)
-    return {
-        "state":"ЕИС не выбран" if not selected else ("Сбор разрешён" if config.enabled else "Сбор выключен — ожидает команды"),
-        "description":f'44-ФЗ · {status["region_count"]} регионов · {len(scope["methods"])} способов',
-        "metrics":[
-            {"label":"За последние 60 секунд","value":status["minute"],"limit":MINUTE_LIMIT},
-            {"label":"За последние 60 минут","value":status["hour"],"limit":HOUR_LIMIT},
-            {"label":"Параллельных задач","value":controller.get("in_flight","—")},
-            {"label":"Память сборщика","value":controller.get("rss_mb","—"),"suffix":" МБ" if controller.get("rss_mb") is not None else ""},
-        ],
-        "progress":{"label":"Обработано комбинаций","done":status["done_cells"],"total":status["total_cells"],
-                    "details":f'Ожидают: {states.get("pending",0)} · В работе: {states.get("running",0)} · Повтор: {states.get("retry",0)} · Ошибки: {states.get("blocked",0)}'},
-        "message":controller.get("message",""),
-        "warning":("Справочник ЕИС: используется последняя проверенная версия ("+controller["directory_error"]+"). Сбор не блокируется.") if controller.get("directory_error") else "",
-    }
-
-def eat_card(config,scope,status):
-    from .models import PullRun
+def source_card(adapter,config,scope,now):
+    key=adapter.key
     def read():
-        return PullRun.objects.filter(params__source="eat").order_by("-started_at").values(
-            "started_at","finished_at","records_received","created_count","updated_count","ok","params").first() or {}
-    last=cache.get_or_set("intake:monitor:eat:last:v1",read,timeout=5)
-    selected="eat" in scope.get("sources",[])
-    metrics=[]
-    description="Данные ЕАТ будут доступны после подключения общего сборщика."
-    if last:
-        description="Последний запуск прежнего сборщика; это не статистика нового индекса."
-        metrics=[{"label":"Получено записей","value":last["records_received"]},
-                 {"label":"Создано карточек","value":last["created_count"]},
-                 {"label":"Обновлено карточек","value":last["updated_count"]}]
-    return {"state":"Ожидает подключения" if selected else "ЕАТ не выбран",
-            "description":description,"metrics":metrics,"last_run":last.get("started_at"),
-            "message":"Сбор ЕАТ через новый контроллер не запущен."}
+        cells=adapter.cells(scope)
+        states=dict(cells.values("state").annotate(n=Count("id")).values_list("state","n"))
+        active=EisRequestReceipt.objects.filter(source=key,at__gt=now-timedelta(hours=1),at__lte=now).exclude(kind=QUOTA_BLOCK)
+        quota=active.aggregate(hour=Count("pk"),minute=Count("pk",filter=Q(at__gt=now-timedelta(minutes=1))))
+        last=cells.filter(state="done").order_by("-finished_at").values("finished_at","stats").first() or {}
+        return states,quota,last
+    cache_key="intake:monitor:v3:"+key+":"+json.dumps({s.name:scope.get(s.name) for s in adapter.settings()},sort_keys=True)
+    import hashlib
+    states,quota,last=cache.get_or_set(hashlib.sha256(cache_key.encode()).hexdigest(),read,timeout=5)
+    controller=config.controller
+    runtime=controller.get("providers",{}).get(key,{})
+    limits=dict(adapter.policy.limits)
+    metrics=[{"label":"За последние 60 секунд","value":quota["minute"],"limit":limits.get(60)},
+             {"label":"За последние 60 минут","value":quota["hour"],"limit":limits.get(3600)},
+             {"label":"Параллельных задач","value":runtime.get("in_flight",0)},
+             {"label":"Память общего сборщика","value":runtime.get("rss_mb","—"),"suffix":" МБ" if runtime.get("rss_mb") is not None else ""}]
+    fault=controller.get("source_faults",{}).get(key)
+    enabled=config.enabled and adapter.authorized(controller)
+    state="Не выбран" if not selected(scope,key) else ("Ошибка доступа" if fault else ("Сбор разрешён" if enabled else "Ожидает разрешения"))
+    warning=adapter.monitor_warning(controller) if hasattr(adapter,"monitor_warning") else ""
+    if not adapter.policy.limits:
+        warning=(warning+" " if warning else "")+"Лимит запросов не подтверждён; используется последовательное выполнение." if adapter.policy.serial_until_verified else warning
+    return {"key":key,"label":adapter.label,"state":state,"description":adapter.status_description(scope),"metrics":metrics,
+            "progress":{"label":"Задачи сбора","done":states.get("done",0),"total":sum(states.values()),"details":f'Ожидают: {states.get("pending",0)} · В работе: {states.get("running",0)} · Повтор: {states.get("retry",0)} · Ошибки: {states.get("blocked",0)}'},
+            "last_run":last.get("finished_at"),"message":fault or runtime.get("message",""),"warning":warning}
 
-READERS={"eis":eis_card,"eat":eat_card}
-
-def source_cards(config,scope,status):
-    cards=[]
-    for key,label in SOURCES:
-        reader=READERS.get(key)
-        card=reader(config,scope,status) if reader else {"state":"Не подключён","metrics":[]}
-        cards.append({"key":key,"label":label,**card})
-    return cards
+def source_cards(config,scope,now):
+    return [source_card(a,config,scope,now) for a in adapters()]
