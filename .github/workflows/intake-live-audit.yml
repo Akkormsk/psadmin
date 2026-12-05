@@ -57,6 +57,7 @@ jobs:
           from tender_selection.intake_runtime import resources,database_capacity
           from tender_selection.intake_quota import available
           emit("DIAGNOSTICS",{"resources":resources(),"db_slots":database_capacity(),"available":{a.key:available(a,now) for a in adapters()},"blocks":list(EisRequestReceipt.objects.filter(kind="quota_block",at__gt=now).values("source","at")),"errors":list(EisCollectionCell.objects.exclude(error="").values("source","error","state").annotate(n=Count("pk")).order_by("-n")[:10])})
+          emit("EAT_TASKS",list(EisCollectionCell.objects.filter(source="eat").order_by("-window_start").values("period","state","attempts","retry_at","finished_at","error","stats__requests","stats__notices","stats__needs_details")[:5]))
           emit("INDEX",list(TenderHistory.objects.filter(eis_observed_at__isnull=False).values("source").annotate(total=Count("pk"),last=Max("eis_observed_at"),admitted=Count("pk",filter=Q(filter_snapshot__intake__admitted=True)),excluded=Count("pk",filter=Q(filtered_out=True)))))
           PY
           docker compose -f compose.test.yml ps test-discovery-collector
