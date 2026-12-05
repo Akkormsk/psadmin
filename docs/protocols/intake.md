@@ -16,3 +16,6 @@ EAT: verified requestOrderList includes future and current sessions, rich list n
 
 ## Acceptance
 Django migrations/check, existing EIS regressions, actual PostgreSQL quota isolation and point priority, EAT rich-list normalization/unknown law, duplicate and stale protection, local replay, targeted enrichment, persisted UID/poll and read-only source UI. No additional actual provider or fictional third integration; inspect common contract/registry/controller and tests for extensibility. Full operational acceptance requires actual TEST deploy, read-only live EIS audit and separate EAT activation/validation. Any unknown EAT provider quotas/refresh requirements and downstream documents are explicitly not claimed verified.
+
+### Offline acceptance 2026-12-05
+Feature 4294ced015535859304ce6fa4672068c502d76f5, Actions 47474819664: SQLite job 145531657418 ran 44 tests (41 passed; 3 PostgreSQL-only skipped), PostgreSQL job 145531657704 ran 9 tests, all passed. Django check and makemigrations --check passed. Actual PostgreSQL tests include independent EIS/EAT quota ledgers, point-request priority and transaction-independent receipts. No provider network requests in CI. TEST rollout not yet verified at this entry.
