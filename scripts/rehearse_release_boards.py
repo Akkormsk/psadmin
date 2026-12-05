@@ -247,7 +247,7 @@ def active_winner():
 
 @transaction.atomic
 def apply(payload, execution_board):
-    require(connection.vendor == "postgresql" and connection.settings_dict["NAME"] == "rehearsal",
+    require(connection.vendor == "postgresql" and connection.settings_dict["NAME"] in {"rehearsal", "rehearsal_candidate"},
             "The board rehearsal can only write to the private rehearsal database.")
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ["psadmin-board-release-rehearsal"])

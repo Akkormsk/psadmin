@@ -8,6 +8,7 @@ expected_sha="${1:?Expected deployed TEST SHA required}"
 guard_script="${2:?Preservation check script required}"
 board_script="${3:-}"
 board_arg="${4:-}"
+swap_script="${5:-}"
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]]
 [ -f "$guard_script" ]
 actual_sha="$(docker exec psadmin-test-test-web-1 cat /app/.twin-version | sed -n 's/^sha=//p')"
@@ -67,15 +68,21 @@ docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=50
 echo "Fresh snapshot restored in isolated PostgreSQL."
 
 cp -- "$guard_script" "$work/guard.py"
+app_db=rehearsal
 on_copy() {
     docker run --rm --network "$network" --memory "$app_limit" --cpus 1 \
         --user "$(id -u):$(id -g)" --mount "type=bind,src=$work,dst=/proof" \
-        -e DB_ENGINE=postgres -e DB_HOST="$database" -e DB_NAME=rehearsal -e DB_USER=postgres -e DB_PASSWORD= \
+        -e DB_ENGINE=postgres -e DB_HOST="$database" -e DB_NAME="$app_db" -e DB_MAINTENANCE_NAME=postgres -e DB_USER=postgres -e DB_PASSWORD= \
         -e TENDER_DISCOVERY_BACKGROUND_ENABLED=0 -e TENDER_AUTOPULL_ENABLED=0 -e TENDER_AUTOPULL_WEB_ENABLED=0 \
         -e EIS_DIRECT_INTAKE=0 -e EAT_PULL_ENABLED=0 -e EIS_NETPROBE_ON_START=0 \
         -e MODULBANK_AUTOSYNC_ENABLED=0 -e OASIS_AUTOSYNC_ENABLED=0 "$app_image" "$@"
 }
 on_copy python /proof/guard.py snapshot /proof/baseline.json
+if [ -n "$swap_script" ]; then
+    cp -- "$swap_script" "$work/swap.py"
+    docker exec "$database" createdb -U postgres -T rehearsal rehearsal_candidate
+    app_db=rehearsal_candidate
+fi
 migrate() {
     if ! on_copy python manage.py migrate --noinput >"$work/migration.log" 2>&1; then
         # Report the migration and exception type without logging customer rows.
@@ -98,5 +105,22 @@ if [ -n "$board_arg" ]; then
     on_copy python /proof/boards.py apply --snapshot /proof/boards.json --execution-board "$execution_board"
     on_copy python /proof/boards.py apply --snapshot /proof/boards.json --execution-board "$execution_board"
     on_copy python /proof/guard.py compare /proof/baseline.json
+fi
+if [ -n "$swap_script" ]; then
+    oid() {
+        docker exec "$database" psql -XAt -U postgres -d postgres -v ON_ERROR_STOP=1 -c \
+            "SELECT oid FROM pg_database WHERE datname='$1'"
+    }
+    old_oid="$(oid rehearsal)"
+    new_oid="$(oid rehearsal_candidate)"
+    on_copy python /proof/swap.py --active rehearsal --staged rehearsal_candidate --retain rehearsal_previous \
+        --expected-active-oid "$old_oid" --expected-staged-oid "$new_oid"
+    app_db=rehearsal
+    on_copy python manage.py migrate --check
+    on_copy python /proof/guard.py compare /proof/baseline.json
+    on_copy python /proof/swap.py --active rehearsal --staged rehearsal_previous --retain rehearsal_candidate \
+        --expected-active-oid "$new_oid" --expected-staged-oid "$old_oid"
+    on_copy python /proof/guard.py compare /proof/baseline.json
+    echo "The retained original was restored as the live alias on the isolated database."
 fi
 echo "Rehearsed candidate SHA: $expected_sha"

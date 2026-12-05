@@ -26,3 +26,28 @@ class BackgroundCollectionGateTests(SimpleTestCase):
         with patch("tender_selection.scheduler._run_once") as run:
             call_command("autopull_tick")
             run.assert_not_called()
+
+
+class ProviderCutoverGateTests(SimpleTestCase):
+    @patch.dict(os.environ, {"TENDER_SOURCE_NETWORK_ENABLED": "0", "EIS_DIRECT_INTAKE": "1"})
+    def test_paused_source_rejects_soap_and_documents_before_network(self):
+        from urllib.request import Request
+        from .eat_api import EatError, _send
+        from .eis_docs import EisDocsError, _open_eis
+        from .eis_intake_transport import Client, SafeError, secondary_open
+
+        request = Request("https://example.invalid/proof")
+        for exception, run in (
+            (SafeError, lambda: Client(token="fixture")),
+            (SafeError, lambda: secondary_open(request, timeout=1, kind="secondary_soap")),
+            (EisDocsError, lambda: _open_eis(request, timeout=1, kind="secondary_soap")),
+            (EatError, lambda: _send("order/requestOrderList", b"<proof/>", "fixture")),
+        ):
+            with self.subTest(exception=exception), self.assertRaises(exception):
+                run()
+
+    @patch.dict(os.environ, {"TENDER_DISCOVERY_BACKGROUND_ENABLED": "1", "EIS_DIRECT_INTAKE": "1"})
+    def test_cron_keeps_secondary_jobs_in_direct_mode(self):
+        with patch("tender_selection.scheduler._run_once") as run:
+            call_command("autopull_tick")
+        self.assertFalse(run.call_args.kwargs["primary"])

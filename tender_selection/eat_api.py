@@ -54,6 +54,9 @@ def _xml_message(name, ext_system, uid, *, dates=None, order_number=None):
 
 
 def _send(path, body, token, *, timeout=35, reserve=None):
+    from .eis_intake_rules import direct_mode, source_network_enabled
+    if not source_network_enabled():
+        raise EatError("Внешние запросы ЕАТ для этого окружения выключены.")
     if path not in {
         "order/requestOrderList",
         "order/requestOrderListLite",
@@ -70,7 +73,6 @@ def _send(path, body, token, *, timeout=35, reserve=None):
             "Accept": "text/xml",
         },
     )
-    from .eis_intake_rules import direct_mode
     if reserve is not None:
         reserve()
     elif direct_mode():

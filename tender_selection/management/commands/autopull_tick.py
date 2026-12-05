@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 
 from tender_selection import scheduler
+from tender_selection.eis_intake_rules import direct_mode
 
 
 class Command(BaseCommand):
@@ -16,4 +17,4 @@ class Command(BaseCommand):
         if not scheduler.background_collection_enabled():
             return
         # Price stats have their own cron entry (collect_price_stats), so pick a non-stats tick.
-        scheduler._run_once(1, primary=not options["secondary_only"])
+        scheduler._run_once(1, primary=not (options["secondary_only"] or direct_mode()))

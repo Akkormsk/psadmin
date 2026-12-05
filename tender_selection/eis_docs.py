@@ -80,9 +80,11 @@ def _redact(text):
 
 
 def _open_eis(request, *, timeout, kind):
-    from .eis_intake_rules import direct_mode
+    from .eis_intake_rules import direct_mode, source_network_enabled
+    if not source_network_enabled():
+        raise EisDocsError("Внешние запросы ЕИС для этого окружения выключены.")
     if not direct_mode():
-        # PROD deliberately keeps its current implementation.
+        # Legacy mode remains available until the approved cutover.
         return urlopen(request,timeout=timeout)
     from .eis_intake_transport import SafeError,secondary_open
     try:

@@ -118,9 +118,9 @@ jobs:
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
           board_arg="$(printf '%s' "$EXECUTION_BOARD" | base64 -w0)"
-          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py scripts/rehearse_release_boards.py |
+          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py scripts/rehearse_release_boards.py scripts/swap_release_database.py |
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
-              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\" \"\$d/scripts/rehearse_release_boards.py\" '$board_arg'"
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\" \"\$d/scripts/rehearse_release_boards.py\" '$board_arg' \"\$d/scripts/swap_release_database.py\""
 
 
   cutover:

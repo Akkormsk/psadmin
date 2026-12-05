@@ -64,11 +64,12 @@ def _run_primary() -> None:
 
 
 def _run_once(tick: int, *, primary: bool = True) -> None:
+    from .eis_intake_rules import direct_mode
     from django.db import close_old_connections
 
     from .stats import collect_price_stats
 
-    if primary:
+    if primary and not direct_mode():
         _run_primary()
 
     if tick % _STATS_EVERY_TICKS == 0:

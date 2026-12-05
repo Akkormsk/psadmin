@@ -7,9 +7,13 @@ services:
       dockerfile: deploy/vds/Dockerfile
     env_file: .env
     environment:
+      TENDER_AUTOPULL_WEB_ENABLED: "0"
+      TENDER_DISCOVERY_FEED_DIR: /var/lib/psadmin-discovery
       TIMEWEB_AI_V2_EXTRACTION_MODEL: anthropic/claude-haiku-5-5
       CALCULATION_V2_ROUTER_MODEL: anthropic/claude-haiku-5-5
       INCOMING_PROFILE_MODEL: anthropic/claude-haiku-5-5
+    volumes:
+      - discovery_feed:/var/lib/psadmin-discovery
     restart: unless-stopped
     mem_limit: 1200m
     depends_on:
@@ -23,6 +27,23 @@ services:
       retries: 3
       start_period: 30s
 
+
+  source-collector:
+    profiles: ["direct-discovery"]
+    image: psadmin-web
+    env_file: .env
+    environment:
+      TENDER_AUTOPULL_WEB_ENABLED: "0"
+      EAT_PULL_ENABLED: "0"
+      MODULBANK_AUTOSYNC_ENABLED: "0"
+      OASIS_AUTOSYNC_ENABLED: "0"
+      CALCULATION_V2_ENABLED: "0"
+    command: ["python", "manage.py", "collect_eis", "--watch"]
+    restart: unless-stopped
+    mem_limit: 400m
+    depends_on:
+      db:
+        condition: service_healthy
 
   intake-worker:
     profiles: ["intake"]
@@ -81,6 +102,9 @@ networks:
     name: psadmin-edge
 
 volumes:
+  discovery_feed:
+    name: psadmin-discovery-feed
+    external: true
   pgdata:
   caddy_data:
   caddy_config:

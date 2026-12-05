@@ -20,10 +20,14 @@ SAVED_CALCULATIONS = {
     "tenders_tenderestimate", "tenders_tenderline", "tender_selection_discoverycursor",
     "tender_selection_tender", "tender_selection_documentpreview",
     "tender_selection_contractstat", "tender_selection_tenderdismissalfeedback",
+    "core_profile", "core_profilebackground", "tenders_tenderknowledgesource",
+    "tenders_conversationattachment", "tenders_providerknowledgestaging",
 }
 
 
 def json_value(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"sha256": hashlib.sha256(value).hexdigest(), "bytes": len(value)}
     if isinstance(value, Decimal):
         # A different decimal scale doesn't change the saved monetary value.
         fixed = format(value, "f")

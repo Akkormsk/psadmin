@@ -23,6 +23,10 @@ def region_directory():
 def direct_mode():
     return os.getenv("EIS_DIRECT_INTAKE") == "1"
 
+def source_network_enabled():
+    # Allows a shared credential to have a single live request budget during cutover.
+    return os.getenv("TENDER_SOURCE_NETWORK_ENABLED", "1") == "1"
+
 def default_scope():
     from .intake_registry import scope_defaults
     return scope_defaults()
