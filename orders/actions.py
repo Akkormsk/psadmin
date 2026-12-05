@@ -159,6 +159,11 @@ def save_order(user, payload, estimate_id=None, *, send_to_board=False):
             return estimate
 
     name = _text(OrderEstimate, "name", payload.get("name"), required=True)
+    if "notes" in payload:
+        notes = payload["notes"]
+        if not isinstance(notes, str) or len(notes) > 5000:
+            raise ValidationError("Проверьте комментарий к заказу (до 5000 символов).")
+        estimate.notes = notes.strip()
     values, rows, _, summary = price_payload(payload)
     if any(not row["name"] for row in rows):
         raise ValidationError("Укажите наименование каждого товара.")

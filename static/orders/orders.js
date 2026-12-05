@@ -20,30 +20,46 @@
     error.hidden = !text;
   }
   function format(value) {
-    return value === null || value === undefined || value === "None" ? "—" : money.format(value);
+    return value === null || value === undefined || value === "None" || value === "" || !Number.isFinite(Number(value)) ? "—" : money.format(value);
   }
   function totals(summary) {
     form.querySelectorAll("[data-total]").forEach(node => {
-      node.textContent = format(summary[node.dataset.total]);
+      const value = summary[node.dataset.total];
+      node.textContent = format(value);
+      if (node.dataset.total === "profit") {
+        const known = node.textContent !== "—";
+        node.classList.toggle("order-positive", known && Number(value) > 0);
+        node.classList.toggle("order-negative", known && Number(value) < 0);
+      }
     });
   }
   function updateMarkup() {
     const raw = form.elements.coefficient.value;
     const value = Number(raw.replace(",", "."));
-    document.getElementById("order-markup").textContent = raw && Number.isFinite(value) ? percent.format(value - 1) : "";
+    document.getElementById("order-markup").textContent = raw && Number.isFinite(value) ? `${value > 1 ? "+" : ""}${percent.format(value - 1)}` : "";
+    const vat = form.elements.vat.value.trim().replace(",", ".");
+    document.getElementById("order-vat-label").textContent = vat && Number.isFinite(Number(vat)) ? `НДС ${coefficient.format(Number(vat))}%` : "НДС";
   }
   function renderMode(row) {
     const sale = input(row, "sale_unit");
+    const costKnown = Boolean(input(row, "unit_cost").value.trim());
     sale.classList.toggle("is-manual", row.manual);
+    sale.classList.toggle("is-unknown", !row.manual && !costKnown);
     const reset = row.querySelector(".order-reset");
     reset.hidden = !row.manual;
-    reset.disabled = !input(row, "unit_cost").value.trim();
-    apply.hidden = !Array.from(lines.children).some(el => el.manual && input(el, "unit_cost").value.trim());
+    reset.disabled = !costKnown;
+    reset.title = costKnown ? "Вернуть общую наценку" : "Сначала укажите себестоимость";
+    const manualRows = Array.from(lines.children).filter(el => el.manual);
+    apply.hidden = !manualRows.length;
+    apply.disabled = !manualRows.some(el => input(el, "unit_cost").value.trim());
+    apply.title = apply.disabled ? "Сначала укажите себестоимость товаров" : "Применить коэффициент ко всем товарам";
+    document.getElementById("order-count").textContent = lines.children.length;
   }
   function data() {
     return {
       ...Object.fromEntries(fields.map(name => [name, form.elements[name].value])),
       name: form.elements.name.value,
+      notes: form.elements.notes.value,
       request_key: initial.request_key,
       lines: Array.from(lines.children, row => ({
         ...Object.fromEntries(Array.from(row.querySelectorAll("[data-field]"), el => [el.dataset.field, el.value])),
@@ -62,10 +78,11 @@
     return result;
   }
   function showLineAmounts(row, values) {
-    row.querySelector("[data-cost-total]").textContent = format(values.cost_total);
-    row.querySelector("[data-sale-total]").textContent = format(values.sale_total);
-    const output = row.querySelector("[data-line-coefficient]");
-    output.textContent = values.coefficient != null ? `×${coefficient.format(values.coefficient)}` : "";
+    const output = row.querySelector("[data-sale-total]");
+    output.textContent = format(values.sale_total);
+    output.title = `Себестоимость позиции: ${format(values.cost_total)}`;
+    const sale = input(row, "sale_unit");
+    sale.title = row.manual ? (values.coefficient != null ? `Ручная цена · ×${coefficient.format(values.coefficient)}` : "Ручная цена") : "Общий коэффициент";
   }
   async function preview() {
     updateMarkup();
@@ -135,14 +152,14 @@
   lines.addEventListener("click", event => {
     const row = event.target.closest(".order-line");
     if (!row) return;
-    if (event.target.matches(".order-reset")) {
+    if (event.target.closest(".order-reset")) {
       changed = true;
       row.manual = false;
       input(row, "sale_unit").value = "";
       renderMode(row);
       preview();
     }
-    if (event.target.matches(".order-remove")) {
+    if (event.target.closest(".order-remove")) {
       changed = true;
       row.remove();
       if (!lines.children.length) addRow();
@@ -173,6 +190,7 @@
   lines.addEventListener("pointerdown", event => {
     if (!event.target.matches(".order-grip") || event.button !== 0) return;
     dragging = event.target.closest(".order-line");
+    dragging.classList.add("is-dragging");
     lines.setPointerCapture(event.pointerId);
   });
   lines.addEventListener("pointermove", event => {
@@ -184,7 +202,7 @@
     else target.after(dragging);
     changed = true;
   });
-  lines.addEventListener("lostpointercapture", () => { dragging = null; });
+  lines.addEventListener("lostpointercapture", () => { dragging?.classList.remove("is-dragging"); dragging = null; });
 
   form.addEventListener("keydown", event => {
     if (event.key === "Enter" && event.target instanceof HTMLInputElement) {

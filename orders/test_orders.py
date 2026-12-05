@@ -63,6 +63,30 @@ class OrderWorkflowTests(TestCase):
         saved.refresh_from_db()
         self.assertEqual(saved.summary_snapshot["vat"], "0.00")
 
+    def test_polished_order_page_preserves_values_and_comment(self):
+        data = self.payload() | {"notes": "Доставка после согласования"}
+        self.assertEqual(self.post(data).status_code, 200)
+        saved = OrderEstimate.objects.get()
+        snapshot = saved.summary_snapshot.copy()
+        response = self.client.get(reverse("orders:detail", args=[saved.pk]))
+        self.assertContains(response, 'class="order-coefficient-box"')
+        self.assertContains(response, 'id="order-apply"')
+        self.assertContains(response, 'class="order-bottom"')
+        self.assertContains(response, 'class="order-table order-products-table"')
+        self.assertContains(response, 'Доставка после согласования')
+        self.assertEqual(response.context["initial"]["summary"]["expense_total"], "15.00")
+        self.assertEqual(response.context["saved_rows"][0]["sale"], "350,00")
+        self.assertEqual(response.context["saved_rows"][0]["profit"], "118,33")
+        preview = self.client.post(reverse("orders:preview"), data, content_type="application/json")
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json()["summary"]["expense_total"], "15.00")
+        # A note-only save leaves the amount and price mode unchanged.
+        payload = response.context["initial"] | {"name": saved.name, "notes": "Новый комментарий"}
+        self.assertEqual(self.post(payload, saved.pk).status_code, 200)
+        saved.refresh_from_db()
+        self.assertEqual(saved.notes, "Новый комментарий")
+        self.assertEqual(saved.summary_snapshot, snapshot)
+
     def test_separate_urls_permissions_and_matching_ids(self):
         tender = Tender.objects.create(purchase_number="1", title="Чужой тендер")
         data = self.payload()

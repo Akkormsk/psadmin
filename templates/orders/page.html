@@ -1,68 +1,112 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Расчёт заказов{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'orders/orders.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'orders/orders.css' %}?v=20261205-polish-v2">{% endblock %}
 {% block content %}
 <main class="container order-page">
-  <h1>Расчёт заказов</h1>
-  <section class="panel">
-    <form id="order-editor" data-preview="{% url 'orders:preview' %}" action="{% if estimate %}{% url 'orders:save' estimate.pk %}{% else %}{% url 'orders:create' %}{% endif %}" method="post">
-      {% csrf_token %}
-      <div class="order-header">
-        <label>Название заказа<input class="form-control" name="name" required maxlength="300" value="{{ estimate.name }}"></label>
-        {% if estimate %}<a class="button-secondary" href="{% url 'orders:home' %}">Новый заказ</a>{% endif %}
-      </div>
-      <div id="order-lines"></div>
-      <button class="button-secondary" type="button" id="order-add">+ Товар</button>
-      <div class="order-settings">
-        <div class="order-markup">
-          <label>Коэффициент<input class="form-control" name="coefficient" inputmode="decimal" required></label>
-          <output id="order-markup" aria-label="Наценка"></output>
-          <button type="button" class="button-secondary" id="order-apply" hidden>Применить ко всем</button>
-        </div>
-        <label>Доставка<input class="form-control" name="delivery" inputmode="decimal" required></label>
-        <label>Дополнительные расходы<input class="form-control" name="extra_expenses" inputmode="decimal" required></label>
-        <label>НДС, %<input class="form-control" name="vat" inputmode="decimal" required></label>
-      </div>
-      <dl class="order-totals">
-        {% for key, label in summary_fields %}<div><dt>{{ label }}</dt><dd data-total="{{ key }}">—</dd></div>{% endfor %}
-      </dl>
-      <p id="order-error" role="alert" hidden></p>
+  <form id="order-editor" data-preview="{% url 'orders:preview' %}" action="{% if estimate %}{% url 'orders:save' estimate.pk %}{% else %}{% url 'orders:create' %}{% endif %}" method="post">
+    {% csrf_token %}
+    <div class="order-heading">
+      <h1>Расчёт заказа</h1>
       <div class="order-actions">
-        <button class="button-success" type="submit">Сохранить</button>
-        {% if board_url %}<a class="button-secondary" href="{{ board_url }}">На доску</a>
-        {% elif not has_card %}<button class="button-secondary" name="to_board" type="submit">В работу</button>{% endif %}
+        <button class="button-secondary" type="submit">Сохранить</button>
+        {% if board_url %}<a class="button-success" href="{{ board_url }}">На доску <svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+        {% elif not has_card %}<button class="button-success" name="to_board" type="submit">В работу <svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>{% endif %}
       </div>
-    </form>
-  </section>
-  {% if saved %}
-  <section class="panel">
-    <h2>Сохранённые заказы</h2>
-    <ul class="order-saved">
-      {% for item in saved %}
-      <li><a href="{% url 'orders:detail' item.pk %}">{{ item.name }}</a>
-        <form method="post" action="{% url 'orders:copy' item.pk %}">{% csrf_token %}<button class="button-secondary">Копировать</button></form>
-        <form method="post" action="{% url 'orders:delete' item.pk %}" onsubmit="return confirm('Удалить этот расчёт заказа?')">{% csrf_token %}<button class="button-secondary">Удалить</button></form>
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
-  <template id="order-line-template">
-    <div class="order-line">
-      <button class="order-grip" type="button" title="Перетащить товар (↑ / ↓)" aria-label="Изменить порядок товара стрелками">⠿</button>
-      <label>Товар<input class="form-control" data-field="name" maxlength="500"></label>
-      <label>Количество<input class="form-control" data-field="quantity" inputmode="decimal"></label>
-      <label>Себестоимость за ед.<input class="form-control" data-field="unit_cost" inputmode="decimal"></label>
-      <div class="order-sale">
-        <label>Цена продажи за ед.<input class="form-control" data-field="sale_unit" inputmode="decimal"></label>
-        <button class="order-reset" type="button" title="Вернуть общую наценку" aria-label="Вернуть общую наценку" hidden>↶</button>
-      </div>
-      <div class="order-line-totals"><output data-line-coefficient title="Коэффициент товара" aria-label="Коэффициент товара"></output><output data-cost-total title="Себестоимость позиции"></output><output data-sale-total title="Сумма продажи"></output></div>
-      <button type="button" class="order-remove" title="Убрать товар" aria-label="Убрать товар">×</button>
     </div>
+    <p id="order-error" role="alert" hidden></p>
+    <section class="panel order-details">
+      <div class="order-field">
+        <label for="order-number">Номер заказа</label>
+        <output id="order-number" class="form-control order-number" title="Номер присваивается автоматически">{{ estimate.order_number|default:"—" }}</output>
+      </div>
+      <div class="order-field">
+        <label for="order-name">Название заказа</label>
+        <input class="form-control" id="order-name" name="name" required maxlength="300" value="{{ estimate.name }}">
+      </div>
+    </section>
+    <section class="panel order-products" aria-labelledby="order-products-title">
+      <header class="order-section-head"><h2 id="order-products-title">Товары <span class="order-count" id="order-count"></span></h2></header>
+      <div class="order-table-wrap" tabindex="0" role="region" aria-label="Таблица товаров">
+        <table class="order-table order-products-table">
+          <colgroup><col class="order-col-grip"><col class="order-col-name"><col class="order-col-qty"><col class="order-col-cost"><col class="order-col-price"><col class="order-col-sum"><col class="order-col-action"></colgroup>
+          <thead><tr><th scope="col"></th><th scope="col">Наименование</th><th scope="col" class="order-num">Кол-во</th><th scope="col" class="order-num">Себест., ₽ / шт.</th><th scope="col" class="order-num">Цена продажи, ₽ / шт.</th><th scope="col" class="order-num">Сумма, ₽</th><th scope="col"></th></tr></thead>
+          <tbody id="order-lines"></tbody>
+        </table>
+      </div>
+      <footer class="order-table-footer"><button class="button-secondary order-link-button" type="button" id="order-add"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Добавить товар</button></footer>
+    </section>
+    <div class="order-bottom">
+      <section class="panel order-pricing">
+        <h2>Условия расчёта</h2>
+        <div class="order-settings">
+          <div class="order-field">
+            <label for="order-coefficient">Коэффициент</label>
+            <div class="order-coefficient-box">
+              <input class="form-control order-num" id="order-coefficient" name="coefficient" inputmode="decimal" required>
+              <output id="order-markup" aria-label="Наценка"></output>
+              <button type="button" class="button-secondary order-icon-button order-apply" id="order-apply" title="Применить коэффициент ко всем товарам" aria-label="Применить коэффициент ко всем товарам" hidden><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 6.4M3 4v7h7"/></svg></button>
+            </div>
+          </div>
+          <div class="order-field"><label for="order-vat">НДС, %</label><input class="form-control order-num" id="order-vat" name="vat" inputmode="decimal" required></div>
+          <div class="order-field"><label for="order-delivery">Доставка, ₽</label><input class="form-control order-num" id="order-delivery" name="delivery" inputmode="decimal" required></div>
+          <div class="order-field"><label for="order-extra">Дополнительные расходы, ₽</label><input class="form-control order-num" id="order-extra" name="extra_expenses" inputmode="decimal" required></div>
+        </div>
+        <div class="order-field order-comment"><label for="order-notes">Комментарий</label><textarea class="form-control" id="order-notes" name="notes" rows="1" maxlength="5000">{{ estimate.notes }}</textarea></div>
+      </section>
+      <section class="panel order-summary">
+        <h2>Итого по заказу</h2>
+        <dl class="order-totals">
+          <div><dt>Товары по себестоимости</dt><dd data-total="product_cost">—</dd></div>
+          <div><dt>Доставка и доп. расходы</dt><dd data-total="expense_total">—</dd></div>
+          <div class="order-cost"><dt>Общая себестоимость</dt><dd data-total="total_cost">—</dd></div>
+          <div class="order-total-sale"><dt>Сумма продажи</dt><dd data-total="sale_total">—</dd></div>
+          <div><dt id="order-vat-label">НДС</dt><dd data-total="vat">—</dd></div>
+          <div class="order-profit"><dt>Прибыль</dt><dd data-total="profit">—</dd></div>
+        </dl>
+      </section>
+    </div>
+  </form>
+  <section class="panel order-saved" aria-labelledby="order-saved-title">
+    <header class="order-section-head">
+      <h2 id="order-saved-title">Сохранённые заказы <span class="order-count">{{ saved_rows|length }}</span></h2>
+      <a class="button-secondary order-link-button" href="{% url 'orders:home' %}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Новый заказ</a>
+    </header>
+    <div class="order-table-wrap" tabindex="0" role="region" aria-label="Сохранённые заказы">
+      <table class="order-table order-saved-table">
+        <colgroup><col class="order-saved-name-col"><col class="order-saved-money-col"><col class="order-saved-money-col"><col class="order-saved-action-col"></colgroup>
+        <thead><tr><th scope="col">Заказ</th><th scope="col" class="order-num">Продажа, ₽</th><th scope="col" class="order-num">Прибыль, ₽</th><th scope="col"><span class="order-sr-only">Действия</span></th></tr></thead>
+        <tbody>
+          {% for row in saved_rows %}
+          <tr{% if estimate.pk == row.item.pk %} class="order-current"{% endif %}>
+            <td><a class="order-saved-link" href="{% url 'orders:detail' row.item.pk %}">{{ row.item.name }}</a><span class="order-saved-number">№ {{ row.item.order_number|default:"—" }}</span></td>
+            <td class="order-num">{{ row.sale }}</td>
+            <td class="order-num{% if row.profit_sign == 'positive' %} order-positive{% elif row.profit_sign == 'negative' %} order-negative{% endif %}">{{ row.profit }}</td>
+            <td><div class="order-saved-actions">
+              <form method="post" action="{% url 'orders:copy' row.item.pk %}">{% csrf_token %}<button class="button-secondary order-icon-button" type="submit" title="Копировать" aria-label="Копировать {{ row.item.name }}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button></form>
+              <form method="post" action="{% url 'orders:delete' row.item.pk %}" onsubmit="return confirm('Удалить этот расчёт заказа?')">{% csrf_token %}<button class="button-secondary order-icon-button order-delete" type="submit" title="Удалить" aria-label="Удалить {{ row.item.name }}"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></form>
+            </div></td>
+          </tr>
+          {% empty %}<tr><td colspan="4" class="order-empty">Нет сохранённых заказов</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <template id="order-line-template">
+    <tr class="order-line">
+      <td><button class="button-secondary order-icon-button order-grip" type="button" title="Перетащить товар (↑ / ↓)" aria-label="Изменить порядок товара стрелками"><svg class="order-icon order-grip-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="5" r="1.6"/><circle cx="15" cy="5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/></svg></button></td>
+      <td><input class="form-control" data-field="name" maxlength="500" aria-label="Наименование товара"></td>
+      <td><input class="form-control order-num" data-field="quantity" inputmode="decimal" aria-label="Количество"></td>
+      <td><input class="form-control order-num" data-field="unit_cost" inputmode="decimal" aria-label="Себестоимость за единицу"></td>
+      <td><div class="order-sale">
+        <input class="form-control order-num" data-field="sale_unit" inputmode="decimal" aria-label="Цена продажи за единицу">
+        <button class="button-secondary order-icon-button order-reset" type="button" title="Вернуть общую наценку" aria-label="Вернуть общую наценку" hidden><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 6.4M3 4v7h7"/></svg></button>
+      </div></td>
+      <td class="order-num order-line-totals"><output data-sale-total>—</output></td>
+      <td><button type="button" class="button-secondary order-icon-button order-remove" title="Убрать товар" aria-label="Убрать товар"><svg class="order-icon " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></td>
+    </tr>
   </template>
   {{ initial|json_script:"order-initial" }}
-  <script src="{% static 'orders/orders.js' %}" defer></script>
+  <script src="{% static 'orders/orders.js' %}?v=20261205-polish-v2" defer></script>
 </main>
 {% endblock %}
