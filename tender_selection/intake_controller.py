@@ -6,9 +6,9 @@ import time
 from django.db import connection,transaction
 from django.utils import timezone
 from .models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt
-from .intake_registry import adapters,selected,scope_defaults
+from .intake_registry import adapters,selected,scope_defaults,Policy
 from .intake_quota import available,SafeError
-from .eis_intake_controller import Adaptive,database_capacity,resources,release_archive_memory
+from .intake_runtime import Adaptive,database_capacity,resources
 from .eis_intake_rules import LocalFilter,default_rules
 from .eis_intake_store import replay,prune_expired_index
 
@@ -45,7 +45,7 @@ def run(watch=True):
     providers=adapters()
     ceiling=max(1,database_capacity())
     adaptives={a.key:Adaptive(ceiling,a.policy) for a in providers}
-    global_resources=Adaptive(ceiling)
+    global_resources=Adaptive(ceiling,Policy())
     futures={};contexts={};planned={};replayed={};errors={};pruned_hour=None
     try:
         now=timezone.now()

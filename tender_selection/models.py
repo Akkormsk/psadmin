@@ -642,7 +642,7 @@ class EisWordPreset(models.Model):
 
 class EisCollectionCell(models.Model):
     """Durable provider work queue (legacy physical name retained)."""
-    source = models.CharField(max_length=12, default="eis", db_index=True)
+    source = models.CharField(max_length=12, default="eis", db_default="eis", db_index=True)
     window_start = models.DateTimeField(db_index=True)
     period = models.CharField(max_length=4, default="hour")
     region = models.CharField(max_length=2)
@@ -660,6 +660,6 @@ class EisCollectionCell(models.Model):
 
 class EisRequestReceipt(models.Model):
     """Shared rolling request accounting, separated by provider."""
-    source = models.CharField(max_length=12, default="eis", db_index=True)
+    source = models.CharField(max_length=12, default="eis", db_default="eis", db_index=True)
     at = models.DateTimeField(db_index=True)
     kind = models.CharField(max_length=24)

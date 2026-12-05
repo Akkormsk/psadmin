@@ -1,5 +1,5 @@
 """EIS: retain the verified region/time/archive protocol and existing queue."""
-from datetime import timedelta
+from functools import lru_cache
 from django.db.models import Q
 from ..intake_registry import Setting, Policy
 from ..eis_intake_rules import METHODS,region_directory
@@ -8,8 +8,10 @@ from ..eis_intake_transport import MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL
 class Adapter:
     key="eis"
     label="ЕИС"
-    policy=Policy(((60,MINUTE_LIMIT),(3600,HOUR_LIMIT)),POLL_INTERVAL)
+    default_selected=True
+    policy=Policy(((60,MINUTE_LIMIT),(3600,HOUR_LIMIT)),POLL_INTERVAL,pressure_errors=("HTTP 429","HTTP 401","HTTP 403","EIS code 5","EIS code 13","EIS code 34","EIS code 35"))
     description="44-ФЗ. Регулярно — каждый доступный час; документы и протоколы не входят в массовый поиск."
+    @lru_cache(maxsize=1)
     def settings(self):
         return (
             Setting("methods","Способы закупок 44-ФЗ","checkbox",[k for k,_ in METHODS],METHODS,True),
@@ -63,6 +65,9 @@ class Adapter:
         return facts.get("law") in scope["laws"] and facts.get("purchase_type") in scope["methods"] and (not scope["regions"] or str(facts.get("region")).zfill(2) in scope["regions"])
     def status_description(self,scope):
         return f'44-ФЗ · {len(scope["regions"]) or len(region_directory())} регионов · {len(scope["methods"])} способов'
+    def monitor_warning(self,controller):
+        error=controller.get("directory_error")
+        return f"Справочник ЕИС: последняя проверенная версия ({error}). Сбор не блокируется." if error else ""
     def legacy_report(self,config,values):
         # Preserve existing diagnostics/API during migration, not scheduler logic.
         return values

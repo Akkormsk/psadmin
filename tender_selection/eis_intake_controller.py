@@ -23,27 +23,17 @@ from .eis_intake_rules import default_scope,default_rules,LocalFilter,region_dir
 from .eis_intake_transport import Client,SafeError,parse,name,MINUTE_LIMIT,HOUR_LIMIT,POLL_INTERVAL,HOUR_LAG,TRANSPORT_TIMEOUT,quota_wait,QUOTA_BLOCK
 from .eis_intake_store import notice_facts,observe,replay,prune_expired_index,INDEX_PARSER_VERSION
 
-# A single XML tree at a time keeps decompression/parser peaks isolated even
-# when many network requests are in flight. Archives are streamed to disk.
-PARSE_LOCK=threading.Lock()
-# Linux/glibc: free completely unused heap pages after archive processing.
-# gc.collect alone frees Python objects, but does not guarantee that RSS drops.
-try:
-    _malloc_trim=ctypes.CDLL(None).malloc_trim
-    _malloc_trim.argtypes=[ctypes.c_size_t]
-    _malloc_trim.restype=ctypes.c_int
-except (AttributeError,OSError):
-    _malloc_trim=None
+from . import intake_runtime as runtime
+from .intake_runtime import resources,database_capacity,read_int,host_available,PARSE_LOCK,_malloc_trim
 
 def release_archive_memory():
-    # Called outside the archive/parser frame and outside DB transactions.
-    # No parsed record, raw XML, ZIP or cursor is deliberately retained.
-    connections.close_all()
-    with PARSE_LOCK:
-        gc.collect()
-        if _malloc_trim is not None:
-            _malloc_trim(0)
+    runtime.release_memory(close_connections=connections.close_all,collect=gc.collect,trim=_malloc_trim)
 
+class Adaptive(runtime.Adaptive):
+    # Existing public tests/callers retain this import and the EIS default.
+    def __init__(self,ceiling,policy=None):
+        from .intake_registry import adapter_for
+        super().__init__(ceiling,policy or adapter_for("eis").policy,measure=lambda:resources())
 
 def eligible_hour(now):
     return (now.astimezone(utc.utc)-HOUR_LAG-timedelta(microseconds=1)).replace(minute=0,second=0,microsecond=0)
@@ -83,107 +73,6 @@ def plan(config,now,regions,after=None):
         batch=[EisCollectionCell(window_start=start,period=period,region=region,document_type=target)
                for region in codes for target in scope["methods"] if (region,target) not in existing]
         EisCollectionCell.objects.bulk_create(batch,ignore_conflicts=True)
-
-def read_int(path):
-    try:
-        return int(Path(path).read_text().strip())
-    except (OSError,ValueError):
-        return None
-
-def host_available():
-    try:
-        return int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")))*1024
-    except (OSError,ValueError,StopIteration):
-        return None
-
-def resources():
-    used=read_int("/sys/fs/cgroup/memory.current")
-    limit=read_int("/sys/fs/cgroup/memory.max")
-    if used is None:
-        used=read_int("/sys/fs/cgroup/memory/memory.usage_in_bytes")
-    if limit is None:
-        limit=read_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-    headroom=[x for x in (host_available(),limit-used if limit is not None and used is not None else None) if x is not None]
-    # Current resident memory rather than the process lifetime peak.
-    try:
-        rss=int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")
-    except (OSError,ValueError,IndexError):
-        rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024
-    try:
-        cpu_busy=os.getloadavg()[0]>=len(os.sched_getaffinity(0))
-    except (OSError,AttributeError):
-        cpu_busy=False
-    return {"memory_used":used or rss,"headroom":min(headroom) if headroom else None,
-            "rss_mb":round(rss/1024**2,1),"cpu_busy":cpu_busy,
-            "disk_free":shutil.disk_usage(tempfile.gettempdir()).free}
-
-def database_capacity():
-    # The server's actual PostgreSQL connection capacity, not an arbitrary
-    # worker count. Reserved PostgreSQL connections are excluded.
-    with connections["default"].cursor() as c:
-        c.execute("SELECT current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int, "
-                  "(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend')")
-        maximum,reserved,used=c.fetchone()
-    return max(0,maximum-reserved-used)
-
-class Adaptive:
-    """Estimate quota-compatible concurrency from the whole observed mix.
-    Fast empty responses must not reset the concurrency of slow archive tasks.
-    Resource and provider pressure, not one successful sample, drives decreases.
-    """
-    def __init__(self, ceiling, policy=None):
-        from .intake_registry import Policy
-        self.policy=policy or Policy(((60,MINUTE_LIMIT),(3600,HOUR_LIMIT)),POLL_INTERVAL)
-        self.target=1
-        self.ceiling=max(1,ceiling)
-        self.memory_per_task=os.sysconf("SC_PAGE_SIZE")
-        self.baseline=resources()["memory_used"]
-        self.last_peak=self.baseline
-        self.samples=0
-        self.elapsed=0.0
-        self.calls=0
-
-    def sample(self,active,pressure):
-        used=pressure["memory_used"]
-        self.last_peak=max(self.last_peak,used)
-        if active:
-            self.memory_per_task=max(self.memory_per_task,math.ceil(max(0,used-self.baseline)/active))
-        else:
-            self.baseline=used
-            self.memory_per_task=max(os.sysconf("SC_PAGE_SIZE"),math.ceil(self.memory_per_task/2))
-
-    def adjust(self,result,active,pressure):
-        self.sample(active,pressure)
-        error=result.get("error","")
-        headroom=pressure["headroom"]
-        if not error and result.get("requests",0):
-            self.samples+=1
-            self.elapsed+=result.get("elapsed",0)
-            self.calls+=result["requests"]
-        # A too-recent EIS period (30) is a scheduling issue, not load pressure.
-        # Quota or access blocks and explicit resource failures reduce parallelism.
-        severe=error in ("HTTP 429","HTTP 401","HTTP 403","EIS code 5","EIS code 13","EIS code 34","EIS code 35","insufficient temporary disk","insufficient memory for XML")
-        if severe or pressure["cpu_busy"] or (headroom is not None and headroom<=self.memory_per_task):
-            self.target=max(1,self.target//2)
-        elif not error:
-            rate=self.policy.rate
-            desired=1 if self.policy.serial_until_verified or rate is None else max(1,math.ceil(rate*self.elapsed/max(1,self.calls)))
-            capacity=self.ceiling if headroom is None else active+int(headroom//self.memory_per_task)
-            # Grow toward measured demand. Do not collapse after an empty reply:
-            # excess requests are already serialized by the rolling quota ledger.
-            self.target=max(1,min(max(self.target,min(self.target+1,desired)),capacity,self.ceiling))
-        return self.target
-
-    def allowed(self,active,pressure=None,db_slots=None):
-        r=pressure or resources()
-        self.sample(active,r)
-        if r["cpu_busy"] or r.get("disk_free",0)<=0:
-            return False
-        if r["headroom"] is None or r["headroom"]<=self.memory_per_task:
-            return False
-        slots=database_capacity() if db_slots is None else db_slots
-        return active<self.target and active<slots
-
 
 def set_controller(**values):
     with transaction.atomic():

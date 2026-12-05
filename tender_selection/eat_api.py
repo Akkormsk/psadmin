@@ -81,10 +81,26 @@ def _send(path, body, token, *, timeout=35, reserve=None):
         except SafeError as exc:
             raise EatError(str(exc)) from exc
     try:
-        with urlopen(req, timeout=timeout) as res:
-            if res.status != 200:
-                raise EatError(f"EAT HTTP {res.status}")
-            payload = res.read(20 * 1024 * 1024 + 1)
+        if reserve is not None or direct_mode():
+            from urllib.request import build_opener
+            from .eis_intake_transport import NoRedirect
+            from .intake_runtime import resources
+            import tempfile
+            opener=build_opener(NoRedirect()).open
+            with opener(req,timeout=timeout) as res, tempfile.TemporaryFile() as tmp:
+                if res.status!=200:raise EatError(f"EAT HTTP {res.status}")
+                size=0
+                while chunk:=res.read(1024*1024):
+                    if resources()["disk_free"]<=len(chunk):raise EatError("insufficient temporary disk")
+                    tmp.write(chunk);size+=len(chunk)
+                headroom=resources()["headroom"]
+                if headroom is not None and size>=headroom:raise EatError("insufficient memory for XML")
+                tmp.seek(0);payload=tmp.read()
+        else:
+            with urlopen(req, timeout=timeout) as res:
+                if res.status != 200:
+                    raise EatError(f"EAT HTTP {res.status}")
+                payload = res.read(20 * 1024 * 1024 + 1)
     except HTTPError as exc:
         if exc.code==429 and (reserve is not None or direct_mode()):
             from .intake_registry import adapter_for
@@ -93,9 +109,10 @@ def _send(path, body, token, *, timeout=35, reserve=None):
         raise EatError(f"EAT HTTP {exc.code} ({path})") from None
     except (URLError, OSError, TimeoutError):
         raise EatError("EAT connection failed") from None
-    if len(payload) > 20 * 1024 * 1024:
+    if reserve is None and not direct_mode() and len(payload) > 20 * 1024 * 1024:
         raise EatError("EAT response exceeded size limit")
     try:
+        if b"<!DOCTYPE" in payload.upper() or b"<!ENTITY" in payload.upper():raise EatError("unsafe XML declaration")
         return ET.fromstring(payload)
     except ET.ParseError:
         raise EatError("EAT returned non-XML response") from None

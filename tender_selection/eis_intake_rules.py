@@ -78,6 +78,8 @@ class LocalFilter:
             if ((self.rules["min_price"] and price < Decimal(self.rules["min_price"])) or
                 (self.rules["max_price"] and price > Decimal(self.rules["max_price"]))):
                 return "price", hits
+        if self.rules["okpd2"] and not facts.get("okpd2"):
+            return "okpd2_unknown", hits
         if self.rules["okpd2"] and not any(str(code).startswith(prefix)
                for code in facts.get("okpd2", []) for prefix in self.rules["okpd2"]):
             return "okpd2", hits

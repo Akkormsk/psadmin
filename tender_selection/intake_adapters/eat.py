@@ -46,6 +46,7 @@ def list_facts(row):
 class Adapter:
     key="eat"
     label="ЕАТ «Берёзка»"
+    default_selected=False
     # 60 s is the documented interval between processing-result checks, NOT
     # a documented minute quota. Unknown throughput is deliberately serial.
     policy=Policy((),60,serial_until_verified=True)
@@ -94,7 +95,7 @@ class Adapter:
             if not fp:continue
             cell,created=cells.get_or_create(source=self.key,window_start=row.eis_observed_at,period="info",region="",document_type=str(row.pk),
                 defaults={"stats":{"fingerprint":fp}})
-            if not created and cell.state in ("done","blocked") and cell.stats.get("fingerprint")!=fp:
+            if not created and cell.state in ("done","blocked") and (cell.stats.get("fingerprint")!=fp or cell.stats.get("stale")):
                 cell.state="pending";cell.stats={"fingerprint":fp};cell.error="";cell.retry_at=None
                 cell.save(update_fields=["state","stats","error","retry_at"])
         return None
@@ -106,7 +107,7 @@ class Adapter:
     def execute(self,cell,rule):
         from ..models import TenderHistory
         from ..eis_intake_store import observe,history_facts
-        from ..eis_intake_controller import release_archive_memory,PARSE_LOCK
+        from ..intake_runtime import release_memory,PARSE_LOCK
         started=time.monotonic();counts=Counter()
         stats=cell.stats
         uid=stats.get("uid")
@@ -138,12 +139,15 @@ class Adapter:
             if state!="complete":raise SafeError("EAT processing returned "+(state or "unknown"))
             with PARSE_LOCK:
                 if row is None:
+                    if not any(eat_api._local(x.tag)=="orderNotificationList" for x in root.iter()) and not eat_api._orders(root):
+                        raise SafeError("EAT response without list container")
                     orders=eat_api._orders(root)
                     for item in orders:
                         facts=list_facts(item)
                         counts[observe(facts,None,rule)]+=1
                         counts["notices"]+=1
                 else:
+                    if eat_api._value(root,"OrderNumber")!=row.purchase_number:raise SafeError("EAT detail number mismatch")
                     law=eat_api.legal_basis(root)
                     normalized=eat_api.normalized_notification(root)
                     facts=history_facts(row)
@@ -163,7 +167,7 @@ class Adapter:
             error=str(exc) if isinstance(exc,(SafeError,eat_api.EatError)) else type(exc).__name__
             return {**result,**counts,"elapsed":time.monotonic()-started,"error":error}
         finally:
-            release_archive_memory()
+            release_memory()
     def finish(self,cell,result):
         now=timezone.now()
         error=result.get("error","")

@@ -21,6 +21,7 @@ REASONS={
     "price":"НМЦК вне диапазона",
     "price_unknown":"НМЦК не подтверждена",
     "okpd2":"ОКПД2 не совпадает",
+    "okpd2_unknown":"ОКПД2 не подтверждён",
     "needs_details":"Ожидает подтверждения реквизитов",
     "law_unknown":"Закон не подтверждён",
     "primary_scope":"Вне первичного фильтра",
@@ -163,6 +164,8 @@ def observe(facts,payload,rule):
             return "identity_conflict"
         if candidates:
             history=candidates[0]
+            if facts.get("enrichment") and history.eis_index.get("fingerprint")!=facts["fingerprint"]:
+                return "stale"
             if history.law in dict(Tender.LAW_CHOICES):
                 if facts["law"] in dict(Tender.LAW_CHOICES) and facts["law"]!=history.law:
                     return "identity_conflict"
