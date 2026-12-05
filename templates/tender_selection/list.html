@@ -2,7 +2,7 @@
 {% load static tz tender_selection_extras %}
 
 {% block title %}Тендеры{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261203-archive">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261205-incoming">{% endblock %}
 
 {% block content %}
 <div class="container">
@@ -29,7 +29,6 @@
           {% csrf_token %}<button type="submit">↻ Обновить</button>
         </form>
         <a class="ts-refresh__settings" href="{% url 'tender_selection:settings' %}">☷ Настроить отбор</a>
-        <span class="ts-refresh__params">Сейчас: от {{ settings.min_price|rub }} · за {{ settings.window_days }} дн.</span>
       </div>
     </div>
 
