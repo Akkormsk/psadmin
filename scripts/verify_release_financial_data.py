@@ -12,11 +12,14 @@ from pathlib import Path
 
 import psycopg
 from psycopg import sql
+from django.core.serializers.json import DjangoJSONEncoder
 
 FINANCIAL_APPS = ("calculator_", "cash_", "finance_", "payroll_")
 SAVED_CALCULATIONS = {
     "tenders_order", "tenders_orderestimate", "tenders_orderline",
     "tenders_tenderestimate", "tenders_tenderline", "tender_selection_discoverycursor",
+    "tender_selection_tender", "tender_selection_documentpreview",
+    "tender_selection_contractstat", "tender_selection_tenderdismissalfeedback",
 }
 
 
@@ -64,6 +67,37 @@ def schema_columns(cursor):
     return tables
 
 
+LEGACY_TRACE_FIELDS = (
+    "id", "law", "purchase_number", "title", "okpd2", "max_price",
+    "plus_hits", "filtered_out", "was_opened", "purged_at",
+)
+
+
+def trace_evidence(cursor, *, migrated):
+    if migrated:
+        cursor.execute("""
+            SELECT evidence
+            FROM tender_selection_incomingtrace
+            CROSS JOIN LATERAL jsonb_array_elements(legacy_data->'incoming_traces') AS evidence
+        """)
+        evidence = (entry for (entry,) in cursor)
+    else:
+        cursor.execute(sql.SQL("SELECT {} FROM tender_selection_incomingtrace").format(
+            sql.SQL(", ").join(map(sql.Identifier, LEGACY_TRACE_FIELDS)),
+        ))
+        evidence = (
+            json.loads(json.dumps(dict(zip(LEGACY_TRACE_FIELDS, row)), cls=DjangoJSONEncoder))
+            for row in cursor
+        )
+    rows = {}
+    for entry in evidence:
+        key = str(entry["id"])
+        if key in rows:
+            raise ValueError("Duplicate original incoming trace in history.")
+        rows[key] = digest(entry)
+    return {"columns": list(LEGACY_TRACE_FIELDS), "rows": rows}
+
+
 def snapshot(connection, expected=None):
     with connection.cursor() as cursor:
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -76,6 +110,8 @@ def snapshot(connection, expected=None):
         )
         checks = {}
         for table, fields in projections.items():
+            if table == "legacy_incoming_traces":
+                continue
             if "id" not in fields:
                 raise ValueError(f"{table}: explicit comparison for the primary key is required")
             if not set(fields) <= set(tables.get(table, [])):
@@ -88,6 +124,14 @@ def snapshot(connection, expected=None):
             cursor.execute(statement)
             id_index = fields.index("id")
             checks[table] = {"columns": fields, "rows": {str(row[id_index]): digest(row) for row in cursor}}
+        if expected is None or "legacy_incoming_traces" in expected:
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                    AND table_name = 'tender_selection_incomingtrace' AND column_name = 'legacy_data'
+                )
+            """)
+            checks["legacy_incoming_traces"] = trace_evidence(cursor, migrated=cursor.fetchone()[0])
         return checks
 
 

@@ -7,12 +7,17 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory]
+        options: [discovery, inventory, rehearsal]
         default: discovery
+      rehearsal_test_sha:
+        description: "Exact SHA already running on TEST; required for the isolated PROD-data rehearsal"
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   audit:
+    if: inputs.audit_scope != 'rehearsal'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -84,3 +89,29 @@ jobs:
               flags=dict(v.split('=',1) for v in obj['Config'].get('Env',[]) if v.split('=',1)[0] in keys)
               print(json.dumps({'service':name,'background_flags':flags}))
           PYFLAGS
+
+  rehearsal:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'rehearsal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: psadmin-release-rehearsal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rehearse approved TEST image on private temporary copy
+        env:
+          EXPECTED_SHA: ${{ inputs.rehearsal_test_sha }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          tar -cf - deploy/vds/rehearse-prod-upgrade.sh scripts/verify_release_financial_data.py |
+            ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/rehearse-prod-upgrade.sh\" '$EXPECTED_SHA' \"\$d/scripts/verify_release_financial_data.py\""
