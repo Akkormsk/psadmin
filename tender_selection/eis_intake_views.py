@@ -1,5 +1,7 @@
 """UI-only settings and read-only monitoring. Never contacts EIS."""
 from datetime import timedelta
+import hashlib
+import json
 from django import forms
 from django.contrib import messages
 from django.db import transaction
@@ -95,7 +97,7 @@ def monitor_status(config,scope,now):
     from .intake_monitor import source_cards
     return {"config":config,"scope":scope,"source_cards":source_cards(config,scope,now)}
 
-def monitor_statistics(observed, days, source="all"):
+def monitor_statistics(observed, days, source="all", revision=""):
     def read():
         admission = Q(filter_snapshot__intake__admitted=True)
         rejection = Q(tender__isnull=True,filtered_out=True)
@@ -112,7 +114,7 @@ def monitor_statistics(observed, days, source="all"):
             row["label"]=REASONS.get(row["reason_code"],row["reason_code"])
         return {"daily":daily,"reasons":reasons,"observed":sum(r["total"] for r in daily),
                 "admitted":sum(r["admitted"] for r in daily),"rejected":sum(r["rejected"] for r in daily),"pending":sum(r["pending"] for r in daily)}
-    return cache.get_or_set("intake:monitor:stats:v2:"+source+":"+str(days),read,timeout=30)
+    return cache.get_or_set("intake:monitor:stats:v3:"+source+":"+str(days)+":"+revision,read,timeout=30)
 
 def monitor_page(request, config, scope):
     now=timezone.now()
@@ -128,10 +130,19 @@ def monitor_page(request, config, scope):
     observed=TenderHistory.objects.filter(eis_observed_at__gte=now-timedelta(days=days),source__in=dict(source_choices()))
     if source!="all":
         observed=observed.filter(source=source)
+    # Completion events, filter edits and the rolling time window invalidate the
+    # statistics independently of the short UI heartbeat. No source requests.
+    runtime=config.controller.get("providers",{})
+    relevant={k:p.get("last_result",{}).get("at") for k,p in runtime.items() if source=="all" or source==k}
+    stats_revision=hashlib.sha256(json.dumps([relevant,config.rules,scope,now.replace(minute=0,second=0,microsecond=0).isoformat()],sort_keys=True).encode()).hexdigest()
     if request.method=="GET" and request.GET.get("live")=="1":
-        result={"status_html":render_to_string("tender_selection/_eis_monitor_status.html",status)}
-        if request.GET.get("stats")=="1":
-            result["stats_html"]=render_to_string("tender_selection/_eis_monitor_stats.html",monitor_statistics(observed,days,source))
+        html=render_to_string("tender_selection/_eis_monitor_status.html",status)
+        revision=hashlib.sha256(html.encode()).hexdigest()
+        result={"status_revision":revision,"stats_revision":stats_revision,"checked_at":now.isoformat()}
+        if request.GET.get("status_revision")!=revision:
+            result["status_html"]=html
+        if request.GET.get("stats")=="1" or ("stats_revision" in request.GET and request.GET.get("stats_revision")!=stats_revision):
+            result["stats_html"]=render_to_string("tender_selection/_eis_monitor_stats.html",monitor_statistics(observed,days,source,stats_revision))
         response=JsonResponse(result)
         response["Cache-Control"]="no-store"
         return response
@@ -141,4 +152,4 @@ def monitor_page(request, config, scope):
         page=Paginator(rejected.order_by("-eis_observed_at","-pk").only(
             "purchase_number","title","reason_text","max_price","collecting_finished_at","source_url"),50).get_page(request.GET.get("page"))
     return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,"monitor_source":source,"monitor_sources":source_choices(),
-                  **status,**monitor_statistics(observed,days,source)})
+                  **status,"stats_revision":stats_revision,**monitor_statistics(observed,days,source,stats_revision)})
