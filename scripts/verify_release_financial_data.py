@@ -121,9 +121,14 @@ def snapshot(connection, expected=None):
                 sql.Identifier(schema),
                 sql.Identifier(table),
             )
-            cursor.execute(statement)
             id_index = fields.index("id")
-            checks[table] = {"columns": fields, "rows": {str(row[id_index]): digest(row) for row in cursor}}
+            # Some saved previews contain large text. Read them in a server-side
+            # cursor rather than buffering the full table in the client process.
+            with connection.cursor(name="release_proof_rows") as rows:
+                rows.itersize = 1  # A large document must not be buffered beside other rows.
+                rows.execute(statement)
+                hashes = {str(row[id_index]): digest(row) for row in rows}
+            checks[table] = {"columns": fields, "rows": hashes}
         if expected is None or "legacy_incoming_traces" in expected:
             cursor.execute("""
                 SELECT EXISTS (
