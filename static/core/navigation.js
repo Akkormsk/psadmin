@@ -23,6 +23,11 @@
     });
     write(current.dataset.navigationScope, {path: url.pathname, query: url.search, y: Math.max(0, window.scrollY || 0)});
   }
+  function equalQuery(a, b) {
+    var left = new URLSearchParams(a), right = new URLSearchParams(b);
+    left.sort(); right.sort();
+    return left.toString() === right.toString();
+  }
   function restoreLink() {
     if (!back || !back.dataset.navigationScope) return;
     var state = read(back.dataset.navigationScope);
@@ -47,12 +52,20 @@
     var pending = read("pending");
     try { sessionStorage.removeItem(prefix + "pending"); } catch (_) {}
     var actual = new URL(location.href);
-    if (pending && pending.scope === current.dataset.navigationScope && pending.path === actual.pathname && pending.query === actual.search) {
+    if (pending && pending.scope === current.dataset.navigationScope && pending.path === actual.pathname && equalQuery(pending.query, actual.search)) {
       var restore = function () { window.scrollTo(0, Number(pending.y) || 0); };
       if (document.readyState === "complete") requestAnimationFrame(restore);
       else window.addEventListener("load", restore, {once:true});
     }
     window.addEventListener("pagehide", snapshot);
+    // Keep latest scroll/filter context even when mobile browsers omit pagehide.
+    var scheduled = false;
+    window.addEventListener("scroll", function () {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(function () { scheduled = false; snapshot(); });
+    }, {passive:true});
+    snapshot();
     // Also update on a browser BFCache return, without changing history.
     window.addEventListener("pageshow", function (event) { if (event.persisted) snapshot(); });
   }

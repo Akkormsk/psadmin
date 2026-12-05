@@ -56,7 +56,7 @@
         <button type="button" class="{% if law_filter == 'fz223' %}is-active{% endif %}" onclick="tsGo('law','fz223')">223-ФЗ <small>{{ law_counts.fz223 }}</small></button>
         <select aria-label="Источник закупок" onchange="tsGo('source',this.value)"><option value="">Все источники</option><option value="eis" {% if source_filter == 'eis' %}selected{% endif %}>ЕИС</option><option value="eat" {% if source_filter == 'eat' %}selected{% endif %}>ЕАТ «Берёзка»</option><option value="manual" {% if source_filter == 'manual' %}selected{% endif %}>Вручную</option></select>
       </div>
-      <a class="ts-show-hidden" href="{% url 'tender_selection:archive' %}?stage=incoming" aria-label="Архив входящих" title="Архив входящих"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg><span>Архив</span></a>
+      <a class="ts-show-hidden" href="{% url 'tender_selection:archive' %}?stage=incoming&amp;return_to=incoming" aria-label="Архив входящих" title="Архив входящих"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg><span>Архив</span></a>
     </div>
 
     <div class="ts-bulkbar" data-bulk-bar>
@@ -74,7 +74,7 @@
         <input type="checkbox" class="ts-check" data-bulk-select
                data-review-url="{% url 'tender_selection:review' tender.pk %}" data-dismiss-url="{% url 'tender_selection:dismiss' tender.pk %}"
                aria-label="Выбрать тендер {{ tender.purchase_number }}">
-        <a class="ts-row__main" href="{% url 'tender_selection:detail' tender.pk %}{% if tender.analysis_status.code == "ANALYSIS_INCOMPLETE" %}#analysis-status{% endif %}" data-workspace-open data-workspace-title="Тендер № {{ tender.purchase_number }}">
+        <a class="ts-row__main" href="{% url 'tender_selection:detail' tender.pk %}?return_to=incoming{% if tender.analysis_status.code == "ANALYSIS_INCOMPLETE" %}#analysis-status{% endif %}" data-workspace-open data-workspace-title="Тендер № {{ tender.purchase_number }}">
           <span class="ts-row__title" title="{{ tender.title|default:tender.object_info }}">{{ tender.title|default:tender.object_info }}</span><span data-analysis-status="{{ tender.pk }}" data-analysis-code="{{ tender.analysis_status.code }}" data-analysis-revision="{{ tender.analysis_status.revision }}" data-analysis-url="{% url 'tender_selection:analysis_status' %}" {% if tender.analysis_status.code == "CHECKED_NO_CHANGES" %}hidden{% endif %} class="ts-analysis-line ts-analysis-line--{{ tender.analysis_status.kind }}" title="{{ tender.analysis_status.reason|default:'Нажмите, чтобы открыть подробности анализа' }}">{{ tender.analysis_status.label }}</span>
           <span class="ts-row__meta">
             <span><span class="ts-law ts-law--{{ tender.law }}">{{ tender.law_label }}</span> {% if tender.source == 'eat' %}· ЕАТ «Берёзка» {% endif %}№ {{ tender.purchase_number }}</span>

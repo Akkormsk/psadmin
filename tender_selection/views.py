@@ -1728,7 +1728,10 @@ def archive(request):
         row["ours"] = find_ours(protocol, bid_number=tender.bid_number, bid_price=tender.bid_price) if protocol else None
         row["participants"] = len(protocol.get("participants", []))
 
+    from mysite.navigation import archive_origin
+
     return render(request, "tender_selection/archive.html", {
+        "archive_navigation_origin": archive_origin(request),
         "page_obj": page,
         "stages": stages,
         "stage_filter": stage_filter,

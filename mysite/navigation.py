@@ -16,8 +16,6 @@ PAGES = {
     "account": ("Мой аккаунт", "index"),
     "calculator_home": ("Калькулятор", "index"),
     "calculator_estimate": ("Расчёт", "calculator_home"),
-    "calculator_estimate_create": ("Расчёт", "calculator_home"),
-    "calculator_estimate_save": ("Расчёт", "calculator_home"),
     "cash_home": ("Финансы", "index"),
     "transaction_create": ("Новая операция", "cash_home"),
     "transaction_update": ("Операция", "cash_home"),
@@ -52,7 +50,7 @@ PAGES = {
 # JSON, file/fragment responses, redirects and write-only actions are not pages.
 NON_PAGES = frozenset("""
 account_avatar account_background user_avatar
-calculator_estimate_duplicate calculator_estimate_delete calculator_estimates_bulk
+calculator_estimate_create calculator_estimate_save calculator_estimate_duplicate calculator_estimate_delete calculator_estimates_bulk
 transaction_delete bank_sync_now bank_webhook bank_payment_toggle
 finance:dashboard finance:orders_create finance:orders_update finance:orders_delete
 workboard_create workboard_column_create workboard_task_create workboard_tender_add
@@ -157,8 +155,6 @@ def navigation_for(request, context):
     default = PAGES[route][1]
     parent = target(default) if default and default not in ("provider_detail", "tender_selection:detail") else None
     current = collection(route, context, request)
-    kwargs = request.resolver_match.kwargs
-
     if route == "tender_selection:settings":
         parent = tender_list("list")
     elif route in ("tender_selection:evaluation_settings", "tender_pipeline_home"):
@@ -195,7 +191,7 @@ def navigation_for(request, context):
             parent = target("tender_home", remember=("kind", "worklist", "q", "page"))
     elif route in ("tender_estimate", "tender_worklist_estimate", "cascade_lab"):
         parent = target("tender_home", remember=("kind", "worklist", "q", "page"))
-    elif route in ("calculator_estimate", "calculator_estimate_create", "calculator_estimate_save"):
+    elif route == "calculator_estimate":
         parent = target("calculator_home", query={"calculator": context.get("calculator_type")}, remember=("calculator",))
     elif route in ("transaction_create", "transaction_update", "reconcile", "audit_log"):
         date = context.get("selected_date")

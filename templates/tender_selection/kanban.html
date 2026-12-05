@@ -14,7 +14,7 @@
     <div class="ts-head">
       <h2 class="ts-head__title">Торги <span class="ts-count-pill">{{ nav_counts.board }}</span></h2>
       <div class="ts-row__actions">
-        <a class="ts-quiet" href="{% url 'tender_selection:archive' %}">Архив · {{ archived_count }}</a>
+        <a class="ts-quiet" href="{% url 'tender_selection:archive' %}?return_to=board">Архив · {{ archived_count }}</a>
       </div>
     </div>
 

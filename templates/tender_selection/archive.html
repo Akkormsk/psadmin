@@ -20,6 +20,7 @@
 
     <div class="ts-toolbar">
       <form method="get" class="ts-search" role="search">
+        <input type="hidden" name="return_to" value="{{ archive_navigation_origin }}">
         {% if stage_filter != "all" %}<input type="hidden" name="stage" value="{{ stage_filter }}">{% endif %}
         {% if law_filter != "all" %}<input type="hidden" name="law" value="{{ law_filter }}">{% endif %}
         {% if sort != "archived" %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
@@ -51,7 +52,7 @@
       {% for row in page_obj.object_list %}
       {% with tender=row.tender estimate=row.estimate %}
       <li class="ts-row ts-row--nocheck">
-        <a class="ts-row__main" href="{% url 'tender_selection:detail' tender.pk %}?from=archive" data-workspace-open data-workspace-title="Тендер № {{ tender.purchase_number }}">
+        <a class="ts-row__main" href="{% url 'tender_selection:detail' tender.pk %}?from=archive&amp;return_to={{ archive_navigation_origin }}" data-workspace-open data-workspace-title="Тендер № {{ tender.purchase_number }}">
           <span class="ts-row__title" title="{{ tender.title|default:tender.object_info }}">{{ tender.title|default:tender.object_info }}</span>
           <span class="ts-row__meta">
             <span><span class="ts-law ts-law--{{ tender.law }}">{{ tender.law_label }}</span> <span class="ts-stage ts-stage--{{ row.stage }}">{{ row.stage_label }}</span> № {{ tender.purchase_number }}</span>
@@ -104,6 +105,7 @@
 <script>
   function tsGo(key, value) {
     var url = new URL(window.location.href);
+    url.searchParams.set('return_to', '{{ archive_navigation_origin }}');
     if (value === '' || value === null) url.searchParams.delete(key); else url.searchParams.set(key, value);
     if (key !== 'page') url.searchParams.delete('page');
     window.location.href = url.toString();
