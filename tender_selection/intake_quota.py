@@ -141,12 +141,10 @@ def reserve(adapter,kind,*,require_enabled=True,timeout=None):
 def _reserve_shared(adapter,result,timeout,start):
     if adapter.key=="eis":
         from . import intake_shared_budget
-        remaining=None if timeout is None else timeout-(time.monotonic()-start)
-        if remaining is not None and remaining<=0:
-            raise SafeError("quota busy; request deferred")
-        intake_shared_budget.reserve(adapter.policy.limits,remaining)
-        # Actual request start, not time spent in the common queue.
         if intake_shared_budget.path() is not None:
+            remaining=None if timeout is None else max(0,timeout-(time.monotonic()-start))
+            intake_shared_budget.reserve(adapter.policy.limits,remaining)
+            # Actual request start, not time spent in the common queue.
             result=dt.datetime.now(dt.timezone.utc)
     return result
 

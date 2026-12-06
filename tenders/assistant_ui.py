@@ -23,7 +23,7 @@ def admin_required(view):
     @login_required
     @wraps(view)
     def guarded(request, *args, **kwargs):
-        if not request.user.is_superuser:
+        if not request.user.is_active or not request.user.is_superuser:
             return JsonResponse({"detail": "Ассистент доступен только администратору."}, status=403)
         return view(request, *args, **kwargs)
     return guarded

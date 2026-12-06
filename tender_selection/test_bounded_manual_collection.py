@@ -1,7 +1,8 @@
 from datetime import timedelta
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase,TransactionTestCase
+from django.db import connection
 from django.utils import timezone
 from .eis_intake_controller import eligible_hour
 from .intake_adapters.eis import Adapter
@@ -41,3 +42,43 @@ class BoundedManualCollectionTests(TestCase):
         current.state="pending";current.save(update_fields=["state"])
         self.assertEqual(adapter.manual_next(scope,now,directory,windows,set()).pk,current.pk)
         self.assertIsNone(adapter.manual_next(scope,now,directory,windows,{current.pk}))
+
+class BoundedControllerIntegrationTests(TransactionTestCase):
+    def test_one_pass_dispatches_only_fixed_eligible_eis_and_one_eat_snapshot(self):
+        if connection.vendor!="postgresql":
+            self.skipTest("PostgreSQL controller")
+        from xml.etree import ElementTree as ET
+        from .intake_controller import run
+        from .intake_adapters import eis,eat
+        from .eis_intake_transport import Client
+        cfg=EisIntakeSettings.load()
+        at=timezone.now()
+        cfg.enabled=True
+        cfg.scope={**cfg.scope,"sources":["eis","eat"],"laws":["fz44"],
+                   "methods":["epNotificationEF2020"],"regions":["77"],"window_days":1}
+        cfg.controller={"activation_verified":True,"authorized_sources":{"eis":True,"eat":True}}
+        cfg.save()
+        directory=[{"code":"77"}]
+        adapter=eis.Adapter()
+        windows=adapter.manual_plan(cfg,{**cfg.scope},at,directory,None)
+        planned=adapter.manual_cells(cfg.scope,directory,windows)
+        planned.update(state="done")
+        current=planned.filter(period="hour").order_by("-window_start").first()
+        if current is None:
+            self.fail("Expected an eligible hour")
+        current.state="pending";current.save(update_fields=["state"])
+        old=EisCollectionCell.objects.create(source="eis",window_start=eligible_hour(at)-timedelta(days=5),period="hour",region="77",document_type="epNotificationEF2020")
+        future=EisCollectionCell.objects.create(source="eis",window_start=eligible_hour(at)+timedelta(hours=1),period="hour",region="77",document_type="epNotificationEF2020")
+        snapshot=ET.fromstring("<responseProcessingResult><ProcessingState>complete</ProcessingState><orderNotificationList/></responseProcessingResult>")
+        def send(path,body,token,*,reserve=None,**kwargs):
+            reserve()
+            return ET.Element("responseConfirmation") if path=="order/requestOrderList" else snapshot
+        pressure={"memory_used":100*1024**2,"headroom":400*1024**2,"rss_mb":100,"cpu_busy":False,"disk_free":1024**3}
+        with patch.dict("os.environ",{"EAT_API_TOKEN":"offline","EAT_EXT_SYSTEM":"offline","EIS_TOKEN":"offline","TENDER_SOURCE_NETWORK_ENABLED":"1","PSADMIN_SHARED_INTAKE_QUOTA_DIR":"","PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED":"0"}),patch.object(eis.Adapter,"prepare",return_value=directory),patch.object(Client,"manifest",return_value=("test",{})) as manifest,patch("tender_selection.eat_api._send",side_effect=send) as eat_send,patch("tender_selection.intake_controller.resources",return_value=pressure),patch("tender_selection.intake_runtime.resources",return_value=pressure):
+            result=run(watch=False,manual_at=at,manual_deadline=at+timedelta(seconds=30))
+        self.assertEqual(result["incomplete"],0)
+        self.assertEqual(manifest.call_count,1)
+        self.assertEqual(eat_send.call_count,2)
+        self.assertEqual(EisCollectionCell.objects.filter(source="eat",period="snap",state="done").count(),1)
+        old.refresh_from_db();future.refresh_from_db()
+        self.assertEqual((old.state,future.state),("pending","pending"))

@@ -4,7 +4,8 @@ The existing PostgreSQL receipts still support source-local diagnostics and
 priority. Only the common reservation authorizes an actual network attempt.
 The common volume contains timestamps, never tokens or business records.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager,closing
+from datetime import datetime
 from pathlib import Path
 import os
 import sqlite3
@@ -45,7 +46,7 @@ def ready():
     if target is None or not target.is_file():
         return False
     try:
-        with sqlite3.connect(f"{target.as_uri()}?mode=ro",uri=True,timeout=1) as db:
+        with closing(sqlite3.connect(f"{target.as_uri()}?mode=ro",uri=True,timeout=1)) as db:
             return bool(db.execute("SELECT ready FROM state WHERE id=1").fetchone()[0])
     except (OSError,sqlite3.Error,TypeError,IndexError):
         return False
@@ -72,8 +73,8 @@ def activate():
         # may defer work, never exceed the documented rolling quota.
         db.executemany("INSERT INTO receipts VALUES (?)",[(x.timestamp(),) for x in attempts])
         hold=max([0]+[x.timestamp() for x in blocks])
-        next_at=__import__("datetime").datetime.fromisoformat(recovery["next_at"]).timestamp() if recovery.get("next_at") else 0
-        rejected=__import__("datetime").datetime.fromisoformat(recovery["rejected_at"]).timestamp() if recovery.get("rejected_at") else 0
+        next_at=datetime.fromisoformat(recovery["next_at"]).timestamp() if recovery.get("next_at") else 0
+        rejected=datetime.fromisoformat(recovery["rejected_at"]).timestamp() if recovery.get("rejected_at") else 0
         db.execute("UPDATE state SET ready=1,hold_until=max(hold_until,?),spacing=max(spacing,?),next_at=max(next_at,?),rejected_at=max(rejected_at,?),baseline=max(baseline,?) WHERE id=1",
                    (hold,float(recovery.get("interval",0)),next_at,rejected,float(recovery.get("baseline",0))))
 
@@ -87,7 +88,7 @@ def reserve(limits,timeout=None):
         # PROD can initialize accounting before the explicit activation;
         # TEST cannot make provider calls until activation is verified.
         required=os.getenv("PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED")=="1"
-        with ledger(initialize=not required) as db:
+        with ledger(initialize=not required and not path().is_file()) as db:
             now=time.time()
             active,hold,spacing,next_at,_,_=db.execute("SELECT ready,hold_until,spacing,next_at,rejected_at,baseline FROM state WHERE id=1").fetchone()
             if required and not active:

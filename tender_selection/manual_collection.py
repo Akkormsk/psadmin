@@ -94,14 +94,15 @@ def execute(at,expected_signature,lock_fd):
         raise CommandError("Некорректная граница обхода.")
     cfg=EisIntakeSettings.load()
     if signature(cfg)!=expected_signature or not cfg.controller.get("activation_verified"):
+        set_status(state="partial",reason="Настройки изменились или доступ не подтверждён.",finished_at=timezone.now().isoformat())
         raise CommandError("Настройки изменились или доступ не подтверждён.")
     if not any(selected(cfg.scope,a.key) and a.authorized(cfg.controller) and not cfg.controller.get("source_faults",{}).get(a.key) for a in adapters()):
         raise CommandError("Нет разрешённых источников.")
-    previous=cfg.enabled
+    previous=cfg.controller.get("manual_run",{}).get("previous_enabled",False) if cfg.controller.get("manual_run",{}).get("state")=="running" else cfg.enabled
     # Safety ceiling for the lifetime of a single process, not an API rate.
     deadline=at+timedelta(seconds=int(os.getenv("PSADMIN_MANUAL_MAX_SECONDS","21600")))
     os.environ["PSADMIN_MANUAL_DEADLINE"]=str(deadline.timestamp())
-    set_status(state="running",started_at=at.isoformat(),finished_at=None,reason="",done=0,incomplete=0)
+    set_status(state="running",started_at=at.isoformat(),finished_at=None,reason="",done=0,incomplete=0,previous_enabled=previous)
     EisIntakeSettings.objects.filter(pk=1).update(enabled=True)
     try:
         result=run(watch=False,manual_at=at,manual_deadline=deadline)
@@ -112,4 +113,5 @@ def execute(at,expected_signature,lock_fd):
     finally:
         EisIntakeSettings.objects.filter(pk=1).update(enabled=previous)
         set_status(finished_at=timezone.now().isoformat())
+        os.environ.pop("PSADMIN_MANUAL_DEADLINE",None)
         os.close(lock_fd)

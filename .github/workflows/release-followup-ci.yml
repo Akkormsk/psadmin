@@ -1,0 +1,42 @@
+name: Release follow-up focused CI
+on:
+  push:
+    branches: [feature/release-followup]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin
+          POSTGRES_USER: psadmin
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U psadmin" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin
+      DB_USER: psadmin
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+      MODULBANK_AUTOSYNC_ENABLED: '0'
+      OASIS_AUTOSYNC_ENABLED: '0'
+      TENDER_AUTOPULL_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - name: Offline targeted regressions
+        run: |
+          python manage.py test tender_selection.test_bounded_manual_collection tender_selection.test_shared_intake_budget tender_selection.test_secondary_working_scope tender_selection.test_background_collection_gate tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tenders.test_assistant_admin_gate tenders.test_assistant_sharing tenders.test_assistant_history --noinput -v 2
