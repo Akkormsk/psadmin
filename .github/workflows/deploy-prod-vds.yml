@@ -64,4 +64,10 @@ jobs:
           archive="/home/deploy/psadmin-main-${sha}-${GITHUB_RUN_ID}.tar.gz"
           git archive --format=tar "$sha" | gzip -9 > release.tar.gz
           scp -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes release.tar.gz "deploy@$SSH_HOST:$archive"
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "bash -s -- '$sha' '$archive'" < deploy/vds/update-prod-release.sh
+          # Run from a real file: Docker can otherwise consume the unread SSH script.
+          ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
+            "set -eu; script=\$(mktemp); trap 'rm -f -- \"\$script\"' EXIT; tar -xOzf '$archive' deploy/vds/update-prod-release.sh > \"\$script\"; bash \"\$script\" '$sha' '$archive'" | tee deploy.log
+          grep -F "PROD_VERIFIED $sha; existing PROD DB retained, shared EIS quota enabled." deploy.log
+          live="$(ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'docker exec psadmin-web-1 cat /app/.release-sha')"
+          test "$live" = "$sha"
+          printf 'Verified running PROD revision: %s\n' "$live"

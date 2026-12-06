@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Follow-up release: retain the live PROD database, never import TEST data.
 set -Eeuo pipefail
+# Script must be executed from a file; noninteractive Docker commands have no stdin.
+exec </dev/null
 umask 077
 sha="${1:?revision}"
 archive="${2:?archive}"
