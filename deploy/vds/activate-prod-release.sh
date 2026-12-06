@@ -55,6 +55,7 @@ cp -- "$prod_env" "$private/prod.env"
 cp -- "$filters_dir/prod-legacy.json" "$private/prod-legacy.json"
 cp -- "$filters_dir/test-intake.json" "$private/test-intake.json"
 cp -- "${4:?Filter import script required}" "$private/apply_filters.py"
+cp -- "${5:?Board import script required}" "$private/boards.py"
 cp -- "$prod_env" "$new_env"
 python3 - "$new_env" <<'PY'
 import os,sys
@@ -111,7 +112,7 @@ app "$candidate" python /proof/apply_filters.py /proof/test-intake.json
 app "$candidate" python /app/scripts/verify_release_financial_data.py compare /proof/baseline.json
 docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 \
     python - export < "$stage/scripts/rehearse_release_boards.py" > "$private/boards.json"
-app "$candidate" python /app/scripts/rehearse_release_boards.py apply \
+app "$candidate" env PSADMIN_RELEASE_BOARD_IMPORT=1 python /proof/boards.py apply \
     --snapshot /proof/boards.json --execution-board "$board_name"
 app "$candidate" python /app/scripts/verify_release_financial_data.py compare /proof/baseline.json
 old_oid="$(db_sql "SELECT oid FROM pg_database WHERE datname='psadmin'")"

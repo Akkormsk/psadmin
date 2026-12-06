@@ -225,9 +225,9 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
-          tar -cf - deploy/vds/activate-prod-release.sh scripts/apply_release_filters.py |
+          tar -cf - deploy/vds/activate-prod-release.sh scripts/apply_release_filters.py scripts/rehearse_release_boards.py |
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
-              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/activate-prod-release.sh\" '$SHA' '$FILTER_SNAPSHOT' 'Исполнение тендеров' \"\$d/scripts/apply_release_filters.py\""
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/activate-prod-release.sh\" '$SHA' '$FILTER_SNAPSHOT' 'Исполнение тендеров' \"\$d/scripts/apply_release_filters.py\" \"\$d/scripts/rehearse_release_boards.py\""
 
   clear_failed:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'clear_failed'

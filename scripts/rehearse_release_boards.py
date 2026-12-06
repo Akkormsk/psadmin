@@ -1,4 +1,4 @@
-"""Private rehearsal of board transfer. Writes only to the rehearsal database."""
+"""Transfer boards only to a private rehearsal or staged release database."""
 import argparse
 from datetime import date
 from decimal import Decimal
@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 import django
@@ -247,8 +248,12 @@ def active_winner():
 
 @transaction.atomic
 def apply(payload, execution_board):
-    require(connection.vendor == "postgresql" and connection.settings_dict["NAME"] in {"rehearsal", "rehearsal_candidate"},
-            "The board rehearsal can only write to the private rehearsal database.")
+    name = connection.settings_dict["NAME"]
+    rehearsal = name in {"rehearsal", "rehearsal_candidate"}
+    release_copy = (os.environ.get("PSADMIN_RELEASE_BOARD_IMPORT") == "1"
+                    and re.fullmatch(r"psadmin_next_[a-z0-9]{8}", name))
+    require(connection.vendor == "postgresql" and (rehearsal or release_copy),
+            "Board import requires a private rehearsal or staged release database.")
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ["psadmin-board-release-rehearsal"])
     winner = active_winner()
