@@ -667,6 +667,7 @@ jobs:
           printf '%s\n' '--- source collector failure ---'
           docker inspect -f '{{json .State}} restarts={{.RestartCount}}' psadmin-source-collector-1
           docker inspect -f 'command={{json .Config.Cmd}} restart={{json .HostConfig.RestartPolicy}}' psadmin-source-collector-1
+          docker events --since 15m --until "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --filter container=psadmin-source-collector-1 --format '{{.Time}} {{.Action}} {{json .Actor.Attributes}}' | grep -E ' (die|oom|restart|kill) ' | tail -20 || true
           docker logs --tail 30 psadmin-source-collector-1 2>&1 | sed -E 's#https?://[^ ]+#[URL]#g; s/(token|password|key)=[^ ]+/\1=[REDACTED]/Ig' | tail -15
           docker logs --tail 100 psadmin-source-collector-1 2>&1 | grep -E 'Traceback|Error|Exception|No space left|Killed|fatal|failed|Missing source|Direct source|Source activation' | tail -30 || true
           printf '%s\n' '--- docker disk ---'
