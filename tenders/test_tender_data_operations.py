@@ -13,7 +13,7 @@ from tender_selection.models import DocumentPreview, Tender, TenderDocument
 from tender_selection.services import preview_tender_document, upload_tender_document_preview, push_to_estimate
 from tender_selection.test_document_cache import CONTRACT_URL, _notification, _odt_container
 from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality
-from tenders.estimate_actions import persist_estimate
+from tenders.estimate_actions import persist_tender_estimate
 from tenders.models import TenderAnalysis, TenderEstimate, TenderLine, TenderSettings
 from tenders.tender_data import prepare_tender_for_write, publish_analysis
 
@@ -52,11 +52,11 @@ class TenderDataOperationsTests(TestCase):
         settings = TenderSettings.objects.create()
         row = {'id': line.pk, 'name': line.name, 'quantity': '100', 'nmck_unit': '50', 'material_unit': '20'}
         data = {'tender_number': 'local', 'name': 'Печать', 'lines_json': json.dumps([row])}
-        _, error, _ = persist_estimate(self.owner, data, estimate, settings, pipeline=True)
+        _, error, _ = persist_tender_estimate(self.owner, data, estimate, settings)
         self.assertIsNone(error)
         self.assertEqual(estimate.lines.get().pk, line.pk)
         for rows in ([{**row, 'id': line.pk + 1}], [row, row]):
-            _, error, _ = persist_estimate(self.owner, {**data, 'lines_json': json.dumps(rows)}, estimate, settings, pipeline=True)
+            _, error, _ = persist_tender_estimate(self.owner, {**data, 'lines_json': json.dumps(rows)}, estimate, settings)
             self.assertIsNotNone(error)
             self.assertEqual(estimate.lines.get().pk, line.pk)
 
@@ -143,11 +143,11 @@ class TenderDataOperationsTests(TestCase):
         again = push_to_estimate(self.tender, self.owner)
         self.assertEqual(again, estimate_id)
         self.assertEqual(TenderLine.objects.get(estimate_id=again).pk, line.pk)
-        _, error, _ = persist_estimate(self.owner,
+        _, error, _ = persist_tender_estimate(self.owner,
             {'tender_number': 'local', 'name': 'Печать', 'lines_json': json.dumps([
                 {'id': line.pk, 'name': line.name, 'quantity': '100', 'nmck_unit': '50',
                  'material_unit': '20', 'requirements': {'source_item_id': line.requirements['source_item_id'] + 1}},
-            ])}, TenderEstimate.objects.get(pk=estimate_id), TenderSettings.objects.get_or_create(pk=1)[0], pipeline=True)
+            ])}, TenderEstimate.objects.get(pk=estimate_id), TenderSettings.objects.get_or_create(pk=1)[0])
         self.assertIsNotNone(error)
         line.refresh_from_db()
         self.assertEqual(line.commercial_item.tender_id, self.tender.pk)

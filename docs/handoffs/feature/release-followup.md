@@ -1,0 +1,6 @@
+# Release follow-up — CODE_ONLY, 06.12.2026
+Основание: TEST 13b11654, рабочий PROD 2525ffa9. Не повторять миграцию и перенос досок. Добавлены ограниченный ручной запуск, общий бюджет ЕИС, отбор вторичных запросов и admin-only чат. Для выпуска требуется проверить целевые регрессии, совместно переключить web/collector/cron на новую версию, активировать общий бюджет, затем проверить ручной TEST. Старый V2 не удалять; остановка отдельной операцией после подтверждения. Фактические среды ещё не изменены.
+
+Профильный CI на PostgreSQL добавлен: проверяются граница разового обхода, два адаптера через общий контроллер, общий rolling budget, рабочие стадии вторичного запроса и запрет HTTP ассистента для менеджера. Результат CI ещё не получен.
+
+Live audit 47626849795: PROD primary queue advancing, 117604 index rows, 1211 tender cards, 12 order estimates; three boards present including execution board with one card. TEST V2 web and DB stopped after checking actual proxy routes, health, service labels and DB network; volumes retained, main PROD/TEST healthy. Offline CI 47626710062/47626849736 caught the manual controller using the final loop provider's plan rather than the dispatched adapter's own plan. Corrected planned[a.key]; rerun pending.

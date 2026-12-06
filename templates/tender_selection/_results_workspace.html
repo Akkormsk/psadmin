@@ -147,6 +147,6 @@
 <section class="ts-results-section"><h3>Комментарий к результату</h3>
 <form class="ts-results-comment" method="post" action="{% url 'tender_selection:save_result_comment' tender.pk %}{% if request.GET.workspace %}?workspace=1{% endif %}">{% csrf_token %}<textarea aria-label="Комментарий к результату" name="comment" rows="2" maxlength="5000" placeholder="Причина поражения или другое наблюдение…">{{ results.comment }}</textarea><button type="submit" class="button-secondary">Сохранить</button></form>
 </section>
-{% elif pushed_estimate_id %}
+{% elif estimate %}
 <section class="ts-results-main"><header class="ts-results-head"><h2>Результат торгов</h2><span class="ts-sub">До торгов</span></header><p class="ts-sub">Итог появится после участия.</p><a class="ts-quiet" href="#participation-strategy">К стратегии участия ↗</a></section>
 {% else %}<p class="ts-sub">Результат торгов пока неизвестен.</p>{% endif %}

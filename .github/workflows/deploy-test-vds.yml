@@ -303,19 +303,21 @@ jobs:
             *) echo "Could not determine the previous test SHA" >&2; exit 2 ;;
           esac
 
-          # Preserve TEST before switching the release; never refresh it from PROD.
+          tar -xzf "$archive" -C "$stage"
+          [ -x "$stage/deploy/vds/twin.sh" ] || { echo "Release archive has no executable deploy/vds/twin.sh" >&2; exit 2; }
+          docker compose -f "$stage/deploy/vds/compose.test.yml" config --quiet
+
+          # Back up the running TEST database even if the previous release left an invalid Compose file.
+          test_db="$(docker ps -q --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.service=test-db)"
+          [[ "$test_db" =~ ^[0-9a-f]+$ ]] || { echo "Expected exactly one running TEST database."; exit 2; }
           umask 077
           mkdir -p "$root/psadmin-test-backups"
           test_backup="$root/psadmin-test-backups/pre-release-$(date -u +%Y%m%dT%H%M%SZ).dump"
-          docker compose -f "$app/deploy/vds/compose.test.yml" exec -T test-db \
-            pg_dump -U psadmin -d psadmin -Fc </dev/null > "$test_backup"
+          docker exec "$test_db" pg_dump -U psadmin -d psadmin -Fc </dev/null > "$test_backup"
           test -s "$test_backup"
-          docker compose -f "$app/deploy/vds/compose.test.yml" exec -T test-db \
-            pg_restore --list < "$test_backup" > /dev/null
+          docker exec -i "$test_db" pg_restore --list < "$test_backup" > /dev/null
           echo "TEST backup verified: $test_backup"
 
-          tar -xzf "$archive" -C "$stage"
-          [ -x "$stage/deploy/vds/twin.sh" ] || { echo "Release archive has no executable deploy/vds/twin.sh" >&2; exit 2; }
           mkdir -p "$rollback_root"
           rollback_dir="$rollback_root/$previous_sha-$(date -u +%Y%m%dT%H%M%SZ)"
           printf 'sha=%s\nprevious_sha=%s\ndeployed_at=%s\n' "$deploy_sha" "$previous_sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$stage/.twin-version"
@@ -330,14 +332,22 @@ jobs:
             echo "Previous TEST-only diagnostic collector stopped; evidence retained"
           fi
           ./twin.sh up </dev/null
-          docker compose -f compose.test.yml ps test-web test-discovery-collector
-          collector_id="$(docker compose -f compose.test.yml ps -q test-discovery-collector)"
-          test -n "$collector_id"
-          test "$(docker inspect -f '{{.State.Running}}' "$collector_id")" = true
-          test -z "$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.service=test-discovery-mirror)"
+          docker compose -f compose.test.yml ps test-web
+          for service in test-discovery-mirror test-discovery-collector test-intake-worker; do
+            test -z "$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter "label=com.docker.compose.service=$service")"
+          done
+          echo "No automatic workers in psadmin-test"
           # Focused, offline regressions. Django creates a separate test database;
           # these tests never call a paid AI provider.
-          docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
+          docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
+            orders.test_orders \
+            orders.test_pricing \
+            tender_selection.test_calculation_summary \
+            tender_selection.test_discovery_cursor_migration \
+            tender_selection.test_background_collection_gate \
+            tender_selection.test_bounded_manual_collection \
+            tender_selection.test_shared_intake_budget \
+            tender_selection.test_secondary_working_scope \
             tender_selection.test_product_workspace \
             tenders.test_product_financials \
             tenders.test_tender_economy \
@@ -370,10 +380,14 @@ jobs:
             tenders.test_workboards \
             tenders.test_task_routes \
             tenders.test_assistant_board_access \
+            tenders.test_assistant_admin_gate \
+            tenders.test_assistant_sharing \
+            tenders.test_assistant_history \
             tenders.test_workboard_capabilities \
             core.test_navigation \
+            tender_selection.test_import_number \
             tender_selection.test_workspace_navigation --noinput -v 1 </dev/null
-          docker compose -f compose.test.yml exec -T -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
+          docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
           test "$(sed -n 's/^sha=//p' ../../.twin-version)" = "$deploy_sha"
           docker compose -f compose.test.yml exec -T test-web python - <<'PY'
           import json
@@ -390,6 +404,9 @@ jobs:
           assert os.getenv("TENDER_DISCOVERY_ROLE") == "standalone"
           assert os.getenv("GOSPLAN_API_DISABLED") == "1"
           assert os.getenv("EIS_DIRECT_INTAKE") == "1"
+          assert all(os.getenv(flag) == "0" for flag in (
+              "TENDER_DISCOVERY_BACKGROUND_ENABLED", "MODULBANK_AUTOSYNC_ENABLED", "OASIS_AUTOSYNC_ENABLED",
+          ))
           assert os.getenv("TENDER_AUTOPULL_ENABLED") == "0"
           assert os.getenv("TENDER_AUTOPULL_WEB_ENABLED") == "0"
           assert os.getenv("TENDER_DISCOVERY_ENRICH_AFTER_PULL") == "0"
@@ -647,6 +664,13 @@ jobs:
           df -h /
           printf '%s\n' '--- containers ---'
           docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          printf '%s\n' '--- source collector failure ---'
+          docker exec -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports -c 'import json,os; from tender_selection.models import EisIntakeSettings; from tender_selection.manual_collection import manual_environment; from tender_selection.eis_intake_rules import source_network_enabled; from tender_selection.intake_shared_budget import ready; c=EisIntakeSettings.objects.get(pk=1); print("TEST_MANUAL",json.dumps({"sha":open("/app/.release-sha").read().strip(),"button":os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1","manual_environment":manual_environment(),"network":source_network_enabled(),"budget":ready(),"activation":bool(c.controller.get("activation_verified")),"sources":c.scope.get("sources"),"authorized":c.controller.get("authorized_sources",{}),"faults":c.controller.get("source_faults",{})}))'
+          docker inspect -f '{{json .State}} restarts={{.RestartCount}}' psadmin-source-collector-1
+          docker inspect -f 'command={{json .Config.Cmd}} restart={{json .HostConfig.RestartPolicy}}' psadmin-source-collector-1
+          docker events --since 15m --until "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --filter container=psadmin-source-collector-1 --format '{{.Time}} {{.Action}} {{json .Actor.Attributes}}' | grep -E ' (die|oom|restart|kill) ' | tail -20 || true
+          docker logs --tail 30 psadmin-source-collector-1 2>&1 | sed -E 's#https?://[^ ]+#[URL]#g; s/(token|password|key)=[^ ]+/\1=[REDACTED]/Ig' | tail -15
+          docker logs --tail 100 psadmin-source-collector-1 2>&1 | grep -E 'Traceback|Error|Exception|No space left|Killed|fatal|failed|Missing source|Direct source|Source activation' | tail -30 || true
           printf '%s\n' '--- docker disk ---'
           docker system df
           printf '%s\n' '--- selected directories ---'

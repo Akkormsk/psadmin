@@ -28,18 +28,23 @@ _SKIP_ARGV = {
 }
 
 
+def background_collection_enabled() -> bool:
+    # Legacy production installations retain their explicit scheduler setup.
+    return os.environ.get("TENDER_DISCOVERY_BACKGROUND_ENABLED", "1") == "1"
+
+
 def _web_autopull_enabled() -> bool:
     return (
-        os.environ.get("TENDER_AUTOPULL_ENABLED") == "1"
+        background_collection_enabled()
+        and os.environ.get("TENDER_AUTOPULL_ENABLED") == "1"
         and os.environ.get("TENDER_AUTOPULL_WEB_ENABLED") == "1"
     )
 
 
-def _run_once(tick: int) -> None:
+def _run_primary() -> None:
     from django.db import close_old_connections
 
     from .services import run_pull
-    from .stats import collect_price_stats
 
     close_old_connections()
     try:
@@ -52,12 +57,20 @@ def _run_once(tick: int) -> None:
 
     try:
         from .eat_service import run_eat_pull
-        import os
         if os.getenv("EAT_PULL_ENABLED") == "1":
             run_eat_pull()
     except Exception:
         logger.exception("autopull: EAT pull failed")
 
+
+def _run_once(tick: int, *, primary: bool = True) -> None:
+    from .eis_intake_rules import direct_mode
+    from django.db import close_old_connections
+
+    from .stats import collect_price_stats
+
+    if primary and not direct_mode():
+        _run_primary()
 
     if tick % _STATS_EVERY_TICKS == 0:
         close_old_connections()

@@ -1,4 +1,5 @@
 import json
+from functools import wraps
 from urllib.parse import urlencode
 
 from django.core import signing
@@ -18,12 +19,22 @@ from .assistant_conversations import add_assistant_message, clear_conversations,
 from .services import TenderAIError
 
 
-@login_required
+def admin_required(view):
+    @login_required
+    @wraps(view)
+    def guarded(request, *args, **kwargs):
+        if not request.user.is_active or not request.user.is_superuser:
+            return JsonResponse({"detail": "Ассистент доступен только администратору."}, status=403)
+        return view(request, *args, **kwargs)
+    return guarded
+
+
+@admin_required
 def console(request):
-    return redirect("tender_home")
+    return redirect("orders:home")
 
 
-@login_required
+@admin_required
 def conversations(request):
     from .models import OwnerInteraction
     items = OwnerInteraction.objects.filter(context__kind="assistant_conversation", context__owner_id=request.user.pk, status="open").order_by("-created_at", "-pk")
@@ -32,14 +43,14 @@ def conversations(request):
                          "next_page": page.next_page_number() if page.has_next() else None})
 
 
-@login_required
+@admin_required
 def conversations_clear(request):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
     return JsonResponse({"deleted": clear_conversations(request.user)})
 
 
-@login_required
+@admin_required
 def conversation_new(request):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
@@ -51,7 +62,7 @@ def conversation_new(request):
     return JsonResponse({"conversation": serialize_conversation(conversation)}, status=201)
 
 
-@login_required
+@admin_required
 def conversation_detail(request, conversation_id):
     conversation = conversation_for_user(request.user, conversation_id)
     if not conversation:
@@ -59,7 +70,7 @@ def conversation_detail(request, conversation_id):
     return JsonResponse({"conversation": serialize_conversation(conversation), "messages": serialize_messages(conversation)})
 
 
-@login_required
+@admin_required
 def conversation_debug(request, conversation_id):
     conversation = conversation_for_user(request.user, conversation_id)
     if not conversation:
@@ -70,7 +81,7 @@ def conversation_debug(request, conversation_id):
 _EXPORT_SALT = "assistant-conversation-export"
 
 
-@login_required
+@admin_required
 @require_POST
 def conversation_link(request, conversation_id):
     conversation = conversation_for_user(request.user, conversation_id)
@@ -85,13 +96,17 @@ def conversation_link(request, conversation_id):
 
 @require_GET
 def conversation_export(request, conversation_id):
+    from django.contrib.auth import get_user_model
     from .models import OwnerInteraction
+    if request.user.is_authenticated and not request.user.is_superuser:
+        return JsonResponse({"detail": "Ассистент доступен только администратору."}, status=403)
     try:
         data = signing.loads(request.GET.get("token", ""), salt=_EXPORT_SALT)
     except signing.BadSignature:
         data = None
     conversation = None
-    if isinstance(data, dict) and data.get("conversation_id") == conversation_id:
+    if (isinstance(data, dict) and data.get("conversation_id") == conversation_id
+            and get_user_model().objects.filter(pk=data.get("owner_id"), is_active=True, is_superuser=True).exists()):
         conversation = OwnerInteraction.objects.filter(
             pk=conversation_id, status="open", context__kind="assistant_conversation",
             context__owner_id=data.get("owner_id"),
@@ -109,7 +124,7 @@ def conversation_export(request, conversation_id):
     return response
 
 
-@login_required
+@admin_required
 def conversation_message(request, conversation_id):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
@@ -137,7 +152,7 @@ def conversation_message(request, conversation_id):
     return JsonResponse({"messages": messages})
 
 
-@login_required
+@admin_required
 def conversation_attachment(request, conversation_id):
     if request.method != "POST":
         return JsonResponse({"detail": "POST required"}, status=400)
@@ -151,7 +166,7 @@ def conversation_attachment(request, conversation_id):
     return JsonResponse({"attachment": {"id": attachment.pk, "name": attachment.name, "kind": attachment.kind}}, status=201)
 
 
-@login_required
+@admin_required
 def conversation_action_confirm(request, conversation_id, event_id):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")

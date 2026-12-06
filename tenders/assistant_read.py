@@ -259,9 +259,10 @@ def _safe_related_model(model):
 
 def _base_fields(model):
     fields = {"id": {"lookup": model._meta.pk.attname, "field": model._meta.pk, "kind": "scalar"}}
+    hidden = getattr(model, "assistant_read_hidden_fields", ())
     for field in model._meta.fields:
         kind = _field_kind(field)
-        if field.primary_key or _sensitive(field.name) or kind is None:
+        if field.primary_key or field.name in hidden or _sensitive(field.name) or kind is None:
             continue
         if _identity_model(model) and field.name not in IDENTITY_FIELDS:
             continue

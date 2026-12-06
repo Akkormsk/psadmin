@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from tenders.models import TenderEstimate, TenderSettings
+from tenders.models import TenderEstimate, TenderLine, TenderSettings
 from tenders.services import verdict_for
 
 from .models import Tender
@@ -40,6 +40,9 @@ class CalculationSummaryTests(TestCase):
             },
         )
 
+        TenderLine.objects.create(estimate=self.estimate, name="Старая позиция без связи с товарами",
+                                  quantity=2, nmck_unit=1000, material_unit=500)
+
     def test_verdict_contains_cost_nmck_and_profit_at_roi_boundaries(self):
         verdict = verdict_for(self.estimate, self.tender)
 
@@ -53,15 +56,14 @@ class CalculationSummaryTests(TestCase):
 
         response = self.client.get(reverse("tender_selection:detail", args=[self.tender.pk]))
 
-        self.assertContains(response, "Себестоимость")
-        self.assertContains(response, "НМЦК")
-        self.assertContains(response, "Прибыль при целевом ROI")
-        self.assertContains(response, "Прибыль при минимальном ROI")
-        self.assertContains(response, "2\u202f000.00 ₽")
-        self.assertContains(response, "1\u202f000.00 ₽")
-        self.assertContains(response, "1\u202f600.00 ₽")
-        self.assertContains(response, "1\u202f529.41 ₽")
-        self.assertNotContains(response, "2000.00 ₽")
+        self.assertContains(response, "Сохранённые товары и суммы")
+        self.assertContains(response, "Старая позиция без связи с товарами")
+        self.assertContains(response, "2\u202f000,00\u00a0₽")
+        self.assertContains(response, "1\u202f000,00\u00a0₽")
+        self.assertContains(response, "1\u202f600,00\u00a0₽")
+        self.assertContains(response, "420,00\u00a0₽")
+        self.estimate.refresh_from_db()
+        self.assertEqual(self.estimate.summary_snapshot["net_profit"], "420.00")
 
     def test_summary_remains_visible_after_transition_to_bidding(self):
         self.tender.outcome_status = Tender.OUTCOME_PENDING
@@ -71,7 +73,8 @@ class CalculationSummaryTests(TestCase):
         response = self.client.get(reverse("tender_selection:detail", args=[self.tender.pk]))
 
         self.assertContains(response, "Себестоимость")
-        self.assertContains(response, "Прибыль при целевом ROI")
+        self.assertContains(response, "Старая позиция без связи с товарами")
+        self.assertContains(response, "420,00\u00a0₽")
 
 
 class BiddingTransitionTests(TestCase):
@@ -94,7 +97,7 @@ class BiddingTransitionTests(TestCase):
 
     def test_incomplete_calculation_cannot_move_to_bidding(self):
         response = self.client.post(
-            reverse("tender_pipeline_estimate_status", args=[self.estimate.pk]),
+            reverse("tender_selection:set_card_estimate_status", args=[self.tender.pk, self.estimate.pk]),
             {"status": Tender.OUTCOME_PENDING},
         )
 
@@ -102,28 +105,21 @@ class BiddingTransitionTests(TestCase):
         self.tender.refresh_from_db()
         self.assertEqual(self.tender.outcome_status, Tender.OUTCOME_DRAFT)
 
-    def test_bidding_button_appears_only_for_completed_calculation(self):
+    def test_legacy_sum_alone_does_not_mark_unverified_prices_ready_for_bidding(self):
         detail_url = reverse("tender_selection:detail", args=[self.tender.pk])
-
-        self.assertNotContains(self.client.get(detail_url), "На торги →")
-
-        self.estimate.summary_snapshot["is_incomplete"] = False
-        self.estimate.summary_snapshot.update({
-            "purchase_total": "1000.00",
-            "nmck_total": "2000.00",
-            "rrp_total": "1600.00",
-            "net_profit": "420.00",
-        })
+        self.estimate.summary_snapshot.update({"is_incomplete": False, "purchase_total": "1000.00",
+                                               "rrp_total": "1600.00", "net_profit": "420.00"})
         self.estimate.save(update_fields=["summary_snapshot"])
-
-        self.assertContains(self.client.get(detail_url), "На торги →")
+        response = self.client.get(detail_url)
+        self.assertContains(response, "Сохранённые товары и суммы")
+        self.assertNotContains(response, "На торги →")
 
     def test_completed_calculation_can_move_to_bidding(self):
         self.estimate.summary_snapshot["is_incomplete"] = False
         self.estimate.save(update_fields=["summary_snapshot"])
 
         response = self.client.post(
-            reverse("tender_pipeline_estimate_status", args=[self.estimate.pk]),
+            reverse("tender_selection:set_card_estimate_status", args=[self.tender.pk, self.estimate.pk]),
             {"status": Tender.OUTCOME_PENDING},
         )
 

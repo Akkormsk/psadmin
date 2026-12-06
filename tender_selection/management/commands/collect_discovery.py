@@ -15,6 +15,10 @@ class Command(BaseCommand):
         parser.add_argument('--max-seconds', type=float, default=None)
 
     def handle(self, *args, **options):
+        from tender_selection.scheduler import background_collection_enabled
+        if options["watch"] and not background_collection_enabled():
+            raise CommandError("Фоновый сбор в этом окружении выключен.")
+
         if os.getenv('TENDER_DISCOVERY_ROLE') not in {'standalone','collector'} or options['interval'] <= 0:
             raise CommandError('Требуются самостоятельная роль сбора и положительный интервал')
         if options['max_seconds'] is not None and options['max_seconds'] <= 0:

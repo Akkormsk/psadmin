@@ -38,6 +38,31 @@ class Adapter:
             after=previous[0] if previous and previous[1:]==key[1:] else None
             plan(config,now,context,after=after)
         return key
+    def manual_plan(self,config,scope,at,context,previous):
+        from copy import copy
+        from ..eis_intake_controller import plan,plan_windows
+        if previous is not None:
+            return previous
+        frozen=copy(config)
+        frozen.started_at=at
+        frozen.scope=scope
+        plan(frozen,at,context)
+        return plan_windows(at,at,scope["window_days"])
+    def manual_cells(self,scope,context,windows):
+        # Split daily archives may materialize individual hours. Include only
+        # those days and the already eligible hours from this click.
+        query=Q(pk__in=[])
+        from datetime import timedelta
+        for start,period in windows:
+            if period=="day":
+                query|=Q(window_start=start,period="day")|Q(window_start__gte=start,window_start__lt=start+timedelta(days=1),period="hour")
+            else:
+                query|=Q(window_start=start,period="hour")
+        return self.cells(scope).filter(region__in=scope["regions"] or [r["code"] for r in context]).filter(query)
+    def manual_next(self,scope,now,context,windows,attempted):
+        return (self.manual_cells(scope,context,windows)
+                .filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))
+                .exclude(pk__in=attempted).order_by("-window_start","period","pk").first())
     def cells(self,scope):
         from ..models import EisCollectionCell
         q=EisCollectionCell.objects.filter(source=self.key,document_type__in=scope["methods"])

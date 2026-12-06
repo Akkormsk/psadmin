@@ -59,7 +59,7 @@ class StructuralNavigationTests(SimpleTestCase):
         self.assertEqual(trading["parent"]["url"], "/")
         self.assertNotEqual(incoming["current"]["scope"], trading["current"]["scope"])
         self.assertEqual(incoming["current"]["url"], "/tender-selection/?view=list")
-        for url in ("/data/", "/data/?tab=capabilities", "/cash/", "/calculator/", "/payroll/", "/finance/calculation/", "/tenders/"):
+        for url in ("/data/", "/data/?tab=capabilities", "/cash/", "/calculator/", "/payroll/", "/finance/calculation/", "/orders/"):
             self.assertEqual(self.nav(url)["parent"]["url"], "/")
 
     def test_archive_retains_origin_when_stage_filter_changes(self):
@@ -83,9 +83,7 @@ class StructuralNavigationTests(SimpleTestCase):
                          "/tender-selection/?view=kanban")
         self.assertEqual(self.nav("/tender-selection/42/?from=archive&return_to=incoming", {"tender": tender, "back_to_archive": True})["parent"]["url"],
                          "/tender-selection/archive/?return_to=incoming")
-        self.assertEqual(self.nav("/tenders/pipeline/9/", {"source_tender": tender})["parent"]["url"],
-                         "/tender-selection/42/")
-        self.assertEqual(self.nav("/tenders/pipeline/9/", {"source_tender": tender}, admin=False)["parent"]["url"], "/tenders/")
+        self.assertEqual(self.nav("/orders/9/", admin=False)["parent"]["url"], "/orders/")
         self.assertEqual(self.nav("/tenders/production/base/providers/3/")["parent"]["url"], "/data/?tab=counterparties")
         binding = SimpleNamespace(link=SimpleNamespace(counterparty_id=3))
         self.assertEqual(self.nav("/tenders/production/base/providers/calculator/4/", {"binding": binding})["parent"]["url"],
@@ -112,3 +110,10 @@ class NavigationRenderingTests(TestCase):
         response = self.client.get("/tender-selection/settings/?workspace=1")
         self.assertNotContains(response, 'class="app-navigation"')
         self.assertNotContains(response, 'core/navigation.js')
+
+    def test_incoming_toolbar_does_not_show_obsolete_filter_summary(self):
+        response = self.client.get(reverse("tender_selection:list") + "?view=list")
+        self.assertContains(response, reverse("tender_selection:settings"))
+        self.assertContains(response, 'class="ts-refresh__settings"')
+        self.assertContains(response, "<span>Настройки</span>")
+        self.assertNotContains(response, 'class="ts-refresh__params"')

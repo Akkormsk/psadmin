@@ -31,14 +31,23 @@
   border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-size: 14px; color: var(--ink-2);
 }
 .ts-refresh form { margin: 0; }
-.ts-import { display: grid; grid-template-columns: minmax(0, 210px) auto; align-items: center; gap: 6px; max-width: 100%; }
-.ts-import button { min-height: 38px; }
-.ts-import [role="status"] { grid-column: 1 / -1; font-size: 12px; }
-.ts-import [role="status"]:empty { display: none; }
 .ts-refresh button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
 .ts-refresh button:hover, .ts-refresh__settings:hover { background: var(--tint-neutral); color: var(--ink); }
 .ts-refresh__settings { display: inline-flex; align-items: center; padding: 6px 8px; border-radius: 8px; color: var(--ink); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.ts-refresh__params { padding-left: 10px; border-left: 1px solid var(--separator); white-space: nowrap; }
+.ts-incoming-actions { border:0; background:transparent; padding:0; gap:8px; }
+.ts-incoming-actions .ts-refresh__settings, .ts-incoming-actions .ts-sync-button { display:inline-flex; align-items:center; gap:7px; padding:9px 10px; min-height:40px; height:auto; border:0; background:transparent; border-radius:var(--radius-sm); color:var(--ink-2); font-size:13px; font-weight:600; }
+.ts-incoming-actions .ts-refresh__settings:hover, .ts-incoming-actions .ts-sync-button:not(:disabled):hover { color:var(--ink); background:var(--tint-neutral); text-decoration:none; }
+.ts-incoming-actions .ts-sync-button:focus-visible, .ts-incoming-actions .ts-refresh__settings:focus-visible, .ts-number-match:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.ts-incoming-actions .ts-sync-button:disabled { opacity:.55; cursor:not-allowed; background:transparent; }
+.ts-number-result { display:flex; align-items:center; flex-direction:column; gap:12px; padding:32px 10px; text-align:center; color:var(--ink-2); }
+.ts-number-result > strong { font-size:15px; color:var(--ink); }
+.ts-number-result form { margin:0; }
+.ts-number-result [role=status] { font-size:13px; color:var(--ink-2); }
+.ts-number-result [role=status]:empty { display:none; }
+.ts-number-match { display:flex; align-items:center; justify-content:space-between; gap:14px; width:min(100%,36rem); box-sizing:border-box; padding:12px 14px; border:1px solid var(--separator); border-radius:var(--radius-sm); text-align:left; color:var(--ink); background:var(--surface); text-decoration:none; overflow-wrap:anywhere; }
+a.ts-number-match:hover { background:var(--tint-neutral); text-decoration:none; }
+.ts-number-match b { font-weight:600; }
+.ts-number-match small { display:block; color:var(--ink-2); font-size:12px; margin-top:4px; }
 
 /* ---------- toolbar ---------- */
 .ts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
@@ -154,7 +163,6 @@
   .ts-row { align-items: start; }
   .ts-row > .ts-check { margin-top: 2px; }
   .ts-seg > a { min-width: 0; padding: 8px 14px; }
-  .ts-refresh__params { display: none; }
 }
 
 /* Факторы оценки риска — тот же список, что и в карточке тендера

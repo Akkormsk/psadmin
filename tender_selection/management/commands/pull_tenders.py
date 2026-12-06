@@ -1,7 +1,7 @@
 import time
 from zoneinfo import ZoneInfo
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from tender_selection.services import enrich_organizations, run_pull
@@ -62,6 +62,10 @@ class Command(BaseCommand):
             self.stderr.write(f"           статистика: {exc}")
 
     def handle(self, *args, **options):
+        from tender_selection.scheduler import background_collection_enabled
+        if options["loop"] and not background_collection_enabled():
+            raise CommandError("Фоновый сбор в этом окружении выключен.")
+
         if not options["loop"]:
             self._one_pull(options)
             self._maybe_stats(options, iteration=1)

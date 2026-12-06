@@ -72,6 +72,10 @@ def settings_page(request):
         return monitor_page(request, config, scope)
     form = IntakeForm(request.POST or None, initial={**scope, **rules, "okpd2": ", ".join(rules["okpd2"])})
     if request.method == "POST" and form.is_valid():
+        from .manual_collection import running
+        if running():
+            messages.error(request,"Дождитесь завершения разового обхода перед изменением настроек.")
+            return redirect("tender_selection:settings")
         data = form.cleaned_data
         new_scope = {**scope, "sources":data["sources"]}
         for adapter in adapters():

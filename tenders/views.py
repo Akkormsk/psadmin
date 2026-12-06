@@ -19,16 +19,15 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core import serializers
 from django.db import close_old_connections, transaction
-from django.db.models import OuterRef, Subquery
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_safe
 from django.views.decorators.csrf import csrf_exempt
 from openpyxl import load_workbook
 
-from .models import CascadeConfigVersion, CascadeLabPreset, CatalogCategory, CatalogMatchDecision, CatalogProduct, CatalogSyncRun, CatalogSupplier, Counterparty, CounterpartyKnowledgeVersion, Lesson, Order, OrderEstimate, OrderLine, ProcessDefinition, ProductionTrainingSession, ProductionTrainingTurn, Proposal, RequirementSkipRule, StageCounterpartyLink, TenderEstimate, TenderKnowledgeSource, TenderLine, TenderSettings, ProviderCalculatorBinding
+from .models import CascadeConfigVersion, CascadeLabPreset, CatalogCategory, CatalogMatchDecision, CatalogProduct, CatalogSyncRun, CatalogSupplier, Counterparty, CounterpartyKnowledgeVersion, Lesson, ProcessDefinition, ProductionTrainingSession, ProductionTrainingTurn, Proposal, RequirementSkipRule, StageCounterpartyLink, TenderEstimate, TenderKnowledgeSource, TenderLine, ProviderCalculatorBinding
 from .provider_calculators import ProviderCalculatorError, calculate_provider_binding, get_provider_calculator_schema
 from .provider_knowledge import confirm_knowledge, create_counterparty_with_knowledge, remove_counterparty_knowledge
 from .proposals import apply_batch, apply_proposal, payload_from_feedback_item
@@ -37,7 +36,7 @@ from .cascade_lab import execute_cascade_steps
 from .cascade_settings import text_search_settings
 from .production_actions import activate_cascade_lab_settings, add_route_calculation_sources, confirm_proposed_stage as confirm_route_stage, confirm_route_training, draft_production_counterparty, reopen_confirmed_route, restore_requirement_to_route, revise_route_build, save_cascade_lab_preset, save_manual_training_example, select_route_catalog_product, start_route_build
 from .catalog import CatalogSyncError, GiftsXmlClient, _gifts_text, sync_gifts_catalog, sync_gifts_categories
-from .services import TenderAIError, _normalized_text as _normalized_requirement_label, _resolve_line_match, analyze_tender_requirements, apply_catalog_candidate, apply_verified_source_quote, build_training_hypothesis, calculate_tender, detect_tender_document_type, extract_calculation_source, inspect_tender_document, learn_lessons_from_session, parse_counterparty_draft, parse_production_feedback, recognize_tender_items
+from .services import TenderAIError, _normalized_text as _normalized_requirement_label, _resolve_line_match, analyze_tender_requirements, apply_catalog_candidate, apply_verified_source_quote, build_training_hypothesis, detect_tender_document_type, extract_calculation_source, inspect_tender_document, learn_lessons_from_session, parse_counterparty_draft, parse_production_feedback, recognize_tender_items
 
 
 logger = logging.getLogger(__name__)
@@ -636,30 +635,6 @@ def _document_upload_error(upload):
     return ""
 
 
-def _estimate_for_user(request, pk, model=OrderEstimate):
-    estimate = get_object_or_404(model, pk=pk)
-    if not request.user.is_superuser and estimate.owner_id != request.user.id:
-        raise Http404
-    return estimate
-
-
-@login_required
-def legacy_estimate_redirect(request, pk):
-    """Keep manager bookmarks from the former /tenders/<id>/ scheme alive.
-
-    Only migrated records retain their former calculation ID, so a legacy
-    URL can never accidentally open an unrelated new order calculation.
-    """
-    estimate = get_object_or_404(OrderEstimate, legacy_calculation_id=pk)
-    if not request.user.is_superuser and estimate.owner_id != request.user.id:
-        raise Http404
-    return redirect("tender_estimate", pk=estimate.pk)
-
-
-def _number(value, default="0"):
-    return Decimal(str(value or default).replace(",", "."))
-
-
 @login_required
 @require_POST
 def import_preview(request):
@@ -1059,218 +1034,10 @@ def calculator_knowledge_proposal(request):
     return JsonResponse({"error": "Добавьте постоянный расходник через калькулятор или админку."}, status=410)
 
 
-def _persist_tender_estimate(request, estimate, settings, *, pipeline=False):
-    """Shared HTTP wrapper around reusable calculation persistence."""
-    from .estimate_actions import persist_estimate
-    return persist_estimate(request.user, request.POST, estimate, settings, pipeline=pipeline)
-
-
-
-def _saved_estimates_for(request):
-    """Список «Расчёты»: свои OrderEstimate и TenderEstimate в одной ленте.
-
-    Каждой строке нужен свой набор маршрутов (order/* против pipeline/*),
-    поэтому они дописываются на объект — шаблон видит один однородный список.
-    """
-    from tender_selection.models import Tender
-
-    order_qs = OrderEstimate.objects.all()
-    # Тот же критерий, что и на канбане: тендер виден, пока не архивирован
-    # («Расчёт» → «Торги» → «Результат»); архивный — пропадает отовсюду разом.
-    latest_tender_estimate = TenderEstimate.objects.filter(tender_id=OuterRef("tender_id")).order_by("-updated_at", "-pk").values("pk")[:1]
-    tender_qs = TenderEstimate.objects.filter(tender__isnull=False, pk=Subquery(latest_tender_estimate)).exclude(tender__status=Tender.DISMISSED)
-    if not request.user.is_superuser:
-        order_qs = order_qs.filter(owner=request.user)
-        tender_qs = tender_qs.filter(owner=request.user)
-
-    # Пусто в query string ("kind=") — пользователь явно выбрал «Все»;
-    # параметра вовсе нет — свежий заход на страницу, показываем тендеры по умолчанию.
-    kind = request.GET.get("kind") if "kind" in request.GET else "tender"
-    if kind == "order":
-        tender_qs = TenderEstimate.objects.none()
-    elif kind == "tender":
-        order_qs = OrderEstimate.objects.none()
-
-    combined = list(order_qs) + list(tender_qs)
-    for estimate in combined:
-        is_tender = isinstance(estimate, TenderEstimate)
-        estimate.is_tender_estimate = is_tender
-        if is_tender:
-            # Тендерный расчёт нельзя переименовать/скопировать/удалить со
-            # страницы расчёта — только row_url, без duplicate/delete.
-            estimate.row_url = reverse("tender_worklist_estimate", args=[estimate.pk])
-        else:
-            estimate.row_url = reverse("tender_estimate", args=[estimate.pk])
-            estimate.duplicate_url = reverse("tender_estimate_duplicate", args=[estimate.pk])
-            estimate.delete_url = reverse("tender_estimate_delete", args=[estimate.pk])
-
-    worklist = request.GET.get("worklist") if "worklist" in request.GET else "active"
-    if worklist == "active":
-        combined = [e for e in combined if e.is_active_task()]
-    elif worklist == "ready":
-        combined = [e for e in combined if not e.is_active_task()]
-
-    combined.sort(key=lambda e: e.updated_at, reverse=True)
-    return combined[:12], kind, worklist
-
-
-def _risk_summary_for(tender):
-    """Сжатая выжимка для менеджера, у которого нет доступа к самой карточке
-    тендера: срок подачи заявки — всегда (это базовый факт тендера, не часть
-    оценки), остальное — из оценки риска, если она уже была. ``None`` только
-    если тендер не найден (расчёт остался без своей записи)."""
-    if not tender:
-        return None
-    from tender_selection.views import _risk_badge
-
-    from tender_selection.national_regime import risk_projection
-    risk = risk_projection(tender, tender.risk_assessment)
-    delivery_mode = risk.get("delivery_mode")
-    batch_days = (risk.get("risk_facts") or {}).get("batch_days")
-    # Срок на одну заявку — деталь именно способа поставки, не срока
-    # исполнения контракта целиком, поэтому идёт тут, а не в "execution".
-    if delivery_mode and batch_days:
-        delivery_mode = f"{delivery_mode} (по одной заявке — {batch_days} дн.)"
-    return {
-        "risk_badge": _risk_badge(tender),
-        "submission_deadline": tender.collecting_finished_at,
-        "execution": (risk.get("execution_deadline") or {}).get("date"),
-        "delivery_mode": delivery_mode,
-        "sample_requirements": risk.get("sample_requirements"),
-        "national_regime": risk.get("national_regime"),
-        "risk_factors": risk.get("risk_factors"),
-        "risk_level": risk.get("risk_level"),
-    }
-
-
 @login_required
-def home(request, pk=None, pipeline=False, minimal=False):
-    """Одно и то же ядро (таблица + калькулятор) в трёх средах:
-    ``order`` — самостоятельный расчёт, ``pipeline`` — минимальный вид из
-    карточки тендера (только счёт и «применить и вернуться»), ``worklist`` —
-    тот же TenderEstimate, но открытый из списка «Расчёты» (с блоком рисков,
-    без прямой ссылки на карточку тендера, которая менеджеру недоступна)."""
-    shell = "order" if not pipeline else ("pipeline" if minimal else "worklist")
-    route_prefix = {"order": "tender_estimate", "pipeline": "tender_pipeline_estimate", "worklist": "tender_worklist_estimate"}[shell]
-    model = TenderEstimate if pipeline else OrderEstimate
-    estimate = _estimate_for_user(request, pk, model) if pk else None
-    settings = TenderSettings.objects.get_or_create(pk=1)[0]
-    posted_lines = None
-    posted_analysis = None
-    form_state = {
-        "tender_number": estimate.tender_number if estimate else "",
-        "name": estimate.name if estimate else "",
-        "reduction_percent": estimate.reduction_percent if estimate else settings.default_reduction_percent,
-        "russia_delivery": estimate.russia_delivery if estimate else Decimal("0.00"),
-        "result_notes": estimate.result_notes if estimate else "",
-        "owner_id": estimate.owner_id if estimate else request.user.id,
-    }
-    if request.method == "POST":
-        form_state = {
-            "tender_number": request.POST.get("tender_number", ""),
-            "name": request.POST.get("name", ""),
-            "reduction_percent": request.POST.get("reduction_percent", str(settings.default_reduction_percent)),
-            "russia_delivery": request.POST.get("russia_delivery", "0"),
-            "result_notes": request.POST.get("result_notes", ""),
-            "owner_id": request.POST.get("owner_id") or request.user.id,
-        }
-        estimate, error, meta = _persist_tender_estimate(request, estimate, settings, pipeline=pipeline)
-        posted_lines = meta["posted_lines"]
-        posted_analysis = meta["posted_analysis"]
-        if error:
-            messages.error(request, error)
-        else:
-            messages.success(request, "Черновик просчёта сохранён." if meta["incomplete"] else "Просчёт тендера сохранён.")
-            return redirect(route_prefix, pk=estimate.pk)
-
-    initial_lines = []
-    if posted_lines is not None:
-        initial_lines = posted_lines
-    elif estimate:
-        initial_lines = [{"id": line.pk, "group_key": line.group_key, "group_name": line.group_name, "name": line.name, "quantity": str(line.quantity), "nmck_unit": str(line.nmck_unit), "material_unit": str(line.material_unit), "application_unit": str(line.application_unit), "logistics_unit": str(line.logistics_unit), "product_url": line.product_url, "comment": line.comment, "requirements": line.requirements} for line in estimate.lines.all()]
-    initial_analysis = posted_analysis if posted_analysis is not None else (estimate.document_analysis if estimate else {})
-    users = get_user_model().objects.filter(is_active=True).order_by("last_name", "first_name", "username") if request.user.is_superuser else None
-    knowledge_sources = []
-    if request.user.is_superuser:
-        knowledge_sources = list(TenderKnowledgeSource.objects.filter(is_active=True).values("id", "title", "supplier_name", "source_type", "url")[:100])
-    source_tender = estimate.tender if pipeline and estimate else None
-    saved_estimates, kind_filter, worklist_filter = _saved_estimates_for(request) if shell != "pipeline" else ([], "tender", "active")
-
-    risk_summary = _risk_summary_for(source_tender) if shell == "worklist" else None
-    from .input_freshness import estimate_input_status
-    input_status = estimate_input_status(estimate) if pipeline and estimate else None
-    return render(request, "tenders/home.html", {"input_status": input_status, "estimate": estimate, "source_tender": source_tender, "shell": shell, "risk_summary": risk_summary, "saved_estimates": saved_estimates, "kind_filter": kind_filter, "worklist_filter": worklist_filter, "form_state": form_state, "initial_lines_json": json.dumps(initial_lines, ensure_ascii=False), "initial_analysis_json": json.dumps(initial_analysis, ensure_ascii=False), "knowledge_sources_json": json.dumps(knowledge_sources, ensure_ascii=False), "vat_rate": settings.vat_rate, "auto_start_product_search": settings.auto_start_product_search, "auto_recalculate_requirements": settings.auto_recalculate_requirements, "users": users, "is_superuser": request.user.is_superuser, "pipeline": pipeline, "return_to_archive": request.GET.get("from") == "archive", "estimate_route": route_prefix, "duplicate_route": f"{route_prefix}_duplicate", "delete_route": f"{route_prefix}_delete", "save_url": reverse(f"{route_prefix}_save", args=[estimate.pk]) if estimate else reverse(f"{route_prefix}_create")})
-
-
-@login_required
-@require_POST
-def save_estimate(request, pk=None, pipeline=False):
-    """Autosave: the same write as the form POST, but returns JSON and
-    never redirects — the tender page keeps its state (and its open ТЗ
-    drawer / running AI passes)."""
-    settings = TenderSettings.objects.get_or_create(pk=1)[0]
-    model = TenderEstimate if pipeline else OrderEstimate
-    estimate = _estimate_for_user(request, pk, model) if pk else None
-    estimate, error, meta = _persist_tender_estimate(request, estimate, settings, pipeline=pipeline)
-    if error:
-        return JsonResponse({"error": error}, status=400)
-    return JsonResponse({
-        "pk": estimate.pk,
-        "url": reverse("tender_pipeline_estimate" if pipeline else "tender_estimate", args=[estimate.pk]),
-        "save_url": reverse("tender_pipeline_estimate_save" if pipeline else "tender_estimate_save", args=[estimate.pk]),
-        "line_ids": list(estimate.lines.order_by("sort_order", "pk").values_list("pk", flat=True)),
-        "saved_at": timezone.localtime(estimate.updated_at).strftime("%H:%M"),
-        "incomplete": meta["incomplete"],
-    })
-
-
-@login_required
-@require_POST
-def duplicate_estimate(request, pk, pipeline=False):
-    from .estimate_actions import duplicate_estimate as duplicate_shared
-    model = TenderEstimate if pipeline else OrderEstimate
-    _estimate_for_user(request, pk, model)
-    result = duplicate_shared(request.user, pk, pipeline)
-    messages.success(request, "Создана копия просчёта.")
-    return redirect("tender_pipeline_estimate" if pipeline else "tender_estimate", pk=result["estimate_id"])
-
-
-@login_required
-@require_POST
-def delete_estimate(request, pk, pipeline=False):
-    from .estimate_actions import delete_estimate as delete_shared
-    model = TenderEstimate if pipeline else OrderEstimate
-    _estimate_for_user(request, pk, model)
-    delete_shared(request.user, pk, pipeline)
-    messages.success(request, "Расчёт удалён.")
-    return redirect("tender_pipeline_home" if pipeline else "tender_home")
-
-
-@login_required
-@require_POST
-def update_estimate_status(request, pk, pipeline=True):
-    from .estimate_actions import EstimateActionError, set_tender_estimate_status
-
-    estimate = _estimate_for_user(request, pk, TenderEstimate)
-    try:
-        outcome = set_tender_estimate_status(request.user, pk, request.POST.get("status", ""))
-    except EstimateActionError as exc:
-        return HttpResponse(str(exc), status=400)
-    if request.headers.get("x-requested-with") == "XMLHttpRequest":
-        return JsonResponse({key: outcome[key] for key in ("status", "label", "requires_result")})
+@require_safe
+def previous_tender_estimate(request, pk):
+    estimate = get_object_or_404(TenderEstimate, pk=pk, tender__isnull=False)
+    if not request.user.is_superuser and estimate.owner_id != request.user.pk:
+        raise Http404
     return redirect("tender_selection:detail", pk=estimate.tender_id)
-
-
-@login_required
-@require_POST
-def update_order_status(request, pk):
-    from .estimate_actions import EstimateActionError, set_order_estimate_status
-
-    _estimate_for_user(request, pk, OrderEstimate)
-    try:
-        state = set_order_estimate_status(request.user, pk, request.POST.get("status", ""))
-    except EstimateActionError as exc:
-        return HttpResponse(str(exc), status=400)
-    if request.headers.get("x-requested-with") == "XMLHttpRequest":
-        return JsonResponse({"status": state["status"], "label": state["label"]})
-    return redirect("tender_home")

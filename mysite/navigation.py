@@ -33,12 +33,9 @@ PAGES = {
     "tender_selection:detail": ("Тендер", "tender_selection:list"),
     "workboard_list": ("Доски", "index"),
     "workboard_task_detail": ("Задача", "workboard_list"),
-    "tender_home": ("Расчёты", "index"),
-    "tender_estimate": ("Расчёт заказа", "tender_home"),
-    "tender_pipeline_home": ("Расчёт тендера", "tender_selection:list"),
-    "tender_pipeline_estimate": ("Расчёт тендера", "tender_selection:detail"),
-    "tender_worklist_estimate": ("Расчёт тендера", "tender_home"),
-    "cascade_lab": ("Лаборатория каскада", "tender_home"),
+    "orders:home": ("Расчёт заказов", "index"),
+    "orders:detail": ("Расчёт заказа", "orders:home"),
+    "cascade_lab": ("Лаборатория каскада", "data"),
     "provider_list": ("База подрядчиков", "data"),
     "provider_create": ("Добавить подрядчика", "provider_list"),
     "provider_detail": ("Контрагент", "data"),
@@ -53,7 +50,7 @@ account_avatar account_background user_avatar
 calculator_estimate_create calculator_estimate_save calculator_estimate_duplicate calculator_estimate_delete calculator_estimates_bulk
 transaction_delete bank_sync_now bank_webhook bank_payment_toggle
 finance:dashboard finance:orders_create finance:orders_update finance:orders_delete
-workboard_create workboard_column_create workboard_task_create workboard_tender_add
+workboard_create workboard_order_default workboard_column_create workboard_task_create workboard_tender_add
 workboard_task_edit workboard_task_import workboard_card_move workboard_card_delete
 assistant_console assistant_conversations assistant_conversations_clear assistant_conversation_new
 assistant_conversation_detail assistant_conversation_link assistant_conversation_export
@@ -68,9 +65,9 @@ tender_drop_requirement_skip_rule tender_production_base provider_workspace
 tender_production_counterparty_draft tender_production_counterparty_confirm
 tender_production_feedback_draft tender_production_feedback_confirm
 tender_drop_lesson tender_drop_route_knowledge tender_calculator_knowledge_proposal
-tender_estimate_create tender_estimate_save tender_estimate_duplicate tender_estimate_delete order_estimate_status tender_estimate_legacy
-tender_pipeline_estimate_create tender_pipeline_estimate_save tender_pipeline_estimate_duplicate
-tender_pipeline_estimate_delete tender_pipeline_estimate_status tender_worklist_estimate_save
+orders:preview orders:create orders:save orders:copy orders:delete
+previous_calculations previous_order previous_calculation previous_pipeline_estimate previous_tender_estimate
+tender_selection:save_card_estimate tender_selection:set_card_estimate_status
 tender_selection:preview_tender_economy tender_selection:save_tender_economy tender_selection:save_manual_step
 tender_selection:save_products tender_selection:item_route tender_selection:analysis_status tender_selection:import_by_number
 tender_selection:word_audit_run tender_selection:word_audit_apply tender_selection:profile_triage_run tender_selection:pull
@@ -132,7 +129,6 @@ def collection(route, context, request):
         "cash_home": ("date",),
         "finance:calculation": ("period",),
         "payroll:index": ("period",),
-        "tender_home": ("kind", "worklist", "q", "page"),
         "tender_selection:settings": ("tab",),
         "provider_list": ("q", "page"),
     }.get(route)
@@ -157,8 +153,8 @@ def navigation_for(request, context):
     current = collection(route, context, request)
     if route == "tender_selection:settings":
         parent = tender_list("list")
-    elif route in ("tender_selection:evaluation_settings", "tender_pipeline_home"):
-        parent = tender_list("kanban") if request.user.is_superuser else target("tender_home", remember=("kind", "worklist", "q", "page"))
+    elif route == "tender_selection:evaluation_settings":
+        parent = tender_list("kanban") if request.user.is_superuser else target("index")
     elif route == "tender_selection:word_audit":
         parent = target("tender_selection:settings", query={"tab": "filters"})
     elif route == "tender_selection:archive":
@@ -182,15 +178,11 @@ def navigation_for(request, context):
         obj = context.get("version") if route == "provider_knowledge_review" else context.get("binding")
         provider_id = obj.counterparty_id if route == "provider_knowledge_review" and obj else obj.link.counterparty_id if obj else None
         parent = target("provider_detail", kwargs={"provider_id": provider_id}) if provider_id else target("data")
-    elif route in ("tender_pipeline_estimate", "tender_tree_debug"):
-        source = context.get("source_tender") if route == "tender_pipeline_estimate" else context.get("tender")
+    elif route == "tender_tree_debug":
+        source = context.get("tender")
         if source and request.user.is_superuser:
             query = {"from": "archive", "return_to": archive_origin(request)} if context.get("return_to_archive") else {}
             parent = target("tender_selection:detail", kwargs={"pk": source.pk}, query=query)
-        else:
-            parent = target("tender_home", remember=("kind", "worklist", "q", "page"))
-    elif route in ("tender_estimate", "tender_worklist_estimate", "cascade_lab"):
-        parent = target("tender_home", remember=("kind", "worklist", "q", "page"))
     elif route == "calculator_estimate":
         parent = target("calculator_home", query={"calculator": context.get("calculator_type")}, remember=("calculator",))
     elif route in ("transaction_create", "transaction_update", "reconcile", "audit_log"):

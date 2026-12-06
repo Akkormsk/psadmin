@@ -1,7 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.db import transaction
 from django.http import Http404, JsonResponse
 import json
@@ -13,17 +13,12 @@ from tender_selection.models import Tender
 
 from .models import WorkBoard, WorkBoardCard, WorkBoardColumn
 from .workboards import (add_column, create_board, create_task_card, create_tender_card, move_card,
-                         task_progress, edit_task_work, create_task_from_plan, delete_card)
-
-
-def _visible_boards(user):
-    boards = WorkBoard.objects.all() if user.is_superuser else WorkBoard.objects.filter(created_by=user)
-    return boards.order_by("name", "pk")
+                         task_progress, edit_task_work, create_task_from_plan, delete_card, visible_boards, set_default_order_board, _order_destination)
 
 
 def _board_for_user(user, board_id):
     board = get_object_or_404(WorkBoard, pk=board_id)
-    if not user.is_superuser and board.created_by_id != user.id:
+    if board.created_by_id != user.id:
         raise PermissionDenied
     return board
 
@@ -40,7 +35,8 @@ def _board_redirect(board):
 
 @login_required
 def workboard_list(request):
-    boards = list(_visible_boards(request.user))
+    default_board = _order_destination(request.user)
+    boards = list(visible_boards(request.user))
     selected = None
     requested_board = request.GET.get("board")
     if requested_board:
@@ -48,8 +44,8 @@ def workboard_list(request):
             selected = next(board for board in boards if str(board.pk) == requested_board)
         except StopIteration as error:
             raise Http404 from error
-    elif boards:
-        selected = boards[0]
+    else:
+        selected = default_board
 
     columns = []
     if selected:
@@ -57,7 +53,7 @@ def workboard_list(request):
             WorkBoardColumn.objects.filter(board=selected).prefetch_related(
                 Prefetch(
                     "cards",
-                    queryset=WorkBoardCard.objects.select_related("task", "tender").prefetch_related("task__commercial_items__route_plans__steps__checkpoints").order_by("position", "pk"),
+                    queryset=WorkBoardCard.objects.select_related("task", "tender", "order").prefetch_related("task__commercial_items__route_plans__steps__checkpoints").order_by("position", "pk"),
                     to_attr="visible_cards",
                 )
             )
@@ -65,8 +61,8 @@ def workboard_list(request):
 
     for column in columns:
         for card in column.visible_cards:
-            if card.task_id:
-                card.progress = task_progress(card.task)
+            if card.work_subject:
+                card.progress = task_progress(card.work_subject)
 
     # Trading counters are restricted to users who can access the trading views.
     nav_counts = None
@@ -81,6 +77,7 @@ def workboard_list(request):
         "nav_counts": nav_counts,
         "boards": boards,
         "selected_board": selected,
+        "default_order_board_id": default_board.pk,
         "columns": columns,
     })
 
@@ -93,6 +90,17 @@ def workboard_create(request):
     except ValidationError as error:
         messages.error(request, _error_text(error))
         return redirect("workboard_list")
+    return _board_redirect(board)
+
+
+@login_required
+@require_POST
+def workboard_order_default(request, board_id):
+    board = _board_for_user(request.user, board_id)
+    try:
+        set_default_order_board(request.user, board)
+    except ValidationError as error:
+        messages.error(request, _error_text(error))
     return _board_redirect(board)
 
 
@@ -128,7 +136,7 @@ def workboard_tender_add(request, tender_id):
     if not request.user.is_superuser:
         raise PermissionDenied
     tender = get_object_or_404(Tender, pk=tender_id, outcome_status=Tender.OUTCOME_WON)
-    board = get_object_or_404(_visible_boards(request.user), pk=request.POST.get("board_id"))
+    board = get_object_or_404(visible_boards(request.user), pk=request.POST.get("board_id"))
     try:
         card = create_tender_card(board, tender)
         messages.success(request, "Тендер передан в исполнение.")
@@ -160,12 +168,12 @@ def workboard_card_move(request, card_id):
 
 @login_required
 def workboard_task_detail(request, card_id):
-    card = get_object_or_404(WorkBoardCard.objects.select_related("task", "board", "column"), pk=card_id, task__isnull=False)
+    card = get_object_or_404(WorkBoardCard.objects.filter(Q(task__isnull=False) | Q(order__isnull=False)).select_related("task", "order", "board", "column"), pk=card_id)
     _board_for_user(request.user, card.board_id)
     columns = list(card.board.columns.order_by("position", "pk"))
     current_index = next(i for i, column in enumerate(columns) if column.pk == card.column_id)
     return render(request, "tenders/workboard_task.html", {
-        "card": card, "progress": task_progress(card.task), "columns": columns,
+        "card": card, "progress": task_progress(card.work_subject), "columns": columns,
         "next_column": columns[current_index + 1] if current_index + 1 < len(columns) else None,
     })
 
@@ -173,7 +181,7 @@ def workboard_task_detail(request, card_id):
 @login_required
 @require_POST
 def workboard_task_edit(request, card_id):
-    card = get_object_or_404(WorkBoardCard, pk=card_id, task__isnull=False)
+    card = get_object_or_404(WorkBoardCard.objects.filter(Q(task__isnull=False) | Q(order__isnull=False)), pk=card_id)
     _board_for_user(request.user, card.board_id)
     try:
         edit_task_work(card, request.user, request.POST.get("action"), request.POST)

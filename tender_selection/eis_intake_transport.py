@@ -173,6 +173,9 @@ def quota_success(attempt_at):
     return success(adapter_for("eis"),attempt_at)
 
 def secondary_open(request, *, timeout, kind):
+    from .eis_intake_rules import source_network_enabled
+    if not source_network_enabled():
+        raise SafeError("EIS network is disabled in this environment")
     # Point requests have priority within the same rolling budget and wait
     # no longer than the caller's existing request timeout.
     parsed=urlsplit(request.full_url)
@@ -194,6 +197,9 @@ def secondary_open(request, *, timeout, kind):
 
 class Client:
     def __init__(self, token=None, reserve=acquire):
+        from .eis_intake_rules import source_network_enabled
+        if not source_network_enabled():
+            raise SafeError("EIS network is disabled in this environment")
         self.token=(token if token is not None else os.getenv("EIS_TOKEN","")).strip()
         if not self.token:
             raise SafeError("EIS_TOKEN missing")

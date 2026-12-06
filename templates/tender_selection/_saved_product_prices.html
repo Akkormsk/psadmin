@@ -1,0 +1,31 @@
+{% load tender_selection_extras %}
+{% if saved_product_versions %}
+<details class="disclosure ts-results-section"{% if show_saved_active %} open{% endif %}>
+  <summary>Сохранённые товары и суммы</summary>
+  {% for saved in saved_product_versions %}
+    {% if not forloop.first or not show_saved_active %}<details class="disclosure"><summary>{{ saved.updated_at|date:"d.m.Y H:i" }} · {{ saved.name }}</summary>{% endif %}
+    <dl class="ts-dl">
+      <div><dt>НМЦК</dt><dd>{{ saved.summary_snapshot.nmck_total|rub_precise }}</dd></div>
+      <div><dt>Себестоимость</dt><dd>{{ saved.summary_snapshot.purchase_total|rub_precise }}</dd></div>
+      <div><dt>Цена продажи</dt><dd>{{ saved.summary_snapshot.rrp_total|rub_precise }}</dd></div>
+      <div><dt>Доставка</dt><dd>{{ saved.russia_delivery|rub_precise }}</dd></div>
+      <div><dt>НДС</dt><dd>{{ saved.summary_snapshot.vat|rub_precise }}</dd></div>
+      <div><dt>Прибыль</dt><dd>{{ saved.summary_snapshot.net_profit|rub_precise }}</dd></div>
+    </dl>
+    {% if saved.result_notes %}<p>{{ saved.result_notes|linebreaksbr }}</p>{% endif %}
+    {% if saved.lines.all %}
+    <div class="table-wrapper">
+      <table class="table">
+        <thead><tr><th>Товар</th><th>Количество</th><th>НМЦК за ед.</th><th>Материал за ед.</th><th>Нанесение за ед.</th><th>Логистика за ед.</th></tr></thead>
+        <tbody>{% for line in saved.lines.all %}<tr>
+          <td>{{ line.name }}{% if line.group_name %}<small> · {{ line.group_name }}</small>{% endif %}{% if line.comment %}<small> · {{ line.comment }}</small>{% endif %}</td>
+          <td>{{ line.quantity|floatformat:"-2" }}</td><td>{{ line.nmck_unit|rub_precise }}</td>
+          <td>{{ line.material_unit|rub_precise }}</td><td>{{ line.application_unit|rub_precise }}</td><td>{{ line.logistics_unit|rub_precise }}</td>
+        </tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if not forloop.first or not show_saved_active %}</details>{% endif %}
+  {% endfor %}
+</details>
+{% endif %}

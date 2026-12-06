@@ -1,10 +1,13 @@
 from django.urls import path
 
+from orders import views as order_views
+
 from . import assistant_ui, views, workboard_views
 
 urlpatterns = [
     path("boards/", workboard_views.workboard_list, name="workboard_list"),
     path("boards/create/", workboard_views.workboard_create, name="workboard_create"),
+    path("boards/<int:board_id>/order-default/", workboard_views.workboard_order_default, name="workboard_order_default"),
     path("boards/<int:board_id>/columns/create/", workboard_views.workboard_column_create, name="workboard_column_create"),
     path("boards/<int:board_id>/tasks/create/", workboard_views.workboard_task_create, name="workboard_task_create"),
     path("boards/tenders/<int:tender_id>/add/", workboard_views.workboard_tender_add, name="workboard_tender_add"),
@@ -24,7 +27,7 @@ urlpatterns = [
     path("assistant/conversations/<int:conversation_id>/message/", assistant_ui.conversation_message, name="assistant_conversation_message"),
     path("assistant/conversations/<int:conversation_id>/attachments/", assistant_ui.conversation_attachment, name="assistant_conversation_attachment"),
     path("assistant/conversations/<int:conversation_id>/actions/<int:event_id>/confirm/", assistant_ui.conversation_action_confirm, name="assistant_conversation_action_confirm"),
-    path("", views.home, name="tender_home"),
+    path("", order_views.old_home, name="previous_calculations"),
     path("cascade-lab/", views.cascade_lab, name="cascade_lab"),
     path("cascade-lab/execute/", views.cascade_lab_execute, name="cascade_lab_execute"),
     path("cascade-lab/presets/save/", views.cascade_lab_preset_save, name="cascade_lab_preset_save"),
@@ -62,23 +65,8 @@ urlpatterns = [
     path("production/lesson/drop/", views.drop_lesson, name="tender_drop_lesson"),
     path("production/route-knowledge/drop/", views.drop_route_knowledge, name="tender_drop_route_knowledge"),
     path("production/knowledge/", views.calculator_knowledge_proposal, name="tender_calculator_knowledge_proposal"),
-    path("save/", views.save_estimate, name="tender_estimate_create"),
-    path("order/<int:pk>/", views.home, name="tender_estimate"),
-    path("order/<int:pk>/save/", views.save_estimate, name="tender_estimate_save"),
-    path("order/<int:pk>/duplicate/", views.duplicate_estimate, name="tender_estimate_duplicate"),
-    path("order/<int:pk>/delete/", views.delete_estimate, name="tender_estimate_delete"),
-    path("order/<int:pk>/status/", views.update_order_status, name="order_estimate_status"),
-    path("<int:pk>/", views.legacy_estimate_redirect, name="tender_estimate_legacy"),
-    path("pipeline/", views.home, {"pipeline": True, "minimal": True}, name="tender_pipeline_home"),
-    path("pipeline/save/", views.save_estimate, {"pipeline": True}, name="tender_pipeline_estimate_create"),
-    path("pipeline/<int:pk>/", views.home, {"pipeline": True, "minimal": True}, name="tender_pipeline_estimate"),
-    path("pipeline/<int:pk>/save/", views.save_estimate, {"pipeline": True}, name="tender_pipeline_estimate_save"),
-    path("pipeline/<int:pk>/duplicate/", views.duplicate_estimate, {"pipeline": True}, name="tender_pipeline_estimate_duplicate"),
-    path("pipeline/<int:pk>/delete/", views.delete_estimate, {"pipeline": True}, name="tender_pipeline_estimate_delete"),
-    path("pipeline/<int:pk>/status/", views.update_estimate_status, name="tender_pipeline_estimate_status"),
-    # Тот же TenderEstimate, но открытый из «Расчётов» (не из карточки тендера) —
-    # менеджеру без доступа к «Тендерам» здесь показывается блок рисков вместо
-    # ссылки на карточку.
-    path("tender/<int:pk>/", views.home, {"pipeline": True}, name="tender_worklist_estimate"),
-    path("tender/<int:pk>/save/", views.save_estimate, {"pipeline": True}, name="tender_worklist_estimate_save"),
+    path("order/<int:pk>/", order_views.old_detail, name="previous_order"),
+    path("<int:pk>/", order_views.old_detail, {"original": True}, name="previous_calculation"),
+    path("pipeline/<int:pk>/", views.previous_tender_estimate, name="previous_pipeline_estimate"),
+    path("tender/<int:pk>/", views.previous_tender_estimate, name="previous_tender_estimate"),
 ]

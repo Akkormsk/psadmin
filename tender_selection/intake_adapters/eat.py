@@ -87,9 +87,15 @@ class Adapter:
         # its actual round-trip / one documented poll interval. No history claims.
         if last is None or (last.state=="done" and now>=max(last.finished_at or now,last.window_start+timedelta(seconds=self.policy.poll_interval))):
             cells.create(source=self.key,window_start=now,period="snap",region="",document_type="list")
+        self._plan_details(scope,now)
+        return None
+    def _plan_details(self,scope,now):
+        from ..models import TenderHistory
+        cells=self.cells(scope)
+        ids=[]
         # Only records passing the common preliminary filter need details.
         candidates=TenderHistory.objects.filter(source=self.key,reason_code="needs_details",tender__isnull=True,
-            eis_index__needs_details=True,collecting_finished_at__gt=now)
+            eis_index__needs_details=True,collecting_finished_at__gt=now).exclude(eis_index__provider_data__present=False)
         for row in candidates.only("pk","eis_observed_at","eis_index").iterator(chunk_size=200):
             fp=row.eis_index.get("fingerprint")
             if not fp:continue
@@ -98,7 +104,30 @@ class Adapter:
             if not created and cell.state in ("done","blocked") and (cell.stats.get("fingerprint")!=fp or cell.stats.get("stale")):
                 cell.state="pending";cell.stats={"fingerprint":fp};cell.error="";cell.retry_at=None
                 cell.save(update_fields=["state","stats","error","retry_at"])
-        return None
+            ids.append(cell.pk)
+        return ids
+    def manual_plan(self,config,scope,at,context,previous):
+        cells=self.cells(scope)
+        if previous is None:
+            # Resume a pending snapshot if it exists; otherwise one fresh
+            # list snapshot. Never schedule another list in this run.
+            snapshot=cells.filter(period="snap",state__in=("pending","retry")).order_by("-window_start").first()
+            if snapshot is None:
+                snapshot=cells.create(source=self.key,window_start=at,period="snap",region="",document_type="list")
+            outstanding=list(cells.filter(period="info",state="retry",stats__has_key="uid").values_list("pk",flat=True))
+            previous={"snapshot":snapshot.pk,"details":outstanding,"expanded":False}
+        if not previous["expanded"] and cells.filter(pk=previous["snapshot"],state="done").exists():
+            previous={**previous,"details":list(set(previous["details"]+self._plan_details(scope,timezone.now()))),"expanded":True}
+        return previous
+    def manual_cells(self,scope,context,plan):
+        return self.cells(scope).filter(pk__in=[plan["snapshot"],*plan["details"]])
+    def manual_next(self,scope,now,context,plan,attempted):
+        all_cells=self.manual_cells(scope,context,plan)
+        qs=all_cells.filter(Q(state="pending")|Q(state="retry",retry_at__lte=now)).exclude(pk__in=attempted)
+        outstanding=all_cells.filter(state__in=("retry","running"),stats__has_key="uid").first()
+        if outstanding:
+            return qs.filter(pk=outstanding.pk).first()
+        return qs.filter(period="snap").first() or qs.filter(period="info").order_by("window_start","pk").first()
     def next_task(self,scope,now,context):
         all_cells=self.cells(scope)
         qs=all_cells.filter(Q(state="pending")|Q(state="retry",retry_at__lte=now))

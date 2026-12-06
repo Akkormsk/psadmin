@@ -9,10 +9,8 @@
 
   {% if request.user.is_superuser %}
   <a href="{% if back_to_archive %}{% url 'tender_selection:archive' %}{% else %}{% url 'tender_selection:list' %}{% endif %}" class="back-link">← {% if back_to_archive %}к архиву{% else %}к списку{% endif %}</a>
-  {% elif pushed_estimate_id %}
-  <a href="{% url 'tender_pipeline_estimate' pushed_estimate_id %}" class="back-link">← назад к просчёту</a>
   {% endif %}
-  <div class="ts-mobile-close-row" id="ts-mobile-close-row" hidden><span>Тендер № <button type="button" class="copy-notice copy-notice--plain" data-copy-notice="{{ tender.purchase_number }}" title="Скопировать номер извещения">{{ tender.purchase_number }}</button></span><a href="{% if not request.user.is_superuser and pushed_estimate_id %}{% url 'tender_pipeline_estimate' pushed_estimate_id %}{% else %}{{ return_url }}{% endif %}" aria-label="Закрыть тендер">Закрыть <span aria-hidden="true">×</span></a></div>
+  <div class="ts-mobile-close-row" id="ts-mobile-close-row" hidden><span>Тендер № <button type="button" class="copy-notice copy-notice--plain" data-copy-notice="{{ tender.purchase_number }}" title="Скопировать номер извещения">{{ tender.purchase_number }}</button></span><a href="{{ return_url }}" aria-label="Закрыть тендер">Закрыть <span aria-hidden="true">×</span></a></div>
   <script>if(window.parent===window)document.getElementById('ts-mobile-close-row').hidden=false;</script>
   <h1>Тендеры</h1>
   {% if request.user.is_superuser %}{% if estimate or tender.review != "unreviewed" %}{% include "tender_selection/_nav.html" with active="board" %}{% else %}{% include "tender_selection/_nav.html" with active="incoming" %}{% endif %}{% endif %}
@@ -55,7 +53,7 @@
         {% if tender.outcome_status == "won" and request.user.is_superuser %}
           {% include "tenders/_execution_action.html" %}
         {% elif tender.outcome_status == "draft" and calc_verdict %}
-        <form method="post" action="{% url 'tender_pipeline_estimate_status' estimate.pk %}">
+        <form method="post" action="{% url 'tender_selection:set_card_estimate_status' tender.pk estimate.pk %}">
           {% csrf_token %}<input type="hidden" name="status" value="pending">
           <button type="submit" class="ts-work">На торги →</button>
         </form>

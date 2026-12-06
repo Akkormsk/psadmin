@@ -255,6 +255,11 @@ def observe(facts,payload,rule):
         history.save()
         return "excluded"
     current=LocalFilter({**default_rules(),**config.rules})
+    import os
+    if os.getenv("PSADMIN_MANUAL_DEADLINE") and current.version!=rule.version:
+        history.rule_version="";history.decision_source="auto";history.filtered_out=True
+        history.reason_code="collection_paused";history.save()
+        return "excluded"
     return apply_decision(history,facts,current,now,payload,scope={**default_scope(),**config.scope})
 
 def replay_one(pk,rule):

@@ -7,6 +7,9 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--watch", action="store_true")
+        parser.add_argument("--manual-at")
+        parser.add_argument("--manual-signature")
+        parser.add_argument("--manual-lock-fd",type=int)
         parser.add_argument("--enable", action="store_true")
         parser.add_argument("--disable", action="store_true")
         from tender_selection.intake_registry import source_choices
@@ -14,8 +17,17 @@ class Command(BaseCommand):
         parser.add_argument("--disable-source",choices=[k for k,_ in source_choices()])
 
     def handle(self, *args, **options):
+        from tender_selection.scheduler import background_collection_enabled
+        if options["watch"] and not background_collection_enabled():
+            raise CommandError("Фоновый сбор в этом окружении выключен.")
+
         if not direct_mode():
             raise CommandError("Direct intake is only available in its designated environment.")
+        if options["manual_at"]:
+            from tender_selection.manual_collection import execute
+            if options["watch"] or options["enable"] or options["disable"] or options["enable_source"] or options["disable_source"]:
+                raise CommandError("Разовый обход несовместим с изменением режима сбора.")
+            return execute(options["manual_at"],options["manual_signature"],options["manual_lock_fd"])
         cfg=EisIntakeSettings.load()
         if options["enable_source"] or options["disable_source"]:
             from django.db import transaction

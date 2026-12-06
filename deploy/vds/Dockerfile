@@ -10,5 +10,7 @@ RUN update-ca-certificates
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
+ARG GIT_SHA
+RUN printf '%s\n' "$GIT_SHA" > /app/.release-sha
 RUN python manage.py collectstatic --noinput
 CMD ["gunicorn", "mysite.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "4", "--timeout", "600"]

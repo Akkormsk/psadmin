@@ -618,133 +618,6 @@ class TenderLine(models.Model):
             raise ValidationError("Предмет расчёта должен принадлежать тендеру расчёта.")
 
 
-class Order(models.Model):
-    """Заказ вне тендерного пайплайна — тот же жизненный цикл, что у Tender
-    (стадия сделки живёт здесь, не на расчёте), но без ЕИС-машинерии: заказ
-    создаётся вручную, а не приходит извне."""
-
-    DRAFT = "draft"
-    PENDING = "pending"
-    NOT_PARTICIPATED = "not_participated"
-    LOST = "lost"
-    WON = "won"
-    # Тот же набор, что у Tender.OUTCOME_STATUS_CHOICES, без "Итог опубликован" —
-    # протоколов ЕИС у заказов нет. Не импортируем Tender (другое приложение,
-    # цикл импорта) — набор простой, дублировать безопаснее.
-    STATUS_CHOICES = (
-        (DRAFT, "Черновик"),
-        (PENDING, "На торгах"),
-        (NOT_PARTICIPATED, "Не участвовали"),
-        (LOST, "Проигран"),
-        (WON, "Выигран"),
-    )
-
-    name = models.CharField("Название", max_length=300)
-    status = models.CharField("Статус", max_length=16, choices=STATUS_CHOICES, default=DRAFT)
-    archived_at = models.DateTimeField("В архиве с", null=True, blank=True)
-    created_at = models.DateTimeField("Создан", auto_now_add=True)
-    updated_at = models.DateTimeField("Обновлён", auto_now=True)
-
-    class Meta:
-        ordering = ["-updated_at"]
-        verbose_name = "Заказ"
-        verbose_name_plural = "Заказы"
-
-    def __str__(self):
-        return self.name
-
-    def is_active_task(self):
-        return self.status == self.DRAFT
-
-
-class OrderEstimate(models.Model):
-    """Расчёт цены для Order — пусть просто экономика: строки, свод, наша
-    цена. Стадия сделки (черновик/на торгах/выигран/проигран) — на Order,
-    не здесь, ровно как у TenderEstimate она теперь на Tender."""
-
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="order_estimates", verbose_name="Ответственный")
-    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="estimates", verbose_name="Заказ", null=True, blank=True)
-    legacy_calculation_id = models.PositiveBigIntegerField(
-        "Старый ID расчёта", null=True, blank=True, unique=True,
-    )
-    order_number = models.CharField("Номер расчёта", max_length=100)
-    name = models.CharField("Название / комментарий", max_length=300)
-    reduction_percent = models.DecimalField("Снижение цены, %", max_digits=5, decimal_places=2, default=Decimal("30.00"))
-    russia_delivery = models.DecimalField("Доставка по РФ", max_digits=14, decimal_places=2, default=Decimal("0.00"))
-    vat_rate_snapshot = models.DecimalField("НДС, %", max_digits=5, decimal_places=2, default=Decimal("5.00"))
-    summary_snapshot = models.JSONField("Итоги расчёта", default=dict, blank=True)
-    document_analysis = models.JSONField("Анализ документов", default=dict, blank=True)
-    notes = models.TextField("Комментарий", blank=True)
-    created_at = models.DateTimeField("Создан", auto_now_add=True)
-    updated_at = models.DateTimeField("Обновлён", auto_now=True)
-
-    class Meta:
-        ordering = ["-updated_at"]
-        verbose_name = "Расчёт заказа"
-        verbose_name_plural = "Расчёты заказов"
-
-    def __str__(self):
-        return f"{self.order_number} — {self.name}"
-
-    @property
-    def tender_number(self):
-        """Compatibility name for the shared calculation form.
-
-        The field is deliberately stored as ``order_number``: an order
-        calculation is not a tender and must not acquire a Tender relation.
-        """
-        return self.order_number
-
-    @tender_number.setter
-    def tender_number(self, value):
-        self.order_number = value
-
-    @property
-    def result_notes(self):
-        return self.notes
-
-    @result_notes.setter
-    def result_notes(self, value):
-        self.notes = value
-
-    def is_active_task(self):
-        """Расчёт ждёт действия менеджера, а не исхода: черновик и ещё не заполнен."""
-        incomplete = self.summary_snapshot.get("is_incomplete", True)
-        if not self.order_id:
-            return incomplete
-        return self.order.status == Order.DRAFT and incomplete
-
-    def display_status(self):
-        """Делегирует стадию сделки заказу — своего статуса у расчёта нет."""
-        if self.order_id:
-            return self.order.get_status_display()
-        return "Готово" if not self.summary_snapshot.get("is_incomplete", True) else "Черновик"
-
-
-class OrderLine(models.Model):
-    estimate = models.ForeignKey(OrderEstimate, verbose_name="Расчёт заказа", on_delete=models.CASCADE, related_name="lines")
-    name = models.CharField("Наименование", max_length=500)
-    quantity = models.DecimalField("Количество", max_digits=14, decimal_places=2)
-    nmck_unit = models.DecimalField("Цена за единицу", max_digits=14, decimal_places=2)
-    material_unit = models.DecimalField("Материал", max_digits=14, decimal_places=2, default=Decimal("0.00"))
-    application_unit = models.DecimalField("Нанесение", max_digits=14, decimal_places=2, default=Decimal("0.00"))
-    logistics_unit = models.DecimalField("Логистика", max_digits=14, decimal_places=2, default=Decimal("0.00"))
-    product_url = models.URLField("Ссылка", max_length=1000, blank=True)
-    comment = models.CharField("Комментарий", max_length=500, blank=True)
-    requirements = models.JSONField("Требования", default=dict, blank=True)
-    group_key = models.CharField("Идентификатор группы позиций", max_length=80, blank=True, help_text="Объединяет позиции только внутри этого расчёта.")
-    group_name = models.CharField("Название группы позиций", max_length=120, blank=True)
-    sort_order = models.PositiveIntegerField("Порядок", default=0)
-
-    class Meta:
-        ordering = ["sort_order", "pk"]
-        verbose_name = "Позиция расчёта заказа"
-        verbose_name_plural = "Позиции расчётов заказов"
-
-    def __str__(self):
-        return self.name
-
-
 class CascadeLabPreset(models.Model):
     """Явно сохранённая администратором комбинация параметров каскада."""
 
@@ -1197,6 +1070,10 @@ class WorkBoardCard(models.Model):
         "tender_selection.Tender", verbose_name="Тендер", null=True, blank=True,
         on_delete=models.PROTECT, related_name="workboard_card",
     )
+    order = models.OneToOneField(
+        "orders.Order", verbose_name="Заказ", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="workboard_card",
+    )
     position = models.PositiveIntegerField("Порядок", default=0)
     completed_at = models.DateTimeField("Завершена", null=True, blank=True)
     import_key = models.CharField("Ключ импорта", max_length=64, null=True, blank=True, editable=False)
@@ -1210,13 +1087,18 @@ class WorkBoardCard(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(task__isnull=False, tender__isnull=True)
-                    | models.Q(task__isnull=True, tender__isnull=False)
+                    models.Q(task__isnull=False, tender__isnull=True, order__isnull=True)
+                    | models.Q(task__isnull=True, tender__isnull=False, order__isnull=True)
+                    | models.Q(task__isnull=True, tender__isnull=True, order__isnull=False)
                 ),
                 name="workboard_card_exactly_one_subject",
             ),
             models.UniqueConstraint(fields=["board", "import_key"], name="unique_workboard_import_key"),
         ]
+
+    @property
+    def work_subject(self):
+        return self.task if self.task_id else self.order
 
     def _column_kind(self, using):
         column = WorkBoardColumn.objects.using(using).filter(pk=self.column_id).values("board_id", "kind").first()
@@ -1227,8 +1109,8 @@ class WorkBoardCard(models.Model):
         return column["kind"]
 
     def _validate_subject(self, using):
-        if bool(self.task_id) == bool(self.tender_id):
-            raise ValidationError("Карточка должна относиться к одной задаче или одному тендеру.")
+        if sum(bool(subject) for subject in (self.task_id, self.tender_id, self.order_id)) != 1:
+            raise ValidationError("Карточка должна относиться к одной задаче, тендеру или заказу.")
         if self.tender_id:
             from tender_selection.models import Tender
 
@@ -1266,7 +1148,11 @@ class TenderCommercialItem(models.Model):
         COMPOSITE = "composite", "Composite"
 
     tender = models.ForeignKey("tender_selection.Tender", on_delete=models.CASCADE, related_name="v2_commercial_items", null=True, blank=True)
-    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="commercial_items", null=True, blank=True)
+    order = models.ForeignKey("orders.Order", on_delete=models.CASCADE, related_name="commercial_items", null=True, blank=True)
+    order_line = models.OneToOneField(
+        "orders.OrderLine", verbose_name="Товар заказа", on_delete=models.PROTECT,
+        related_name="execution_item", null=True, blank=True,
+    )
     task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="commercial_items", null=True, blank=True)
     job = models.ForeignKey(TenderComputeJob, null=True, blank=True, on_delete=models.SET_NULL, related_name="commercial_items")
     source_items = models.ManyToManyField(TenderSourceItem, related_name="commercial_items")
@@ -1285,6 +1171,10 @@ class TenderCommercialItem(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(order_line__isnull=True) | models.Q(order__isnull=False),
+                name="execution_item_order_line_owner",
+            ),
             models.UniqueConstraint(fields=["tender", "source_key"], name="unique_v2_commercial_item"),
             models.UniqueConstraint(fields=["order", "source_key"], name="unique_order_commercial_item"),
             models.UniqueConstraint(fields=["task", "source_key"], name="unique_task_commercial_item"),
@@ -1303,7 +1193,18 @@ class TenderCommercialItem(models.Model):
         ]
         ordering = ["pk"]
 
+    @property
+    def work_name(self):
+        return self.order_line.name if self.order_line_id else self.display_name
+
     def _validate_tender_links(self, using):
+        if self.order_line_id:
+            from orders.models import OrderLine
+
+            if not self.order_id or not OrderLine.objects.using(using).filter(
+                pk=self.order_line_id, estimate__order_id=self.order_id,
+            ).exists():
+                raise ValidationError({"order_line": "Товар должен принадлежать тому же заказу."})
         if self.job_id and (
             not self.tender_id
             or not TenderComputeJob.objects.using(using).filter(pk=self.job_id, tender_id=self.tender_id).exists()
@@ -1472,8 +1373,8 @@ class ComponentOperationStep(models.Model):
     def save(self, *args, **kwargs):
         if self.process_id is None:
             self.manual_name = self.manual_name.strip()
-            if not self.manual_name or not self.route_plan.commercial_item.task_id:
-                raise ValidationError("Ручной этап без техоперации допустим только для задачи.")
+            if not self.manual_name or self.route_plan.commercial_item.tender_id:
+                raise ValidationError("Ручной этап без техоперации допустим для задачи или заказа.")
         elif self.manual_name:
             raise ValidationError("У этапа должна быть техоперация или ручное название, не оба.")
         return super().save(*args, **kwargs)

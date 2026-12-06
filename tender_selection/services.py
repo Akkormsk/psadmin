@@ -655,6 +655,15 @@ def notification_for(tender, *, force: bool = False) -> dict | None:
 DOCUMENT_PREFETCH_PAUSE_SECONDS = 10
 
 
+def _secondary_working(query):
+    """Direct mode: background point requests only for our active pipeline."""
+    from .eis_intake_rules import direct_mode
+    if not direct_mode():
+        return query
+    return query.filter(Q(status=Tender.NEW,review=Tender.INTERESTING)|Q(status=Tender.PUSHED),
+                        archived_at__isnull=True).exclude(outcome_status__in=(Tender.OUTCOME_WON,Tender.OUTCOME_LOST,Tender.OUTCOME_NOT_PARTICIPATED))
+
+
 def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_PAUSE_SECONDS) -> tuple[int, int]:
     """Фоновая докачка документов для общего кэша,
     у тендеров с ещё открытым приёмом заявок — ближайший срок подачи первым. К моменту
@@ -666,7 +675,7 @@ def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_
     from .notification import parse_notification
 
     tenders = (
-        Tender.objects.filter(law="fz44", source=Tender.EIS, collecting_finished_at__gte=timezone.now())
+        _secondary_working(Tender.objects.filter(law="fz44", source=Tender.EIS, collecting_finished_at__gte=timezone.now()))
         .exclude(status=Tender.DISMISSED).exclude(notification_raw={})
         .order_by("collecting_finished_at")
     )
@@ -712,7 +721,7 @@ def retry_pending_notifications(*, limit: int = 10, recent: int = 300) -> tuple[
     )
     attempted = succeeded = 0
     tenders = (
-        Tender.objects.filter(never_checked | failed_earlier, law="fz44", source=Tender.EIS)
+        _secondary_working(Tender.objects.filter(never_checked | failed_earlier, law="fz44", source=Tender.EIS))
         .order_by("-last_pulled_at")[:recent]
     )
     for tender in tenders:
@@ -737,11 +746,14 @@ def retry_pending_deadlines(*, limit: int = 10, pause: float = None) -> tuple[in
         pause = gosplan.THROTTLE_SECONDS
     now = timezone.now()
     settings = FilterSettings.load()
-    tenders = Tender.objects.filter(
-        law="fz44", source=Tender.EIS, status=Tender.NEW, review=Tender.UNREVIEWED,
-        collecting_finished_at__lt=now,
-        collecting_finished_at__gte=now - timedelta(days=settings.incoming_ttl_days),
-    ).order_by("-collecting_finished_at")[:limit]
+    from .eis_intake_rules import direct_mode
+    base=Tender.objects.filter(law="fz44",source=Tender.EIS,
+        collecting_finished_at__lt=now,collecting_finished_at__gte=now-timedelta(days=settings.incoming_ttl_days))
+    if direct_mode():
+        base=_secondary_working(base)
+    else:
+        base=base.filter(status=Tender.NEW,review=Tender.UNREVIEWED)
+    tenders=base.order_by("-collecting_finished_at")[:limit]
 
     attempted = succeeded = 0
     for tender in tenders:
@@ -1159,7 +1171,7 @@ def retry_pending_outcomes(*, limit: int = 5) -> tuple[int, int]:
     иначе оставляет цену/снижение как есть, а решение по-прежнему за администратором.
     Идёт мелкими порциями по тому же паттерну, что retry_pending_documents/_risks."""
     attempted = succeeded = 0
-    tenders = Tender.objects.filter(
+    tenders = _secondary_working(Tender.objects.filter(
         Q(outcome_status=Tender.OUTCOME_PENDING, outcome_checked_at__isnull=True)
         | Q(outcome_status=Tender.OUTCOME_PUBLISHED, outcome_checked_at__lt=timezone.now() - CONTRACT_RECHECK)
         # Архивный показанный тендер, который мы не отслеживали (см. purge_stale) —
@@ -1169,7 +1181,7 @@ def retry_pending_outcomes(*, limit: int = 5) -> tuple[int, int]:
             protocol_checked_at__isnull=False, outcome_checked_at__isnull=True)
         | Q(status=Tender.DISMISSED, contract_price__isnull=False, contract_winner_inn="",
             outcome_checked_at__lt=timezone.now() - CONTRACT_RECHECK)
-    ).filter(source=Tender.EIS).order_by("created_at")[:50]
+    ).filter(source=Tender.EIS)).order_by("created_at")[:50]
     for tender in tenders:
         if attempted >= limit:
             break
@@ -1461,7 +1473,7 @@ def retry_pending_protocols(*, limit: int = 6, pause: float = PROTOCOL_PAUSE_SEC
     from .protocols import ProtocolError
 
     now = timezone.now()
-    base = Tender.objects.filter(protocol={}, law="fz44", source=Tender.EIS)
+    base = _secondary_working(Tender.objects.filter(protocol={}, law="fz44", source=Tender.EIS))
     bidding = base.filter(
         Q(protocol_checked_at__isnull=True) | Q(protocol_checked_at__lt=now - PROTOCOL_RECHECK),
         outcome_status=Tender.OUTCOME_PENDING, collecting_finished_at__lt=now,
@@ -1805,6 +1817,14 @@ def pull_tenders_now(user):
     from .eis_intake_rules import direct_mode
     if direct_mode():
         from .models import EisIntakeSettings
+        from .manual_collection import manual_environment,start
+        if manual_environment():
+            try:
+                started=start()
+                return {"ok":True,"started":started,"background":True,"requests_made":0,"records_received":0,"created_count":0,"duration_seconds":0,"error":""}
+            except (ValueError,OSError) as exc:
+                return {"ok":False,"requests_made":0,"records_received":0,"created_count":0,"duration_seconds":0,
+                        "error":str(exc) if isinstance(exc,ValueError) else "Не удалось запустить разовый обход."}
         cfg = EisIntakeSettings.load()
         return {"ok": False, "requests_made": 0, "records_received": 0, "created_count": 0, "duration_seconds": 0,
                 "error": "ЕИС работает автоматически." if cfg.enabled else "Сбор ЕИС выключен — ожидает разрешения."}
@@ -2677,16 +2697,43 @@ def decide_all_document_proposals(user, tender_id, decision, proposal_ids):
     return {'tender_id': tender_id, 'decision': decision, 'changed': len(pending)}
 
 
+def supports_number_lookup(number):
+    """Only the verified direct EIS 44-FZ point lookup is available today."""
+    return len(number) == 19 and number.isascii() and number.isdigit()
+
+
+def tender_number_matches(number):
+    """Exact local identity across lifecycle stages and the compact source index."""
+    from .models import TenderHistory
+    cards = list(Tender.objects.filter(purchase_number=number).only(
+        "pk", "purchase_number", "title", "law", "source", "status", "review",
+    ).order_by("pk"))
+    history = list(TenderHistory.objects.filter(purchase_number=number, tender__isnull=True).only(
+        "pk", "purchase_number", "title", "source", "law", "reason_text", "status",
+    ).order_by("pk"))
+    return cards, history
+
+
+def _existing_number_import(number):
+    cards, history = tender_number_matches(number)
+    if len(cards) > 1:
+        raise ValueError("Найдено несколько карточек с этим номером. Выберите нужную в поиске.")
+    if cards:
+        return {"tender_id": cards[0].pk, "created": False}
+    if history:
+        raise ValueError("Закупка уже есть в истории источников; новая карточка не создана.")
+    return None
+
+
 def import_tender_by_number(user, purchase_number):
-    """Import one 44-FZ purchase through the existing intake mapping; never reset it."""
-    import re
+    """Import one verified purchase through the existing intake mapping; never reset it."""
     _require_tender_admin(user)
     number = str(purchase_number or '').strip()
-    if not re.fullmatch(r'[0-9]{19}', number):
+    if not supports_number_lookup(number):
         raise ValueError('Укажите номер закупки по 44-ФЗ: 19 цифр')
-    existing = Tender.objects.filter(law='fz44', purchase_number=number).first()
+    existing = _existing_number_import(number)
     if existing:
-        return {'tender_id': existing.pk, 'created': False}
+        return existing
     try:
         record = gosplan.fetch_purchase(number)
     except gosplan.GosplanNotFoundError as exc:
@@ -2697,10 +2744,14 @@ def import_tender_by_number(user, purchase_number):
         raise ValueError('Закупка пока не найдена в ЕИС. Попробуйте позже.')
     if str(record.get('purchase_number') or '').strip() != number or not str(record.get('object_info') or '').strip():
         raise ValueError('Источник не вернул полные данные нужной закупки. Тендер не создан.')
-    tender, created = Tender.objects.get_or_create(
-        law='fz44', purchase_number=number,
-        defaults={**_record_to_fields(record, timezone.now(), 'fz44'), 'source': Tender.EIS},
-    )
+    with transaction.atomic():
+        existing = _existing_number_import(number)
+        if existing:
+            return existing
+        tender, created = Tender.objects.get_or_create(
+            law='fz44', purchase_number=number,
+            defaults={**_record_to_fields(record, timezone.now(), 'fz44'), 'source': Tender.EIS},
+        )
     return {'tender_id': tender.pk, 'created': created}
 
 

@@ -4,7 +4,7 @@
 {% block title %}Тендеры{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261127-shared-kanban">
-<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261127-7">
+<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-1">
 <script src="{% static 'tenders/workboards-drag.js' %}?v=2" defer></script>
 {% endblock %}
 
@@ -37,6 +37,16 @@
       <div class="ts-head">
         <h2 class="ts-head__title">{{ selected_board.name }}</h2>
         <div class="wb-actions">
+          <details class="wb-board-settings">
+            <summary class="ts-quiet" aria-label="Настройки доски" title="Настройки доски">⋯</summary>
+            <div class="wb-board-settings-menu">
+              {% if selected_board.pk == default_order_board_id %}
+              <span>✓ По умолчанию для заказов</span>
+              {% else %}
+              <form method="post" action="{% url 'workboard_order_default' selected_board.pk %}">{% csrf_token %}<button type="submit" class="ts-quiet">Назначить по умолчанию</button></form>
+              {% endif %}
+            </div>
+          </details>
           <button type="button" class="ts-quiet" onclick="document.getElementById('wb-new-column').showModal()">+ Колонка</button>
           <button type="button" class="ts-quiet" onclick="document.getElementById('wb-new-task').showModal()">+ Задача</button>
         </div>
@@ -75,8 +85,8 @@
                 <form class="kb-card__dismiss wb-card-delete" method="post" action="{% url 'workboard_card_delete' card.pk %}" onsubmit="return confirm('{% if card.task %}Удалить задачу, её подзадачи, маршруты и историю выполнения?{% else %}Убрать карточку с доски? Сам тендер сохранится.{% endif %}')">
                   {% csrf_token %}<button type="submit" class="hover-action" title="Удалить карточку" aria-label="Удалить карточку">×</button>
                 </form>
-                {% if card.task %}
-                  <a class="kb-card__title wb-card-open" draggable="false" data-workspace-open data-workspace-title="{{ card.task.name }}" href="{% url 'workboard_task_detail' card.pk %}">{{ card.task.name }}</a>
+                {% if card.work_subject %}
+                  <a class="kb-card__title wb-card-open" draggable="false" data-workspace-open data-workspace-title="{{ card.work_subject.name }}" href="{% url 'workboard_task_detail' card.pk %}">{{ card.work_subject.name }}</a>
                   {% if card.progress.total %}<div class="wb-card-progress"><div><span data-progress-count>{{ card.progress.done }} из {{ card.progress.total }} подзадач</span><span data-progress-percent>{{ card.progress.percent }}%</span></div><progress max="100" value="{{ card.progress.percent }}" aria-label="Выполнение подзадач"></progress></div>{% endif %}
                 {% else %}
                   <a class="kb-card__title wb-card-open" draggable="false" data-workspace-open data-workspace-title="Тендер № {{ card.tender.purchase_number }}" href="{% url 'tender_selection:detail' card.tender.pk %}">{{ card.tender.title|default:card.tender.object_info|default:card.tender.purchase_number }}</a>

@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -298,9 +299,7 @@ def _estimate_card(estimate):
         "procurement_status": procurement_status,
         "auction_event": auction_event,
         "badges": badges,
-        # Внесение итога живёт на странице самого тендера (tenders/home.html,
-        # рядом с прогнозом снижения), не на карточке канбана — здесь только
-        # уже накопленный результат в badges выше.
+        # В карточке канбана показываем сохранённый итог. Редактирование — внутри тендера.
         "detail_url": detail_url,
         "dismiss_url": reverse("tender_selection:dismiss_estimate", args=[estimate.pk]),
         # Архивировать «в тихую» просчёт, по которому ещё не внесён итог торгов, —
@@ -489,6 +488,14 @@ def tender_list(request):
             t.title, t.object_info, t.purchase_number, t.customer_inn, t.org.name if t.org else "",
         ]).casefold()]
 
+    # Do not contact an upstream provider during ordinary list searches.
+    number_cards, number_history = [], []
+    external_lookup = False
+    if query and not rows and len(query) <= 40 and query.isascii() and query.isdigit():
+        from .services import tender_number_matches, supports_number_lookup
+        number_cards, number_history = tender_number_matches(query)
+        external_lookup = not number_cards and not number_history and supports_number_lookup(query)
+
     page = Paginator(rows, 100).get_page(request.GET.get("page"))
     from tenders.analysis_presentation import resolve_tender_analysis_statuses
     presentations = resolve_tender_analysis_statuses(page.object_list)
@@ -526,6 +533,10 @@ def tender_list(request):
         "settings": settings,
         "last_run": PullRun.objects.first(),
         "query": query,
+        "number_cards": number_cards,
+        "number_history": number_history,
+        "external_lookup": external_lookup,
+        "manual_sync_ui": os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1",
         "nav_counts": {
             "incoming": sum(
                 not tender.filtered_out and (
@@ -535,6 +546,42 @@ def tender_list(request):
             "board": _board_count(settings),
         },
     })
+
+
+@superuser_required
+@require_POST
+def save_card_estimate(request, pk, estimate_id):
+    from tenders.estimate_actions import persist_tender_estimate
+    from tenders.models import TenderEstimate, TenderSettings
+
+    estimate = get_object_or_404(TenderEstimate, pk=estimate_id, tender_id=pk)
+    if estimate.tender.status == Tender.DISMISSED:
+        return JsonResponse({"error": "Этот тендер в архиве."}, status=400)
+    settings = TenderSettings.objects.get_or_create(pk=1)[0]
+    saved, error, meta = persist_tender_estimate(request.user, request.POST, estimate, settings)
+    if error:
+        return JsonResponse({"error": error}, status=400)
+    return JsonResponse({
+        "pk": saved.pk,
+        "line_ids": list(saved.lines.values_list("pk", flat=True)),
+        "incomplete": meta["incomplete"],
+    })
+
+
+@tender_viewer_required
+@require_POST
+def set_card_estimate_status(request, pk, estimate_id):
+    from tenders.estimate_actions import EstimateActionError, set_tender_estimate_status
+    from tenders.models import TenderEstimate
+
+    get_object_or_404(TenderEstimate, pk=estimate_id, tender_id=pk)
+    try:
+        outcome = set_tender_estimate_status(request.user, estimate_id, request.POST.get("status", ""))
+    except EstimateActionError as exc:
+        return HttpResponse(str(exc), status=400)
+    if request.headers.get("x-requested-with") == "XMLHttpRequest":
+        return JsonResponse({key: outcome[key] for key in ("status", "label", "requires_result")})
+    return redirect("tender_selection:detail", pk=pk)
 
 
 @tender_viewer_required
@@ -785,10 +832,7 @@ def tender_detail(request, pk):
         group["reason"] = group["items"][0].get("structure_reason") if group["items"] else ""
     v2_job_label = {"queued": "Обрабатывается", "running": "Обрабатывается", "preparing_input": "Собираем данные", "routing": "Определяем маршрут", "needs_review": "Нужна проверка", "ready": "Готово", "partial": "Нужна проверка", "failed": "Нужна проверка"}.get(v2_job.status, "") if v2_job else ""
 
-    # Компактная сводка расчёта прямо на странице тендера (см. концепцию: блок
-    # с данными остаётся на каждом пройденном этапе) — цена/прибыль/ROI с учётом
-    # прогноза + кнопка в сам расчёт. Тот же verdict_for, что и на странице
-    # расчёта — одни и те же цифры, не пересчитываем по-своему.
+    # Экономика и сохранённые позиции отображаются внутри карточки тендера.
     calc_verdict = None
     estimate = None
     if estimate_id:
@@ -799,7 +843,7 @@ def tender_detail(request, pk):
         if estimate and not preview:
             calc_verdict = verdict_for(estimate, tender)
 
-    from tenders.product_workspace import estimate_workspace
+    from tenders.product_workspace import estimate_workspace, saved_product_versions
     product_calculation = estimate_workspace(estimate, request.user)
     if product_calculation and (is_archived or calc_verdict and calc_verdict.get("requires_review")):
         product_calculation["editable"] = False
@@ -859,6 +903,11 @@ def tender_detail(request, pk):
         "calculation" if tender.outcome_status == Tender.OUTCOME_DRAFT else
         "bidding" if tender.outcome_status == Tender.OUTCOME_PENDING else "result"
     )
+
+    show_saved_active = product_calculation is not None and (
+        product_finance_totals is None or product_calculation["input_status"]["financial_state"] != "current"
+    )
+    saved_versions = saved_product_versions(tender, estimate, show_active=show_saved_active) if product_calculation else ()
 
     org = Organization.objects.filter(inn=tender.customer_inn).first() if tender.customer_inn else None
     if not analysis_snapshot and tender.law != "fz44" and org is None and tender.customer_inn:
@@ -979,8 +1028,8 @@ def tender_detail(request, pk):
         "region_label": region_name(tender.region) if tender.region else "",
         "fetch_failed": payload is None and tender.law == "fz44",
         "is_fz223": tender.law != "fz44",
-        "pushed_estimate_id": estimate_id,
-        "pipeline_estimate_id": estimate_id,
+        "saved_product_versions": saved_versions,
+        "show_saved_active": show_saved_active,
         "product_editor": editor_state,
         "product_editor_error": editor_error,
         "product_calculation": product_calculation,
@@ -1802,7 +1851,10 @@ def import_by_number(request):
         if as_json:
             return JsonResponse({'error': str(exc)}, status=400)
         messages.error(request, str(exc))
-        return redirect('tender_selection:list')
+        from urllib.parse import urlencode
+        return redirect(reverse('tender_selection:list') + '?' + urlencode({
+            'view': 'list', 'q': request.POST.get('purchase_number', ''),
+        }))
     url = reverse('tender_selection:detail', args=[result['tender_id']])
     if as_json:
         return JsonResponse({**result, 'url': url})

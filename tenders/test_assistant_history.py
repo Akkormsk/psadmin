@@ -8,7 +8,7 @@ from .models import OwnerInteraction
 
 class AssistantHistoryTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user('history-owner')
+        self.user = get_user_model().objects.create_superuser('history-owner', password='test')
         self.client.force_login(self.user)
 
     def test_all_saved_conversations_are_reachable_in_pages_of_thirty(self):

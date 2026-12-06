@@ -119,14 +119,35 @@ def quota_state(cursor,adapter=None):
     return now,max(delay,(blocked-now).total_seconds()) if blocked else delay
 
 def reserve(adapter,kind,*,require_enabled=True,timeout=None):
+    import os
     start=time.monotonic()
+    deadline=os.getenv("PSADMIN_MANUAL_DEADLINE")
+    if deadline:
+        remaining=float(deadline)-time.time()
+        if remaining<=0:
+            raise SafeError("manual collection time limit")
+        timeout=remaining if timeout is None else min(timeout,remaining)
     if kind.startswith("secondary_") and timeout!=0:
         try:
             with point_priority(timeout,adapter.key):
-                return _reserve(adapter,kind,require_enabled,timeout,start)
+                result=_reserve(adapter,kind,require_enabled,timeout,start)
+                return _reserve_shared(adapter,result,timeout,start)
         except DatabaseError as exc:
             raise SafeError("priority quota reservation unavailable") from exc
-    return _reserve(adapter,kind,require_enabled,timeout,start)
+    result=_reserve(adapter,kind,require_enabled,timeout,start)
+    return _reserve_shared(adapter,result,timeout,start)
+
+
+def _reserve_shared(adapter,result,timeout,start):
+    if adapter.key=="eis":
+        from . import intake_shared_budget
+        if intake_shared_budget.path() is not None:
+            remaining=None if timeout is None else max(0,timeout-(time.monotonic()-start))
+            intake_shared_budget.reserve(adapter.policy.limits,remaining)
+            # Actual request start, not time spent in the common queue.
+            result=dt.datetime.now(dt.timezone.utc)
+    return result
+
 
 def _reserve(adapter,kind,require_enabled,timeout,start):
     from .intake_registry import selected
@@ -178,10 +199,16 @@ def block(adapter,retry_after=None,*,diagnostic=None,attempt_at=None):
             info={**diagnostic,"rejected_at":now.isoformat(),"blocked_until":(now+dt.timedelta(seconds=delay)).isoformat(),
                   "local_minute":minute,"local_hour":hour,"adaptive":adaptive,"explicit_retry_after":int(retry_after) if explicit else None}
             _save_source(cursor,"quota_rejections",adapter.key,info)
+    if adapter.key=="eis":
+        from . import intake_shared_budget
+        intake_shared_budget.blocked(delay,recovery=recovery if adaptive and not explicit else None)
 
 def success(adapter,attempt_at):
     if not isinstance(attempt_at,dt.datetime):
         return
+    if adapter.key=="eis":
+        from . import intake_shared_budget
+        intake_shared_budget.accepted(attempt_at)
     with quota_cursor(source=adapter.key) as cursor:
         previous=_controller(cursor).get("quota_recovery",{}).get(adapter.key,{})
         if not previous:
