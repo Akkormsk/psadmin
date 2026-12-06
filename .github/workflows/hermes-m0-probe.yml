@@ -16,31 +16,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Validate script
         run: bash -n scripts/hermes_m0_probe.sh
-      - name: Configure strict TEST SSH
+      - name: Probe official image on disposable GitHub runner (no VDS access)
         env:
-          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
-          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
-        run: |
-          set -eu
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
-          chmod 600 "$HOME/.ssh/id_ed25519"
-          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
-      - name: Run isolated probe (no deploy, no model calls)
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          PROBE_MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
-          PROBE_RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
-          PROBE_DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
-          PROBE_CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
-        run: |
-          set -eu
-          for value in "$PROBE_MEMORY" "$PROBE_RESERVE" "$PROBE_DISK"; do
-            [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]] || exit 2
-          done
-          [[ "$PROBE_CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]] || exit 2
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "HERMES_PROBE_MEMORY_MIB=$PROBE_MEMORY HERMES_PROBE_RESERVE_MIB=$PROBE_RESERVE HERMES_PROBE_DISK_MIB=$PROBE_DISK HERMES_PROBE_CPU_LIMIT=$PROBE_CPU timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
+          HERMES_PROBE_MEMORY_MIB: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
+          HERMES_PROBE_RESERVE_MIB: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
+          HERMES_PROBE_DISK_MIB: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
+          HERMES_PROBE_CPU_LIMIT: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
+        run: timeout --signal=TERM --kill-after=30 480 bash scripts/hermes_m0_probe.sh
