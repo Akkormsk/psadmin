@@ -41,6 +41,16 @@ free_space="$(df -PB1 "$docker_root" | awk 'END {print $4}')"
 [[ "$database_size" =~ ^[0-9]+$ && "$free_space" =~ ^[0-9]+$ ]]
 [ "$free_space" -ge "$((3 * database_size))" ] || { echo 'Insufficient disk space for the fresh release copy.' >&2; exit 2; }
 docker tag "$old_image" "psadmin-web:rollback-$sha"
+python3 - "$private/runtime.env" <<'PY'
+import json,os,subprocess,sys
+container=json.loads(subprocess.check_output(["docker","inspect","psadmin-web-1"]))[0]
+values=container["Config"]["Env"]
+if any("\n" in value or "\r" in value for value in values):
+    raise SystemExit("A running environment value cannot be passed safely.")
+with open(sys.argv[1],"x") as output:
+    os.fchmod(output.fileno(),0o600)
+    output.write("\n".join(values)+"\n")
+PY
 cp -- "$prod_env" "$private/prod.env"
 cp -- "$filters_dir/prod-legacy.json" "$private/prod-legacy.json"
 cp -- "$filters_dir/test-intake.json" "$private/test-intake.json"
@@ -59,7 +69,7 @@ with path.open("w") as output:
 PY
 
 app() {
-    docker run --rm --network psadmin_default --env-file "$new_env" \
+    docker run --rm --network psadmin_default --env-file "$private/runtime.env" \
         -e DB_HOST=db -e DB_PORT=5432 -e DB_NAME="$1" -e DB_MAINTENANCE_NAME=postgres \
         -e TENDER_DISCOVERY_BACKGROUND_ENABLED=0 -e TENDER_AUTOPULL_WEB_ENABLED=0 \
         -e EIS_NETPROBE_ON_START=0 -e MODULBANK_AUTOSYNC_ENABLED=0 \
@@ -81,6 +91,7 @@ rollback() {
     docker compose -f "$prod_compose" up -d --no-deps web caddy || true
     docker start psadmin-discovery-collector-1 >/dev/null 2>&1 || true
 }
+app psadmin python -c 'import os,psycopg; psycopg.connect(host=os.environ["DB_HOST"],port=os.environ["DB_PORT"],dbname=os.environ["DB_NAME"],user=os.environ["DB_USER"],password=os.environ["DB_PASSWORD"]).close()'
 trap rollback ERR
 trap 'rollback; exit 130' INT TERM
 
