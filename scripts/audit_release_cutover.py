@@ -115,7 +115,9 @@ print(json.dumps(dict(
     authorized_sources=cfg.controller.get("authorized_sources", {}),
     faulted_sources=sorted(cfg.controller.get("source_faults", {})),
     providers={name: dict(last_result_at=(state.get("last_result") or {}).get("at"),
-                          last_result_ok=(state.get("last_result") or {}).get("ok"))
+                          waiting=bool((state.get("last_result") or {}).get("waiting")),
+                          result_error=bool((state.get("last_result") or {}).get("error")),
+                          runtime_error=bool(state.get("runtime_error")))
                for name, state in providers.items()},
     queue=list(EisCollectionCell.objects.values("source", "state").annotate(count=Count("id"))),
 )))
