@@ -664,6 +664,9 @@ jobs:
           df -h /
           printf '%s\n' '--- containers ---'
           docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          printf '%s\n' '--- source collector failure ---'
+          docker inspect -f '{{json .State}} restarts={{.RestartCount}}' psadmin-source-collector-1
+          docker logs --tail 100 psadmin-source-collector-1 2>&1 | grep -E 'Traceback|Error|Exception|No space left|Killed|fatal|failed|Missing source|Direct source|Source activation' | tail -30 || true
           printf '%s\n' '--- docker disk ---'
           docker system df
           printf '%s\n' '--- selected directories ---'
