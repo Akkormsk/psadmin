@@ -64,7 +64,7 @@ class InputDependenciesSmokeTests(TestCase):
         from django.urls import reverse
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid read')):
             response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]))
-        self.assertContains(response, 'Сохранённые товары и суммы')
+        self.assertNotContains(response, 'Сохранённые товары и суммы')
         self.assertEqual(response.context['product_calculation']['input_status']['state'], 'stale')
         self.assertFalse(response.context['product_calculation']['editable'])
 

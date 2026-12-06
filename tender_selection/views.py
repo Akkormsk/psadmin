@@ -843,7 +843,7 @@ def tender_detail(request, pk):
         if estimate and not preview:
             calc_verdict = verdict_for(estimate, tender)
 
-    from tenders.product_workspace import estimate_workspace, saved_product_versions
+    from tenders.product_workspace import estimate_workspace
     product_calculation = estimate_workspace(estimate, request.user)
     if product_calculation and (is_archived or calc_verdict and calc_verdict.get("requires_review")):
         product_calculation["editable"] = False
@@ -903,11 +903,6 @@ def tender_detail(request, pk):
         "calculation" if tender.outcome_status == Tender.OUTCOME_DRAFT else
         "bidding" if tender.outcome_status == Tender.OUTCOME_PENDING else "result"
     )
-
-    show_saved_active = product_calculation is not None and (
-        product_finance_totals is None or product_calculation["input_status"]["financial_state"] != "current"
-    )
-    saved_versions = saved_product_versions(tender, estimate, show_active=show_saved_active) if product_calculation else ()
 
     org = Organization.objects.filter(inn=tender.customer_inn).first() if tender.customer_inn else None
     if not analysis_snapshot and tender.law != "fz44" and org is None and tender.customer_inn:
@@ -1031,8 +1026,6 @@ def tender_detail(request, pk):
         "region_label": region_name(tender.region) if tender.region else "",
         "fetch_failed": payload is None and tender.law == "fz44",
         "is_fz223": tender.law != "fz44",
-        "saved_product_versions": saved_versions,
-        "show_saved_active": show_saved_active,
         "product_editor": editor_state,
         "product_editor_error": editor_error,
         "product_calculation": product_calculation,

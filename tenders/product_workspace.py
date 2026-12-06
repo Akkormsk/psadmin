@@ -30,10 +30,3 @@ def estimate_workspace(estimate, user):
         'document_analysis': estimate.document_analysis,
     }
 
-
-def saved_product_versions(tender, active, *, show_active):
-    """Keep historical, unmatched positions readable inside their tender."""
-    estimates = tender.estimates.order_by("-updated_at", "-pk")
-    if active and not show_active:
-        estimates = estimates.exclude(pk=active.pk)
-    return estimates.prefetch_related("lines")

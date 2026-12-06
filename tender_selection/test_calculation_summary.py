@@ -51,21 +51,18 @@ class CalculationSummaryTests(TestCase):
         self.assertEqual(verdict["price_thresholds"]["target_profit"], Decimal("352.94"))
         self.assertEqual(verdict["price_thresholds"]["floor_profit"], Decimal("175.07"))
 
-    def test_tender_page_shows_completed_calculation_summary(self):
+    def test_tender_page_does_not_duplicate_legacy_calculation(self):
         self.client.force_login(self.admin)
 
         response = self.client.get(reverse("tender_selection:detail", args=[self.tender.pk]))
 
-        self.assertContains(response, "Сохранённые товары и суммы")
-        self.assertContains(response, "Старая позиция без связи с товарами")
-        self.assertContains(response, "2\u202f000,00\u00a0₽")
-        self.assertContains(response, "1\u202f000,00\u00a0₽")
-        self.assertContains(response, "1\u202f600,00\u00a0₽")
-        self.assertContains(response, "420,00\u00a0₽")
+        self.assertNotContains(response, "Сохранённые товары и суммы")
+        self.assertEqual(self.estimate.lines.get().name, "Старая позиция без связи с товарами")
+        self.assertEqual(self.estimate.lines.get().material_unit, Decimal("500.00"))
         self.estimate.refresh_from_db()
         self.assertEqual(self.estimate.summary_snapshot["net_profit"], "420.00")
 
-    def test_summary_remains_visible_after_transition_to_bidding(self):
+    def test_saved_calculation_remains_intact_after_transition_to_bidding(self):
         self.tender.outcome_status = Tender.OUTCOME_PENDING
         self.tender.save(update_fields=["outcome_status"])
         self.client.force_login(self.admin)
@@ -73,8 +70,10 @@ class CalculationSummaryTests(TestCase):
         response = self.client.get(reverse("tender_selection:detail", args=[self.tender.pk]))
 
         self.assertContains(response, "Себестоимость")
-        self.assertContains(response, "Старая позиция без связи с товарами")
-        self.assertContains(response, "420,00\u00a0₽")
+        self.assertNotContains(response, "Сохранённые товары и суммы")
+        self.estimate.refresh_from_db()
+        self.assertEqual(self.estimate.lines.get().name, "Старая позиция без связи с товарами")
+        self.assertEqual(self.estimate.summary_snapshot["net_profit"], "420.00")
 
 
 class BiddingTransitionTests(TestCase):
@@ -111,7 +110,7 @@ class BiddingTransitionTests(TestCase):
                                                "rrp_total": "1600.00", "net_profit": "420.00"})
         self.estimate.save(update_fields=["summary_snapshot"])
         response = self.client.get(detail_url)
-        self.assertContains(response, "Сохранённые товары и суммы")
+        self.assertNotContains(response, "Сохранённые товары и суммы")
         self.assertNotContains(response, "На торги →")
 
     def test_completed_calculation_can_move_to_bidding(self):
