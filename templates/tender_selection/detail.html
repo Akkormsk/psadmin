@@ -40,6 +40,7 @@
         {% if is_manual %}<p class="ts-warn">Данные ЕИС не загружены. Карточка создана из ручного расчёта; недостающую информацию и документы можно будет добавить позже.</p>{% endif %}
       </div>
       <div class="panel-actions ts-detail__actions">
+        {% if tender.outcome_status == "won" and request.user.is_superuser %}{% include "tenders/_execution_action.html" %}{% endif %}
         {% if is_archived %}
         <form method="post" action="{% url 'tender_selection:restore' tender.pk %}" data-tender-transition>
           {% csrf_token %}<button type="submit" class="button-secondary">Восстановить</button>
@@ -50,9 +51,7 @@
           {% csrf_token %}<input type="hidden" name="next" value="{{ return_url }}">
           <button type="submit" class="ts-quiet">Скрыть</button>
         </form>
-        {% if tender.outcome_status == "won" and request.user.is_superuser %}
-          {% include "tenders/_execution_action.html" %}
-        {% elif tender.outcome_status == "draft" and calc_verdict %}
+        {% if tender.outcome_status == "draft" and calc_verdict %}
         <form method="post" action="{% url 'tender_selection:set_card_estimate_status' tender.pk estimate.pk %}">
           {% csrf_token %}<input type="hidden" name="status" value="pending">
           <button type="submit" class="ts-work">На торги →</button>
@@ -66,7 +65,8 @@
             <form method="post" action="{% url 'tender_selection:dismiss' tender.pk %}" data-tender-transition>{% csrf_token %}<input type="hidden" name="next" value="{{ return_url }}"><input type="hidden" name="reason" value="other"><button type="submit">Другая причина</button></form>
           </div>
         </details>
-        {% if tender.review == "unreviewed" %}
+        {% if tender.outcome_status == "won" %}
+        {% elif tender.review == "unreviewed" %}
         <form method="post" action="{% url 'tender_selection:review' tender.pk %}" data-tender-transition>
           {% csrf_token %}<input type="hidden" name="review" value="interesting">
           <button type="submit" class="ts-work">В работу →</button>

@@ -6,11 +6,10 @@
 {% block content %}
 <main class="container workboards-page wb-task-page" data-workspace-single-layer>
   <a class="back-link" href="{% url 'workboard_list' %}?board={{ card.board_id }}">← {{ card.board.name }}</a>
-  {% if not request.GET.workspace %}{% include "tender_selection/_nav.html" with active="workboards" %}{% endif %}
   {% for message in messages %}<p class="workboards-messages">{{ message }}</p>{% endfor %}
   <div class="wb-task-inner">
   <section class="wb-task-overview">
-    <div class="wb-task-meta"><small>{{ card.board.name }}</small></div>
+    <div class="wb-task-meta"><small>{{ card.board.name }}</small>{% if card.tender_id %}{% if request.user.is_superuser %}<a class="ts-quiet" href="{% url 'tender_selection:detail' card.tender_id %}" target="_top">Источник: № {{ card.tender.purchase_number }} ↗</a>{% else %}<small>№ {{ card.tender.purchase_number }}</small>{% endif %}{% endif %}</div>
     <form method="post" action="{% url 'workboard_card_move' card.pk %}" class="wb-task-workflow">
       {% csrf_token %}<input type="hidden" name="from_task" value="1">
       <nav class="wb-task-statuses" aria-label="Статусы доски">
@@ -26,7 +25,7 @@
     {% if progress.total %}<div class="wb-card-progress wb-task-progress"><div><span>{{ progress.done }} из {{ progress.total }} подзадач выполнено</span><span>{{ progress.percent }}%</span></div><progress max="100" value="{{ progress.percent }}"></progress></div>{% endif %}
   </section>
   <section class="wb-task-items">
-    <div class="wb-task-section-head"><h2>Подзадачи <small>{{ progress.total }}</small></h2>{% if card.task_id %}<button type="button" class="ts-quiet" onclick="document.getElementById('new-item').showModal()">+ Подзадача</button>{% endif %}</div>
+    <div class="wb-task-section-head"><h2>{% if card.tender_id %}Товары и подзадачи{% else %}Подзадачи{% endif %} <small>{{ progress.total }}</small></h2>{% if card.task_id %}<button type="button" class="ts-quiet" onclick="document.getElementById('new-item').showModal()">+ Подзадача</button>{% endif %}</div>
     {% for row in progress.items %}
     <details class="wb-item{% if row.done %} is-complete{% endif %}" data-wb-detail="item-{{ row.item.pk }}" data-wb-sort="item" data-wb-sort-id="{{ row.item.pk }}" {% if forloop.first %}open{% endif %}>
       <summary><button type="button" class="wb-grip" data-wb-grip="wb-reorder-item-{{ row.item.pk }}" title="Перетащить подзадачу (с клавиатуры: ↑ / ↓)" aria-label="Изменить порядок: подзадачу. Стрелки вверх и вниз с клавиатуры."><svg viewBox="0 0 18 24" aria-hidden="true"><circle cx="6" cy="5" r="1.5"/><circle cx="12" cy="5" r="1.5"/><circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="6" cy="19" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></button><span class="wb-item-dot" aria-label="{% if row.done %}Выполнено{% else %}Не выполнено{% endif %}">{% if row.done %}✓{% endif %}</span><span class="wb-summary-name">{{ row.item.work_name }}</span><small>{% if row.total %}{{ row.done_count }}/{{ row.total }}{% else %}Без маршрута{% endif %}</small></summary>
@@ -36,6 +35,13 @@
 {% if card.task_id %}          <form method="post" action="{% url 'workboard_task_edit' card.pk %}" onsubmit="return confirm('Удалить подзадачу вместе с её маршрутом и отметками?')">{% csrf_token %}<input type="hidden" name="action" value="delete_item"><input type="hidden" name="item_id" value="{{ row.item.pk }}"><button class="wb-icon" title="Удалить подзадачу" aria-label="Удалить подзадачу">×</button></form>{% endif %}
         </div>
 {% if card.task_id %}        <div class="wb-item-description"><p>{{ row.item.description|linebreaksbr }}</p><button type="button" class="wb-icon" onclick="document.getElementById('edit-item-{{ row.item.pk }}').showModal()" title="Редактировать подзадачу" aria-label="Редактировать подзадачу"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div>{% endif %}
+        {% if row.item.quantity != None %}<p class="wb-hint">Количество: {{ row.item.quantity|floatformat:"-2" }} {{ row.item.unit }}</p>{% endif %}
+        {% if row.item.requirements.characteristics or row.item.provenance.execution_snapshot.components %}
+        <details class="disclosure"><summary>Требования и состав</summary>
+          {% for requirement in row.item.requirements.characteristics %}<p>{{ requirement.name }}: {{ requirement.value }}</p>{% endfor %}
+          {% for component in row.item.provenance.execution_snapshot.components %}<p><strong>{{ component.name }}</strong>{% if component.quantity_per_parent %} · {{ component.quantity_per_parent }} {{ component.unit }} на единицу{% endif %}{% if component.description %} — {{ component.description }}{% endif %}</p>{% for requirement in component.requirements.characteristics %}<p>{{ requirement.name }}: {{ requirement.value }}</p>{% endfor %}{% endfor %}
+        </details>
+        {% endif %}
         <h3 class="wb-route-label">Маршрут</h3>
         <div class="wb-route">
         {% for stage in row.steps %}

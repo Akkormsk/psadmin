@@ -91,14 +91,12 @@
           <div class="kb-column__cards">
             {% for card in column.visible_cards %}
               <article class="kb-card" data-board-card data-card-id="{{ card.pk }}" data-move-url="{% url 'workboard_card_move' card.pk %}" draggable="true">
-                <button type="button" class="kb-card__dismiss wb-card-menu-trigger" aria-label="Действия карточки" aria-expanded="false" aria-controls="wb-card-menu" title="Действия карточки" data-card-menu-trigger data-transfer-url="{% url 'workboard_card_transfer' card.pk %}" data-delete-url="{% url 'workboard_card_delete' card.pk %}" data-delete-warning="{% if card.task %}Удалить задачу, её подзадачи, маршруты и историю выполнения?{% elif card.order %}Убрать карточку с доски? Сам заказ сохранится.{% else %}Убрать карточку с доски? Сам тендер сохранится.{% endif %}">⋯</button>
-                {% if card.work_subject %}
+                <button type="button" class="kb-card__dismiss wb-card-menu-trigger" aria-label="Действия карточки" aria-expanded="false" aria-controls="wb-card-menu" title="Действия карточки" data-card-menu-trigger data-transfer-url="{% url 'workboard_card_transfer' card.pk %}" data-delete-url="{% url 'workboard_card_delete' card.pk %}" data-delete-warning="{% if card.task %}Удалить задачу, её подзадачи, маршруты и историю выполнения?{% if card.tender_id %} Исходный тендер сохранится.{% endif %}{% elif card.order %}Убрать карточку с доски? Сам заказ сохранится.{% else %}Убрать карточку с доски? Сам тендер сохранится.{% endif %}">⋯</button>
+                
                   <a class="kb-card__title wb-card-open" draggable="false" data-workspace-open data-workspace-title="{{ card.work_subject.name }}" href="{% url 'workboard_task_detail' card.pk %}">{{ card.work_subject.name }}</a>
                   {% if card.progress.total %}<div class="wb-card-progress"><div><span data-progress-count>{{ card.progress.done }} из {{ card.progress.total }} подзадач</span><span data-progress-percent>{{ card.progress.percent }}%</span></div><progress max="100" value="{{ card.progress.percent }}" aria-label="Выполнение подзадач"></progress></div>{% endif %}
-                {% else %}
-                  <a class="kb-card__title wb-card-open" draggable="false" data-workspace-open data-workspace-title="Тендер № {{ card.tender.purchase_number }}" href="{% url 'tender_selection:detail' card.tender.pk %}">{{ card.tender.title|default:card.tender.object_info|default:card.tender.purchase_number }}</a>
-                  <div class="kb-card__meta">№ {{ card.tender.purchase_number }}</div>
-                {% endif %}
+                
+                  {% if card.tender_id %}<div class="kb-card__meta">№ {{ card.tender.purchase_number }}</div>{% endif %}
               </article>
             {% empty %}<p class="kb-column__empty">Пусто</p>{% endfor %}
           </div>

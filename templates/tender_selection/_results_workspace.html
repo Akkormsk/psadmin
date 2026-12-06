@@ -131,7 +131,6 @@
 </dl>
 {% if tender.outcome_status == "won" and not is_archived and not results.final %}
 <div class="ts-results-head"><a href="#tender-economy" class="ts-quiet">Проверить расходы ↗</a>
-{% include "tenders/_execution_action.html" with execution_action_id="result-execution-board" %}
 </div>
 <details class="disclosure" data-result-complete{% if not results.can_complete %} hidden{% endif %}><summary>Завершить контракт</summary>
 <form method="post" action="{% url 'tender_selection:complete_tender_result' tender.pk %}{% if request.GET.workspace %}?workspace=1{% endif %}" data-tender-transition class="ts-results-close">{% csrf_token %}<label><input type="checkbox" name="confirmed" value="1" required> Подтверждаю завершение контракта и окончательные расходы.</label><button type="submit" class="button-success">Зафиксировать факт и архивировать</button></form></details>

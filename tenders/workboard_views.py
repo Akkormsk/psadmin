@@ -139,7 +139,8 @@ def workboard_tender_add(request, tender_id):
     if not request.user.is_superuser:
         raise PermissionDenied
     tender = get_object_or_404(Tender, pk=tender_id, outcome_status=Tender.OUTCOME_WON)
-    board = get_object_or_404(visible_boards(request.user), pk=request.POST.get("board_id"))
+    board_id = request.POST.get("board_id")
+    board = get_object_or_404(visible_boards(request.user), pk=board_id) if board_id else _order_destination(request.user)
     try:
         card = create_tender_card(board, tender)
         messages.success(request, "Тендер передан в исполнение.")
@@ -164,7 +165,7 @@ def workboard_card_move(request, card_id):
     else:
         if json_response:
             return JsonResponse({"ok": True})
-    if request.POST.get("from_task") == "1" and card.task_id:
+    if request.POST.get("from_task") == "1" and card.work_subject:
         return redirect("workboard_task_detail", card_id=card.pk)
     return _board_redirect(board)
 
@@ -191,7 +192,7 @@ def workboard_card_transfer(request, card_id):
 
 @login_required
 def workboard_task_detail(request, card_id):
-    card = get_object_or_404(WorkBoardCard.objects.filter(Q(task__isnull=False) | Q(order__isnull=False)).select_related("task", "order", "board", "column"), pk=card_id)
+    card = get_object_or_404(WorkBoardCard.objects.filter(Q(task__isnull=False) | Q(order__isnull=False)).select_related("task", "order", "board", "column", "tender"), pk=card_id)
     _board_for_user(request.user, card.board_id)
     columns = list(card.board.columns.order_by("position", "pk"))
     current_index = next(i for i, column in enumerate(columns) if column.pk == card.column_id)

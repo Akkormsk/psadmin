@@ -1087,8 +1087,7 @@ class WorkBoardCard(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(task__isnull=False, tender__isnull=True, order__isnull=True)
-                    | models.Q(task__isnull=True, tender__isnull=False, order__isnull=True)
+                    models.Q(task__isnull=False, order__isnull=True)
                     | models.Q(task__isnull=True, tender__isnull=True, order__isnull=False)
                 ),
                 name="workboard_card_exactly_one_subject",
@@ -1109,9 +1108,9 @@ class WorkBoardCard(models.Model):
         return column["kind"]
 
     def _validate_subject(self, using):
-        if sum(bool(subject) for subject in (self.task_id, self.tender_id, self.order_id)) != 1:
-            raise ValidationError("Карточка должна относиться к одной задаче, тендеру или заказу.")
-        if self.tender_id:
+        if bool(self.task_id) == bool(self.order_id) or (self.tender_id and not self.task_id):
+            raise ValidationError("Карточка должна содержать задачу исполнения или заказ. Тендер — только источник.")
+        if self.tender_id and self._state.adding:
             from tender_selection.models import Tender
 
             if not Tender.objects.using(using).filter(
@@ -1137,8 +1136,7 @@ class WorkBoardCard(models.Model):
         return super().save(*args, **kwargs)
 
     def __str__(self):
-        subject = self.task if self.task_id else self.tender
-        return str(subject)
+        return str(self.work_subject)
 
 
 class TenderCommercialItem(models.Model):

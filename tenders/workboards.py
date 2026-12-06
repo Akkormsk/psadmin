@@ -71,13 +71,19 @@ def create_task_card(board, *, name, description=""):
 
 @transaction.atomic
 def create_tender_card(board, tender):
-    # Serialize attempts even when different destination boards are selected.
+    from django.apps import apps
+    from .tender_execution_snapshot_v1 import create_execution_task
+
+    # Serialize attempts across all boards; the origin remains unique.
     tender = type(tender).objects.select_for_update().get(pk=tender.pk)
+    if tender.outcome_status != tender.OUTCOME_WON:
+        raise ValidationError("Передать в исполнение можно только выигранный тендер.")
     if WorkBoardCard.objects.filter(tender=tender).exists():
         raise ValidationError("Тендер уже передан в исполнение.")
     queue = WorkBoardColumn.objects.select_for_update().get(board=board, kind=WorkBoardColumn.Kind.QUEUE)
+    task = create_execution_task(apps, tender._state.db or "default", tender)
     return WorkBoardCard.objects.create(
-        board=board, column=queue, tender=tender, position=_next_card_position(queue),
+        board=board, column=queue, task=task, tender=tender, position=_next_card_position(queue),
     )
 
 
@@ -493,7 +499,7 @@ def create_task_from_plan(board, actor, payload):
 
 @transaction.atomic
 def delete_card(card, actor):
-    """Explicit deletion of a whole Task; removing Tender only detaches it."""
+    """Delete execution tasks and their own history, never the source tender."""
     from django.core.exceptions import PermissionDenied
     from django.db.models.deletion import ProtectedError
 

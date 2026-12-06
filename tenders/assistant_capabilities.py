@@ -153,7 +153,7 @@ def assistant_add_tender_card(user, payload):
         tender = Tender.objects.get(pk=payload["tender_id"], outcome_status=Tender.OUTCOME_WON)
         return create_tender_card(_board_for_user(user, payload["board_id"]), tender)
     card = _run_workboard(execute)
-    return {"card_id": card.pk, "tender_id": card.tender_id, "board_id": card.board_id}
+    return {"card_id": card.pk, "task_id": card.task_id, "tender_id": card.tender_id, "board_id": card.board_id}
 
 
 def assistant_move_card(user, payload):
@@ -222,7 +222,7 @@ register_tool(AssistantTool(
     False, True, False, assistant_create_task, source="tenders.workboards.create_task_card",
 ))
 register_tool(AssistantTool(
-    "workboard.tender_add", "Передать выигранный тендер на доску", "Создаёт одну карточку исполнения выигранного тендера.",
+    "workboard.tender_add", "Передать выигранный тендер на доску", "Создаёт одну самостоятельную задачу исполнения выигранного тендера с копией сохранённых товаров и маршрутов.",
     {"board_id": {"type": "integer", "required": True, "reference": {"model": "tenders.WorkBoard", "label": "name"}}, "tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}},
     False, True, True, assistant_add_tender_card, source="tenders.workboards.create_tender_card",
 ))
