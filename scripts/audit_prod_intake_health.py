@@ -21,3 +21,5 @@ for a in adapters():
     h=TenderHistory.objects.filter(source=a.key,eis_observed_at__isnull=False)
     emit("INDEX",{"source":a.key,**h.aggregate(total=Count("pk"),last=Max("eis_observed_at"),observed_5m=Count("pk",filter=Q(eis_observed_at__gte=now-timedelta(minutes=5))),observed_30m=Count("pk",filter=Q(eis_observed_at__gte=now-timedelta(minutes=30))),admitted=Count("pk",filter=Q(filter_snapshot__intake__admitted=True)),admitted_30m=Count("pk",filter=Q(eis_observed_at__gte=now-timedelta(minutes=30),filter_snapshot__intake__admitted=True)))})
     emit("CARDS",{"source":a.key,"created_30m":Tender.objects.filter(source=a.key,created_at__gte=now-timedelta(minutes=30)).count(),"incoming":Tender.objects.filter(source=a.key,status=Tender.NEW,review=Tender.UNREVIEWED).count()})
+
+# One-off read-only PROD audit, no application deployment.
