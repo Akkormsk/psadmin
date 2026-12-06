@@ -377,6 +377,9 @@ jobs:
             tenders.test_workboards \
             tenders.test_task_routes \
             tenders.test_assistant_board_access \
+            tenders.test_assistant_admin_gate \
+            tenders.test_assistant_sharing \
+            tenders.test_assistant_history \
             tenders.test_workboard_capabilities \
             core.test_navigation \
             tender_selection.test_import_number \

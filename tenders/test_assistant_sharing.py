@@ -13,8 +13,8 @@ from .models import KnowledgeRecord, OwnerFeedbackEvent, OwnerInteraction, Tende
 
 class AssistantSharingTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user("share-owner", password="password")
-        self.other = get_user_model().objects.create_user("share-other", password="password")
+        self.user = get_user_model().objects.create_superuser("share-owner", password="password")
+        self.other = get_user_model().objects.create_superuser("share-other", password="password")
         self.conversation = create_conversation(self.user)
         add_assistant_message(self.conversation, "Пример ответа", "tool_result", {})
         add_debug_event(self.conversation, "example.stage", event_output={"ok": True})
