@@ -19,6 +19,7 @@ prod_env="$HOME/psadmin/deploy/vds/.env"
 new_env="$stage/deploy/vds/.env"
 private="$(mktemp -d "$HOME/psadmin-release-private/release-XXXXXXXX")"
 release_id="${private##*/release-}"
+release_id="${release_id,,}"
 candidate="psadmin_next_$release_id"
 previous="psadmin_previous_$release_id"
 switched=0
