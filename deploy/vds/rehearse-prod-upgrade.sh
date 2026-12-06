@@ -22,11 +22,12 @@ app_image="$(docker inspect -f '{{.Image}}' psadmin-test-test-web-1)"
 db_image="$(docker inspect -f '{{.Image}}' "$prod_db")"
 live_db_cap="$(docker inspect -f '{{.HostConfig.Memory}}' psadmin-test-test-db-1)"
 live_app_cap="$(docker inspect -f '{{.HostConfig.Memory}}' psadmin-test-test-web-1)"
-[ "$live_db_cap" -gt 0 ] && [ "$live_app_cap" -gt 0 ]
 available_memory="$(awk '/^MemAvailable:/ {printf "%.0f", $2*1024}' /proc/meminfo)"
 # This copy has no web server or users. Its two containers get at most half
 # of currently available memory and each stays below the normal TEST cap.
 budget="$((available_memory / 2))"
+if [ "$live_db_cap" -eq 0 ]; then live_db_cap="$budget"; fi
+if [ "$live_app_cap" -eq 0 ]; then live_app_cap="$budget"; fi
 db_limit="$((budget / 2 < live_db_cap ? budget / 2 : live_db_cap))"
 app_limit="$((budget - db_limit < live_app_cap ? budget - db_limit : live_app_cap))"
 [[ "$db_limit" -gt 0 && "$app_limit" -gt 0 ]]
