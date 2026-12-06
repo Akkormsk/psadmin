@@ -7,7 +7,7 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory, incoming, rehearsal, cutover, prepare_filters, stage, activate, clear_failed, sources, secondary, secondary_once]
+        options: [discovery, inventory, incoming, rehearsal, cutover, prepare_filters, stage, activate, clear_failed, sources, secondary, secondary_once, sync_index_clear_incoming]
       stage_sha:
         description: "Exact deployed TEST revision to build for PROD without switching"
         type: string
@@ -33,7 +33,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage' && inputs.audit_scope != 'activate' && inputs.audit_scope != 'clear_failed' && inputs.audit_scope != 'sources' && inputs.audit_scope != 'secondary' && inputs.audit_scope != 'secondary_once'
+    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage' && inputs.audit_scope != 'activate' && inputs.audit_scope != 'clear_failed' && inputs.audit_scope != 'sources' && inputs.audit_scope != 'secondary' && inputs.audit_scope != 'secondary_once' && inputs.audit_scope != 'sync_index_clear_incoming'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -310,3 +310,27 @@ jobs:
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
             'set -eu; flock -n /tmp/autopull.lock /home/deploy/psadmin-prod-release/2525ffa9a4e29d72c927d131ffd9f69cb32f46ce/deploy/vds/run.sh autopull_tick --secondary-only > /home/deploy/psadmin-release-private/secondary-once.log 2>&1; echo "PROD secondary cycle completed"'
+
+  sync_index_clear_incoming:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'sync_index_clear_incoming'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: psadmin-production-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve TEST index and remove only old PROD incoming cards
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          tar -cf - scripts/sync_test_index_and_clear_incoming.py scripts/export_test_search_index.py scripts/import_test_search_index.py scripts/remove_old_incoming.py |
+            ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; python3 \"\$d/scripts/sync_test_index_and_clear_incoming.py\""
