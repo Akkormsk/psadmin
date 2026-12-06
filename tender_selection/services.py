@@ -1805,6 +1805,14 @@ def pull_tenders_now(user):
     from .eis_intake_rules import direct_mode
     if direct_mode():
         from .models import EisIntakeSettings
+        from .manual_collection import manual_environment,start
+        if manual_environment():
+            try:
+                started=start()
+                return {"ok":True,"started":started,"background":True,"requests_made":0,"records_received":0,"created_count":0,"duration_seconds":0,"error":""}
+            except (ValueError,OSError) as exc:
+                return {"ok":False,"requests_made":0,"records_received":0,"created_count":0,"duration_seconds":0,
+                        "error":str(exc) if isinstance(exc,ValueError) else "Не удалось запустить разовый обход."}
         cfg = EisIntakeSettings.load()
         return {"ok": False, "requests_made": 0, "records_received": 0, "created_count": 0, "duration_seconds": 0,
                 "error": "ЕИС работает автоматически." if cfg.enabled else "Сбор ЕИС выключен — ожидает разрешения."}

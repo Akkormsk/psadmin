@@ -38,7 +38,7 @@ def fault(adapter,error):
         cfg.controller={**cfg.controller,"source_faults":{**cfg.controller.get("source_faults",{}),adapter.key:error}}
         cfg.save(update_fields=["controller"])
 
-def run(watch=True):
+def run(watch=True, *, manual_at=None, manual_deadline=None):
     if connection.vendor!="postgresql":
         raise SafeError("controller requires PostgreSQL")
     with connection.cursor() as c:
@@ -50,6 +50,11 @@ def run(watch=True):
     adaptives={a.key:Adaptive(ceiling,a.policy) for a in providers}
     global_resources=Adaptive(ceiling,Policy())
     futures={};contexts={};planned={};replayed={};errors={};outcomes={};pruned_hour=None
+    manual=manual_at is not None
+    attempted=set()
+    initial=EisIntakeSettings.load()
+    frozen=(initial.scope,initial.rules)
+    reason=""
     try:
         now=timezone.now()
         EisCollectionCell.objects.filter(state="running").update(state="retry",retry_at=now)
@@ -72,6 +77,8 @@ def run(watch=True):
                         EisCollectionCell.objects.filter(pk=cell.pk).update(state="retry",retry_at=timezone.now()+timedelta(seconds=a.policy.poll_interval),error=type(exc).__name__)
                         errors[a.key]=type(exc).__name__
                         result={"error":type(exc).__name__,"elapsed":0}
+                    if manual and not result.get("waiting"):
+                        attempted.add(cell.pk)
                     outcomes[a.key]={"at":timezone.now().isoformat(),"error":str(result.get("error") or "")[:160],
                                      "waiting":bool(result.get("waiting"))}
                     adaptives[a.key].adjust(result,1+sum(1 for x,_ in futures.values() if x.key==a.key),resources())
@@ -79,6 +86,12 @@ def run(watch=True):
                         fault(a,result.get("error","access rejected"))
                 cfg=EisIntakeSettings.load()
                 now=timezone.now();scope={**scope_defaults(),**cfg.scope}
+                if manual and (not cfg.enabled or (cfg.scope,cfg.rules)!=frozen or now>=manual_deadline):
+                    reason="Настройки изменены или достигнут предел времени обхода"
+                    if futures:
+                        wait(list(futures),timeout=1,return_when=FIRST_COMPLETED)
+                        continue
+                    break
                 rule=LocalFilter({**default_rules(),**cfg.rules})
                 if cfg.enabled and cfg.started_at is None:
                     cfg.started_at=now;cfg.save(update_fields=["started_at"])
@@ -92,7 +105,10 @@ def run(watch=True):
                         continue
                     try:
                         if key not in contexts:contexts[key]=a.prepare(cfg,now)
-                        planned[key]=a.plan(cfg,scope,now,contexts[key],planned.get(key))
+                        if manual:
+                            planned[key]=a.manual_plan(cfg,scope,manual_at,contexts[key],planned.get(key))
+                        else:
+                            planned[key]=a.plan(cfg,scope,now,contexts[key],planned.get(key))
                         replay_key=(rule.version,json.dumps({s.name:scope.get(s.name) for s in a.settings()},sort_keys=True))
                         if replayed.get(key)!=replay_key:
                             replay(rule,scope,source=key);replayed[key]=replay_key
@@ -110,7 +126,8 @@ def run(watch=True):
                         count=sum(1 for x,_ in futures.values() if x.key==a.key)
                         if len(futures)>=ceiling or not adaptives[a.key].allowed(count,db_slots=database_capacity()) or not available(a,now):continue
                         try:
-                            cell=a.next_task(scope,now,contexts[a.key])
+                            cell=(a.manual_next(scope,now,contexts[a.key],planned[key],attempted)
+                                  if manual else a.next_task(scope,now,contexts[a.key]))
                             if cell is None:continue
                             a.claim(cell)
                             cell.state="running";cell.save(update_fields=["state","stats"])
@@ -126,7 +143,31 @@ def run(watch=True):
                     EisRequestReceipt.objects.filter(source=a.key,at__lt=now-timedelta(seconds=keep)).delete()
                 interval=min(a.policy.poll_interval for a in providers)
                 if futures:wait(list(futures),timeout=interval,return_when=FIRST_COMPLETED)
+                elif manual:
+                    # A manual pass never adds a later interval or retries a failed
+                    # cell endlessly. Poll an already accepted provider UID at
+                    # its actual due time; wait for quota/resources only while
+                    # the fixed plan has work which can still be attempted.
+                    remaining=[]
+                    for a in enabled:
+                        cells=a.manual_cells(scope,contexts[a.key],planned[a.key])
+                        remaining.append(cells.filter(state__in=("pending","retry")).exclude(pk__in=attempted))
+                    if not any(q.exists() for q in remaining):
+                        break
+                    time.sleep(min(interval,max(0,(manual_deadline-now).total_seconds())))
                 elif not watch:return
                 else:time.sleep(interval)
+        if manual:
+            counts={"done":0,"incomplete":0}
+            for a in providers:
+                if not selected(scope,a.key):
+                    continue
+                if a.key not in planned:
+                    counts["incomplete"]+=1
+                    continue
+                cells=a.manual_cells(scope,contexts[a.key],planned[a.key])
+                counts["done"]+=cells.filter(state="done").count()
+                counts["incomplete"]+=cells.exclude(state__in=("done","split")).count()
+            return {**counts,"reason":reason or ("Не все участки завершены" if counts["incomplete"] else "")}
     finally:
         with connection.cursor() as c:c.execute("SELECT pg_advisory_unlock(hashtext(%s))",["psadmin-eis-intake"])

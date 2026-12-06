@@ -85,6 +85,12 @@ def source_card(adapter,config,scope,now):
     else:
         state="Ожидание задач"
         tone="neutral"
+    from .manual_collection import manual_environment,running
+    if manual_environment() and not running() and selected(scope,key):
+        manual=controller.get("manual_run",{})
+        state="Последний обход завершён" if manual.get("state")=="done" else "Обход остановлен" if manual else "Ожидает нажатия «Обновить»"
+        tone="warning" if manual.get("state") in ("partial","running") else "neutral"
+        detail=manual.get("reason","") if manual.get("state")!="running" else "Предыдущий обход прерван."
     return {"key":key,"label":adapter.label,"state":state,"tone":tone,"detail":detail,"heartbeat":heartbeat,
             "last_result_at":last_result_at,"description":adapter.status_description(scope),"metrics":metrics,
             "progress":{"label":"Задачи сбора","done":states.get("done",0),"total":sum(states.values()),"details":f'Ожидают: {states.get("pending",0)} · В работе: {states.get("running",0)} · Повтор: {states.get("retry",0)} · Ошибки: {states.get("blocked",0)}'},

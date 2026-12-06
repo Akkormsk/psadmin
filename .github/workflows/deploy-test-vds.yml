@@ -345,6 +345,7 @@ jobs:
             tender_selection.test_calculation_summary \
             tender_selection.test_discovery_cursor_migration \
             tender_selection.test_background_collection_gate \
+            tender_selection.test_bounded_manual_collection \
             tender_selection.test_product_workspace \
             tenders.test_product_financials \
             tenders.test_tender_economy \

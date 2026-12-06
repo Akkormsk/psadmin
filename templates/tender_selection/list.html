@@ -25,7 +25,7 @@
         <form method="post" action="{% url 'tender_selection:pull' %}" id="ts-pull-form" data-manual-sync>
           {% csrf_token %}
           {# Enable only when the shared controller supports a bounded manual run. #}
-          <button type="submit" class="ts-sync-button" disabled title="Разовый запуск по глубине обхода из настроек ещё не подключён" aria-label="Обновить — разовый запуск ещё не подключён"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg><span>Обновить</span></button>
+          <button type="submit" class="ts-sync-button" title="Один обход по текущим настройкам" aria-label="Обновить"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg><span>Обновить</span></button>
         </form>
         {% endif %}
         <a class="ts-refresh__settings" href="{% url 'tender_selection:settings' %}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.6 1.8 1 2.6-.7 2 3.5-1.9 1.9v2.1l1.9 1.9-2 3.5-2.6-.7-1.8 1L14 21h-4l-.7-2.6-1.8-1-2.6.7-2-3.5 1.9-1.9v-2.1L2.9 9.7l2-3.5 2.6.7 1.8-1L10 3Z"/><circle cx="12" cy="12" r="3"/></svg><span>Настройки</span></a>
