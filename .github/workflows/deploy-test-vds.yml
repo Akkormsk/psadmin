@@ -24,13 +24,7 @@ on:
         type: boolean
 
       cleanup_vds_build_cache:
-        description: "Remove only unused Docker build cache on VDS; skips deployment"
-        required: false
-        default: false
-        type: boolean
-
-      cleanup_vds_copies:
-        description: "Keep one verified PROD release dump and one daily dump; remove redundant TEST and release copies"
+        description: "Remove redundant copies and unused Docker images/cache; skips deployment"
         required: false
         default: false
         type: boolean
@@ -807,7 +801,7 @@ jobs:
           REMOTE
 
   cleanup_vds_build_cache:
-    if: github.event_name == 'workflow_dispatch' && !inputs.assistant_request && inputs.cleanup_vds_build_cache
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -833,7 +827,7 @@ jobs:
             "$SSH_USER@$SSH_HOST" 'docker builder prune --all --force'
 
   cleanup_vds_copies:
-    if: github.event_name == 'workflow_dispatch' && inputs.cleanup_vds_copies
+    if: github.event_name == 'workflow_dispatch' && inputs.cleanup_vds_build_cache
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
