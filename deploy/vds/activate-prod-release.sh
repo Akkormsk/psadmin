@@ -106,6 +106,7 @@ docker exec -i psadmin-db-1 pg_restore -U psadmin -d "$candidate" \
     --exit-on-error --no-owner --no-acl < "$private/prod.dump"
 
 app psadmin python /app/scripts/verify_release_financial_data.py snapshot /proof/baseline.json
+app "$candidate" python /app/scripts/verify_release_financial_data.py compare /proof/baseline.json
 app "$candidate" python manage.py migrate --noinput
 app "$candidate" python manage.py migrate --check
 app "$candidate" python /proof/apply_filters.py /proof/test-intake.json
