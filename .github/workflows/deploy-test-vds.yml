@@ -665,6 +665,7 @@ jobs:
           printf '%s\n' '--- containers ---'
           docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
           printf '%s\n' '--- source collector failure ---'
+          docker exec -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports -c 'import json,os; from tender_selection.models import EisIntakeSettings; from tender_selection.manual_collection import manual_environment; from tender_selection.eis_intake_rules import source_network_enabled; from tender_selection.intake_shared_budget import ready; c=EisIntakeSettings.objects.get(pk=1); print("TEST_MANUAL",json.dumps({"sha":open("/app/.release-sha").read().strip(),"button":os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1","manual_environment":manual_environment(),"network":source_network_enabled(),"budget":ready(),"activation":bool(c.controller.get("activation_verified")),"sources":c.scope.get("sources"),"authorized":c.controller.get("authorized_sources",{}),"faults":c.controller.get("source_faults",{})}))'
           docker inspect -f '{{json .State}} restarts={{.RestartCount}}' psadmin-source-collector-1
           docker inspect -f 'command={{json .Config.Cmd}} restart={{json .HostConfig.RestartPolicy}}' psadmin-source-collector-1
           docker events --since 15m --until "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --filter container=psadmin-source-collector-1 --format '{{.Time}} {{.Action}} {{json .Actor.Attributes}}' | grep -E ' (die|oom|restart|kill) ' | tail -20 || true
