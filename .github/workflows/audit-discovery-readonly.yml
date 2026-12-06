@@ -59,6 +59,7 @@ jobs:
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
               "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' $container python manage.py shell --no-imports" < "$audit_script" > "inventory-results/$container.json"
           done
+          if [ "$AUDIT_SCOPE" = incoming ]; then cat inventory-results/*.json; fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-readonly-inventory
