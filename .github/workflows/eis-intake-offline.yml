@@ -1,0 +1,75 @@
+name: EIS intake offline acceptance
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths:
+      - 'tender_selection/eis_intake*.py'
+      - 'tender_selection/intake_*.py'
+      - 'tender_selection/intake_adapters/**'
+      - 'tender_selection/eat_api.py'
+      - 'tender_selection/models.py'
+      - 'tender_selection/migrations/0054*'
+      - 'templates/tender_selection/*eis*html'
+      - 'tender_selection/test_eis_intake_rules.py'
+      - '.github/workflows/eis-intake-offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: sqlite
+      EIS_DIRECT_INTAKE: "0"
+      GOSPLAN_API_DISABLED: "1"
+      EAT_PULL_ENABLED: "0"
+      TENDER_AUTOPULL_ENABLED: "0"
+      TENDER_AUTOPULL_WEB_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py check
+      - run: python manage.py makemigrations tender_selection --check --dry-run
+      - run: python manage.py test tender_selection.test_eis_intake_rules tender_selection.test_eat_integration --noinput -v 2
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin_ci
+          POSTGRES_USER: psadmin_ci
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U psadmin_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin_ci
+      DB_USER: psadmin_ci
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      EIS_DIRECT_INTAKE: "0"
+      GOSPLAN_API_DISABLED: "1"
+      EAT_PULL_ENABLED: "0"
+      TENDER_AUTOPULL_ENABLED: "0"
+      TENDER_AUTOPULL_WEB_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py test tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.PointPriorityTests tender_selection.test_eis_intake_rules.IndexRepairTests tender_selection.test_eis_intake_rules.RepairQueueTests tender_selection.test_eis_intake_rules.ProviderQuotaIsolationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tender_selection.test_eis_intake_rules.UniversalAdapterTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests --noinput -v 2

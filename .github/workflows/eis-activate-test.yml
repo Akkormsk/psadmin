@@ -1,0 +1,93 @@
+name: EIS TEST authorized activation
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eis-activate-test.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-start-test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Require successful deployment of the reviewed TEST release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run watch 47336876164 --repo "$GITHUB_REPOSITORY" --exit-status --interval 5
+          gh run view 47336876164 --repo "$GITHUB_REPOSITORY" --json headSha,conclusion --jq 'select(.headSha == "ade93deeddb7d901c4945fd206591c922574d186" and .conclusion == "success") | .headSha' | grep -Fx ade93deeddb7d901c4945fd206591c922574d186
+      - name: Explicit owner-authorized TEST activation and read-only verification
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /home/deploy/psadmin-test/deploy/vds
+          test "$(sed -n 's/^sha=//p' ../../.twin-version)" = ade93deeddb7d901c4945fd206591c922574d186
+          cid="$(docker compose -f compose.test.yml ps -q test-discovery-collector)"
+          test -n "$cid"
+          test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' "$cid")" = "true false"
+          if [ "$(docker inspect -f '{{.State.Running}}' psadmin-eis-coverage-test 2>/dev/null || true)" = true ]; then
+            echo "Unexpected diagnostic collector still running"; exit 1
+          fi
+          docker compose -f compose.test.yml exec -T test-web python - <<'PY'
+          import os,json
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from django.db import connection
+          from django.core.management import call_command
+          from django.utils import timezone
+          from tender_selection.models import EisIntakeSettings
+          from tender_selection.eis_intake_controller import database_capacity
+          from tender_selection.eis_intake_rules import default_scope, default_rules
+          assert os.getenv("EIS_DIRECT_INTAKE")=="1"
+          assert os.getenv("GOSPLAN_API_DISABLED")=="1"
+          assert os.getenv("TENDER_AUTOPULL_ENABLED")=="0"
+          assert os.getenv("EIS_TOKEN","").strip()
+          assert connection.vendor=="postgresql"
+          assert database_capacity()>0
+          cfg=EisIntakeSettings.load()
+          print("SCOPE",json.dumps({**default_scope(),**cfg.scope},ensure_ascii=False))
+          rules={**default_rules(),**cfg.rules}
+          print("WORD_FIELDS_NONEMPTY",json.dumps({k:bool(rules[k].strip()) for k in ("title_plus","title_minus","items_plus","items_minus")}))
+          if not cfg.enabled:
+              cfg.controller={**cfg.controller,"activation_verified":True,"activation_authorized_at":timezone.now().isoformat(),"shared_prod_token_risk_accepted":True,"activation_release":"ade93deeddb7d901c4945fd206591c922574d186"}
+              cfg.save(update_fields=["controller"])
+              call_command("collect_eis","--enable")
+          cfg.refresh_from_db()
+          assert cfg.enabled
+          print("ACTIVATED",cfg.enabled)
+          PY
+          docker compose -f compose.test.yml exec -T test-web python - <<'PY'
+          import os,json,time
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from django.db.models import Count
+          from tender_selection.models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
+          for _ in range(6):
+              cfg=EisIntakeSettings.load()
+              states=dict(EisCollectionCell.objects.values("state").annotate(n=Count("id")).values_list("state","n"))
+              receipts=dict(EisRequestReceipt.objects.values("kind").annotate(n=Count("id")).values_list("kind","n"))
+              print("STATUS",json.dumps({"enabled":cfg.enabled,"started_at":cfg.started_at,"states":states,"receipts":receipts,"indexed":TenderHistory.objects.filter(eis_observed_at__isnull=False).count(),"controller":{k:cfg.controller.get(k) for k in ("message","in_flight","parallelism","rss_mb","updated_at")},"recent_errors":list(EisCollectionCell.objects.exclude(error="").values_list("error",flat=True).distinct()[:8])},default=str,ensure_ascii=False),flush=True)
+              if not cfg.enabled or (states.get("done",0)>0 and receipts.get("primary_soap",0)>0):
+                  break
+              time.sleep(5)
+          PY
+          docker compose -f compose.test.yml ps test-discovery-collector test-web
+          docker compose -f compose.test.yml logs --tail 15 test-discovery-collector
+          REMOTE

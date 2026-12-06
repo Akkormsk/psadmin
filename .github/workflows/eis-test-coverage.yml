@@ -1,0 +1,85 @@
+name: EIS TEST coverage
+on:
+  push:
+    branches: [feature/tender-intake]
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [start, status, stop]
+        default: status
+jobs:
+  coverage:
+    if: github.ref == 'refs/heads/feature/tender-intake' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[start-eis-coverage]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: eis-test-coverage-control
+      cancel-in-progress: false
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      ACTION: ${{ github.event_name == 'push' && 'start' || inputs.action || 'status' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline checks
+        run: |
+          python3 -m py_compile scripts/eis_coverage_collector.py
+          python3 scripts/test_probe_eis_manifest.py
+          python3 scripts/test_eis_coverage_collector.py
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Control isolated TEST container
+        env:
+          EIS_TOKEN: ${{ secrets.EIS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_cmd=(ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST")
+          if [ "$ACTION" = status ]; then
+            "${ssh_cmd[@]}" 'docker inspect -f "{{.State.Status}} {{.State.StartedAt}}" psadmin-eis-coverage-test; docker stats --no-stream psadmin-eis-coverage-test; docker logs --tail 3 psadmin-eis-coverage-test 2>&1; docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'
+            exit
+          fi
+          if [ "$ACTION" = stop ]; then
+            "${ssh_cmd[@]}" 'docker stop psadmin-eis-coverage-test'
+            exit
+          fi
+          [ "$ACTION" = start ]
+          [ -n "$EIS_TOKEN" ]
+          existing=$("${ssh_cmd[@]}" 'docker inspect -f "{{.State.Status}}" psadmin-eis-coverage-test 2>/dev/null || true')
+          if [ "$existing" = running ]; then
+            "${ssh_cmd[@]}" 'docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'
+            exit
+          fi
+          tar -C scripts -cf - probe_eis_manifest.py eis_coverage_collector.py | \
+            "${ssh_cmd[@]}" 'umask 077; root=/home/deploy/eis-coverage-test; mkdir -p "$root/code" "$root/state"; chmod 700 "$root" "$root/code" "$root/state"; tar -xf - -C "$root/code"'
+          printf '%s' "$EIS_TOKEN" | "${ssh_cmd[@]}" 'set -euo pipefail
+            root=/home/deploy/eis-coverage-test
+            umask 077
+            if docker inspect psadmin-eis-coverage-test >/dev/null 2>&1; then docker rm -f psadmin-eis-coverage-test >/dev/null; fi
+            { printf "EIS_TOKEN="; cat; printf "\n"; } > "$root/token.env"
+            cd /home/deploy/psadmin-test/deploy/vds
+            app=$(docker compose -f compose.test.yml ps -q test-web)
+            test -n "$app"
+            image=$(docker inspect -f "{{.Image}}" "$app")
+            if [ ! -s "$root/state/config.json" ] || [ ! -s "$root/state/catalog.json" ]; then
+              docker run --rm --memory 768m --cpus 1.5 --pids-limit 96 \
+                --env-file "$root/token.env" -e EIS_TEST_COLLECTOR=1 \
+                -v "$root/code:/collector:ro" -v "$root/state:/state" \
+                --entrypoint python "$image" -u /collector/eis_coverage_collector.py prepare --state /state
+            fi
+            docker run -d --name psadmin-eis-coverage-test --restart unless-stopped \
+              --memory 768m --cpus 1.5 --pids-limit 96 \
+              --log-opt max-size=10m --log-opt max-file=3 \
+              --env-file "$root/token.env" -e EIS_TEST_COLLECTOR=1 \
+              -v "$root/code:/collector:ro" -v "$root/state:/state" \
+              --entrypoint python "$image" -u /collector/eis_coverage_collector.py run --state /state
+            sleep 65
+            test "$(docker inspect -f "{{.State.Status}}" psadmin-eis-coverage-test)" = running
+            docker exec psadmin-eis-coverage-test python /collector/eis_coverage_collector.py status --state /state'

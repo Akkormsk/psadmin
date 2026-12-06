@@ -1,0 +1,47 @@
+name: EIS TEST memory audit
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eis-memory-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-memory-audit]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Read collector process and cgroup memory only
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-discovery-collector python -' <<'PY'
+          from pathlib import Path
+          import json
+          def read(path):
+              try: return Path(path).read_text()
+              except OSError: return None
+          for name in ("memory.current","memory.max","memory.stat","memory.events","memory.pressure"):
+              value=read("/sys/fs/cgroup/"+name)
+              if value is not None: print("CGROUP",name,value.replace("\n","; "))
+          for p in Path("/proc").iterdir():
+              if not p.name.isdigit(): continue
+              status=read(p/"status")
+              if not status: continue
+              selected=[l for l in status.splitlines() if l.startswith(("Name:","Pid:","Threads:","VmRSS:","VmHWM:","RssAnon:","RssFile:","RssShmem:","VmData:","VmSwap:"))]
+              print("PROCESS",p.name,"; ".join(selected))
+              if p.name=="1":
+                  print("SMAPS", (read(p/"smaps_rollup") or "").replace("\n","; "))
+                  print("FD_COUNT",len(list((p/"fd").iterdir())))
+          PY

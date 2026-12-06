@@ -95,6 +95,24 @@ on:
         default: false
         type: boolean
 
+      inspect_eis_capacity:
+        description: "Bounded read-only EIS archive size and request-rate probe on TEST"
+        required: false
+        default: false
+        type: boolean
+
+      inspect_eis_full_week:
+        description: "Read-only full seven-day 44-FZ EIS scan with one-minute checkpoint; no deployment or AI"
+        required: false
+        default: false
+        type: boolean
+
+      eis_probe_mode:
+        description: "EIS pilot: manifest:06:2026-12-01:day:44:PRIZ:epNotificationEF2020 (or replace day with compare or UTC hour). Requires inspect_eis_capacity."
+        required: false
+        default: "size"
+        type: string
+
       inspect_national_regime:
         description: "Read saved national-regime and document coverage without AI or source requests"
         required: false
@@ -145,6 +163,95 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  eis_manifest:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/tender-intake' && inputs.inspect_eis_capacity && startsWith(inputs.eis_probe_mode, 'manifest:') && inputs.inspect_tender_number == '' && !inputs.inspect_eis_full_week && inputs.refresh_estimates == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      PILOT: ${{ inputs.eis_probe_mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run offline SOAP regression tests before contacting EIS
+        run: python3 scripts/test_probe_eis_manifest.py
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+      - name: Configure EIS token on TEST only
+        env:
+          EIS_TOKEN: ${{ secrets.EIS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EIS_TOKEN" ]; then
+            echo "::error::EIS_TOKEN secret is missing"
+            exit 1
+          fi
+          {
+            printf '%s\n' "import json,os,subprocess,sys; from pathlib import Path; token=sys.stdin.read(); assert token and '\n' not in token and '\r' not in token; p=Path('/home/deploy/psadmin-test.env'); assert p.is_file(); lines=[line for line in p.read_text().splitlines() if not line.startswith('EIS_TOKEN=')]; lines.append('EIS_TOKEN='+json.dumps(token)); tmp=p.with_suffix('.eis-tmp'); fd=os.open(str(tmp),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); os.write(fd,('\n'.join(lines)+'\n').encode()); os.close(fd); os.replace(tmp,p); os.chmod(p,0o600); compose=['docker','compose','-f','/home/deploy/psadmin-test/deploy/vds/compose.test.yml']; subprocess.run(compose+['up','-d','--no-deps','--force-recreate','test-web'],check=True,stdin=subprocess.DEVNULL); check='import hmac,os,sys; assert hmac.compare_digest(os.environ[sys.argv[1]], sys.stdin.read())'; subprocess.run(compose+['exec','-T','test-web','python','-c',check,'EIS_TOKEN'],input=token,text=True,check=True); print('EIS TEST token configured and verified (redacted)')"
+            printf '%s' "$EIS_TOKEN"
+          } | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" 'python3 -c "import sys; exec(sys.stdin.readline())"'
+      - name: Read-only EIS manifest diagnostic
+        run: |
+          set -euo pipefail
+          [[ "$PILOT" =~ ^manifest:[0-9]{2}:[0-9]{4}-[0-9]{2}-[0-9]{2}:(day|compare|[0-9]{1,2}):(44|223):[a-zA-Z0-9]+:[a-zA-Z0-9_]+$ ]]
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -u - '$PILOT'" \
+            < scripts/probe_eis_manifest.py | tee "$RUNNER_TEMP/eis-manifest.jsonl"
+      - name: Save diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eis-manifest-${{ github.run_id }}
+          path: ${{ runner.temp }}/eis-manifest.jsonl
+          if-no-files-found: ignore
+
+  eis_full_week:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_eis_full_week && !startsWith(inputs.eis_probe_mode, 'manifest:') && github.ref == 'refs/heads/feature/tender-intake'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      SSH_USER: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+      - name: Read all selected EIS archives from TEST
+        run: |
+          set -euo pipefail
+          inspection_code="$(base64 -w 0 scripts/scan_eis_44_week.py)"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null \
+            | tee "$RUNNER_TEMP/eis-full-week.jsonl"
+      - name: Save scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eis-full-week-${{ github.run_id }}
+          path: ${{ runner.temp }}/eis-full-week.jsonl
+          if-no-files-found: ignore
+
   deploy:
     if: github.ref == 'refs/heads/test-server' && !inputs.assistant_request && !inputs.inspect_vds_resources && !inputs.cleanup_vds_build_cache && !inputs.inspect_tender_number && !inputs.refresh_estimates
     runs-on: ubuntu-22.04
@@ -588,6 +695,8 @@ jobs:
       SSH_USER: deploy
       INSPECT_NUMBER: ${{ inputs.inspect_tender_number }}
       INSPECT_EIS: ${{ inputs.inspect_eis }}
+      INSPECT_EIS_CAPACITY: ${{ inputs.inspect_eis_capacity }}
+      EIS_PROBE_MODE: ${{ inputs.eis_probe_mode }}
       INSPECT_NATIONAL_REGIME: ${{ inputs.inspect_national_regime }}
       SOURCE_DUPLICATE_REPAIR: ${{ inputs.source_duplicate_repair }}
       BINDING_PROBE_BUDGET_RUB: ${{ inputs.binding_probe_budget_rub }}
@@ -613,12 +722,14 @@ jobs:
           [[ -z "$BINDING_PROBE_BUDGET_RUB" || "$BINDING_PROBE_BUDGET_RUB" =~ ^[0-9]+([.][0-9]+)?$ ]]
           [[ -z "$SOURCE_DUPLICATE_REPAIR" || "$SOURCE_DUPLICATE_REPAIR" = preview || "$SOURCE_DUPLICATE_REPAIR" = apply ]]
           [[ -z "$STOP_INTERRUPTED_JOB_ID" || "$STOP_INTERRUPTED_JOB_ID" =~ ^[0-9]+$ ]]
+          [[ "$EIS_PROBE_MODE" = config || "$EIS_PROBE_MODE" = nsi || "$EIS_PROBE_MODE" = nsi_223 || "$EIS_PROBE_MODE" = nsi_details || "$EIS_PROBE_MODE" = schema || "$EIS_PROBE_MODE" = size || "$EIS_PROBE_MODE" = rate || "$EIS_PROBE_MODE" = burst || "$EIS_PROBE_MODE" = parallel ]]
           if [ -n "$STOP_INTERRUPTED_JOB_ID" ]; then
             [[ "$INSPECT_EIS" != true && "$INSPECT_NATIONAL_REGIME" != true && -z "$SOURCE_DUPLICATE_REPAIR" && -z "$BINDING_PROBE_BUDGET_RUB" ]]
           fi
           inspection_script=scripts/inspect_tender_analysis.py
           if [ "${{ inputs.inspect_route_replay && '1' || '0' }}" = 1 ]; then inspection_script=scripts/export_route_replay_readonly.py; fi
           if [ "$INSPECT_EIS" = true ]; then inspection_script=scripts/check_eis_notification.py; fi
+          if [ "$INSPECT_EIS_CAPACITY" = true ]; then inspection_script=scripts/probe_eis_capacity.py; fi
           if [ "$INSPECT_NATIONAL_REGIME" = true ]; then inspection_script=scripts/inspect_national_regime.py; fi
           if [ -n "$SOURCE_DUPLICATE_REPAIR" ]; then inspection_script=scripts/reconcile_tender_duplicates.py; fi
           if [ -n "$STOP_INTERRUPTED_JOB_ID" ]; then inspection_script=scripts/stop_interrupted_intake.py; fi
@@ -630,7 +741,7 @@ jobs:
           original_document="$(printf '%s' "$INSPECT_ORIGINAL_DOCUMENT" | base64 -w 0)"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T -e INSPECT_TENDER_NUMBER=$INSPECT_NUMBER -e INSPECT_ORIGINAL_DOCUMENT_B64=$original_document -e ROUTE_AUDIT_CODE=$route_audit_code -e BINDING_PROBE_BUDGET_RUB=$BINDING_PROBE_BUDGET_RUB -e SOURCE_DUPLICATE_REPAIR=$SOURCE_DUPLICATE_REPAIR -e STOP_INTERRUPTED_JOB_ID=$STOP_INTERRUPTED_JOB_ID -e STOP_RUN_ID=${{ github.run_id }} test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null
+            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T -e INSPECT_TENDER_NUMBER=$INSPECT_NUMBER -e INSPECT_ORIGINAL_DOCUMENT_B64=$original_document -e ROUTE_AUDIT_CODE=$route_audit_code -e BINDING_PROBE_BUDGET_RUB=$BINDING_PROBE_BUDGET_RUB -e SOURCE_DUPLICATE_REPAIR=$SOURCE_DUPLICATE_REPAIR -e STOP_INTERRUPTED_JOB_ID=$STOP_INTERRUPTED_JOB_ID -e STOP_RUN_ID=${{ github.run_id }} -e EIS_PROBE_MODE=$EIS_PROBE_MODE test-web python -u -c 'import base64; exec(base64.b64decode(\"$inspection_code\"))'" </dev/null
 
   inspect_vds_resources:
     if: github.event_name == 'workflow_dispatch' && !inputs.assistant_request && inputs.inspect_vds_resources

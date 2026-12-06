@@ -1,0 +1,58 @@
+name: EIS TEST XML field diagnosis
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eis-xml-field-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-xml-audit]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Diagnose missing fields by document type and inspect exact XML samples
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -' <<'PY'
+          import os,json
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from tender_selection.models import TenderHistory
+          from tender_selection.eis_source import records_for
+          def emit(k,v): print(k,json.dumps(v,default=str,ensure_ascii=False),flush=True)
+          rows=TenderHistory.objects.filter(eis_observed_at__isnull=False,purchase_type="epNotificationEZT2020").order_by("-eis_observed_at")
+          samples=list(rows[:3])
+          for row in samples:
+              try:
+                  records=records_for(row.purchase_number)
+                  record=max((r for r in records if r["doc_type"]=="epNotificationEZT2020"),key=lambda r:str(r["published_at"]))
+                  source=record["source"]
+                  emit("SAMPLE",{"number":row.purchase_number,"common":source.get("commonInfo"),"print_form_fields":source.get("printFormFieldsInfo"),"print_form":source.get("printFormInfo"),"notification_keys":list(source.get("notificationInfo",{}))})
+                  def walk(n,path=""):
+                      if isinstance(n,dict):
+                          for k,v in n.items():
+                              p=path+"/"+k
+                              if isinstance(v,str):
+                                  if any(t in k.lower() for t in ("title","name","object","collect","deadline","directdt","enddt","caption","subject")) and not any(t in p.lower() for t in ("responsible","customer","contact","attachment","characteristic","supplier","etp","organization","restrictions","requirements","preferenses","delivery")):
+                                      emit("FIELD",{"path":p,"value":v[:500]})
+                              else: walk(v,p)
+                      elif isinstance(n,list):
+                          for v in n: walk(v,path)
+                  walk(source)
+              except Exception as e:
+                  emit("SAMPLE_ERROR",{"type":type(e).__name__,"message":str(e)[:180]})
+          PY

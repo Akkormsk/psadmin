@@ -1,0 +1,84 @@
+name: EIS TEST live status audit
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eis-live-status.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-status]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Read current TEST queue, index, quotas and resources
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /home/deploy/psadmin-test/deploy/vds
+          docker compose -f compose.test.yml exec -T test-web python - <<'PY'
+          import os,json
+          from datetime import timedelta
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from django.db.models import Count,Min,Max,Q
+          from django.db.models.functions import TruncDate,TruncHour
+          from django.utils import timezone
+          from tender_selection.models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
+          from tender_selection.eis_intake_controller import eligible_hour
+          def emit(key,data): print(key,json.dumps(data,default=str,ensure_ascii=False),flush=True)
+          now=timezone.now()
+          cfg=EisIntakeSettings.load()
+          cells=EisCollectionCell.objects.all()
+          idx=TenderHistory.objects.filter(eis_observed_at__isnull=False)
+          emit("CONFIG",{"now":now,"enabled":cfg.enabled,"started_at":cfg.started_at,"scope":cfg.scope,"words_nonempty":{k:bool(cfg.rules.get(k)) for k in ("title_plus","title_minus","items_plus","items_minus")},"controller":{k:cfg.controller.get(k) for k in ("message","in_flight","parallelism","rss_mb","updated_at","directory_source","directory_error")},"eligible_hour":eligible_hour(now)})
+          emit("CELLS",list(cells.values("period","state").annotate(n=Count("id")).order_by("period","state")))
+          emit("WINDOWS",list(cells.values("window_start","period").annotate(total=Count("id"),done=Count("id",filter=Q(state="done")),retry=Count("id",filter=Q(state="retry")),blocked=Count("id",filter=Q(state="blocked"))).order_by("-window_start")[:50]))
+          emit("ERRORS",list(cells.exclude(error="").values("error","state").annotate(n=Count("id")).order_by("-n")[:30]))
+          emit("RECENT_ERRORS",list(cells.exclude(error="").order_by("-retry_at").values("region","document_type","window_start","error","attempts","retry_at")[:8]))
+          from statistics import median
+          recent=list(cells.filter(state="done",finished_at__gte=now-timedelta(minutes=10)).order_by("-finished_at").values("stats","finished_at","period","region","document_type")[:500])
+          stats=[row["stats"] for row in recent]
+          emit("RECENT_PERFORMANCE",{"cells":len(recent),"requests":sum(v.get("requests",0) for v in stats),"archives":sum(v.get("archives",0) for v in stats),"notices":sum(v.get("notices",0) for v in stats),"median_seconds":median([v.get("elapsed",0) for v in stats]) if stats else None,"mean_seconds":sum(v.get("elapsed",0) for v in stats)/len(stats) if stats else None,"archive_memory_samples":sum(v.get("archive_memory_samples",0) for v in stats),"released_mb":sum(v.get("archive_rss_released_mb",0) for v in stats),"examples":[{k:v.get(k) for k in ("elapsed","requests","archives","notices","archive_rss_before_mb","archive_rss_after_mb")} for v in stats[:12]]})
+          scope_types=cfg.scope.get("methods",[])
+          selected=cells.filter(document_type__in=scope_types)
+          emit("SELECTED_CELLS",list(selected.values("state").annotate(n=Count("id"))))
+          emit("SELECTED_INDEX_QUALITY",list(idx.filter(purchase_type__in=scope_types).values("purchase_type").annotate(total=Count("pk"),no_title=Count("pk",filter=Q(title="")),no_items=Count("pk",filter=Q(eis_index__item_names=[])),no_deadline=Count("pk",filter=Q(collecting_finished_at__isnull=True)))))
+          emit("REPAIR",{"queued":selected.filter(error="index parser repair").count(),"version":cfg.controller.get("index_repair_version"),"scheduled":cfg.controller.get("index_repair_cells")})
+          emit("THROUGHPUT",list(cells.filter(finished_at__isnull=False).annotate(h=TruncHour("finished_at")).values("h").annotate(n=Count("id")).order_by("h")))
+          emit("RECEIPTS_HOUR",list(EisRequestReceipt.objects.filter(at__gt=now-timedelta(hours=1),at__lte=now).values("kind").annotate(n=Count("id"))))
+          emit("RECEIPTS_MINUTE",list(EisRequestReceipt.objects.filter(at__gt=now-timedelta(minutes=1),at__lte=now).values("kind").annotate(n=Count("id"))))
+          emit("QUOTA_BLOCKS",list(EisRequestReceipt.objects.filter(kind="quota_block",at__gt=now).values_list("at",flat=True)))
+          emit("INDEX",{"total":idx.count(),"admitted":idx.filter(filter_snapshot__intake__admitted=True).count(),"rejected":idx.filter(tender__isnull=True,filtered_out=True).count(),"item_names_retained":idx.filter(eis_index__has_key="item_names").count(),"first_last":idx.aggregate(first=Min("eis_observed_at"),last=Max("eis_observed_at"))})
+          emit("INDEX_REASONS",list(idx.values("reason_code").annotate(n=Count("id")).order_by("-n")[:15]))
+          emit("INDEX_DAYS",list(idx.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(n=Count("id")).order_by("day")))
+          emit("PUBLISHED_DAYS",list(idx.annotate(day=TruncDate("published_at")).values("day").annotate(n=Count("id")).order_by("day")))
+          emit("INDEX_QUALITY",{"missing_deadline":idx.filter(collecting_finished_at__isnull=True).count(),"missing_title":idx.filter(title="").count(),"missing_price":idx.filter(max_price__isnull=True).count(),"empty_items":idx.filter(eis_index__item_names=[]).count()})
+          PY
+          docker compose -f compose.test.yml ps test-discovery-collector test-web
+          docker compose -f compose.test.yml logs --tail 35 test-discovery-collector
+          docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}'
+          grep -E 'MemTotal|MemAvailable|SwapFree' /proc/meminfo
+          cat /proc/loadavg
+          df -h /home/deploy
+          REMOTE
+
+# Read-only snapshot after adaptive concurrency deployment.
+
+# Fresh status following the monitor rollout.
+
+# Check fallback and live collection after release.

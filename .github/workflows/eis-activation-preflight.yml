@@ -1,0 +1,54 @@
+name: EIS read-only activation preflight
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eis-activation-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-preflight]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Audit token consumers and resource headroom without EIS calls
+        run: |
+          set -euo pipefail
+          git grep -nE 'individualPerson_token|EIS_TOKEN|getDocsIP' -- '*.py' ':!scripts/*' ':!*test*' || true
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'python3 -' <<'PY'
+          import subprocess,json
+          from pathlib import Path
+          def run(*args):
+              return subprocess.check_output(args,text=True).strip()
+          ids=run("docker","ps","-q").splitlines()
+          containers=json.loads(run("docker","inspect",*ids))
+          groups={}
+          for c in containers:
+              label=c["Config"].get("Labels") or {}
+              project=label.get("com.docker.compose.project","")
+              service=label.get("com.docker.compose.service","")
+              name=c["Name"].lstrip("/")
+              token=next((v.partition("=")[2].strip() for v in c["Config"].get("Env",[]) if v.startswith("EIS_TOKEN=")),"")
+              if token:
+                  groups.setdefault(token,[]).append((project,service,name))
+              if project in ("psadmin","psadmin-test") or "eis" in name:
+                  print("CONTAINER",json.dumps({"project":project,"service":service,"name":name,"memory_limit":c["HostConfig"]["Memory"],"running":c["State"]["Running"],"oom":c["State"].get("OOMKilled")}))
+          test=[k for k,v in groups.items() if any(p=="psadmin-test" for p,s,n in v)]
+          prod=[k for k,v in groups.items() if any(p=="psadmin" for p,s,n in v)]
+          print("TOKEN_AUDIT",json.dumps({"test_token_count":len(test),"prod_token_count":len(prod),"shared_with_prod":bool(set(test)&set(prod)),"other_running_consumers":[n for k,v in groups.items() if k in test for p,s,n in v if p!="psadmin-test"]}))
+          print("HOST",json.dumps({"memory":{l.split(":")[0]:l.split(":")[1].strip() for l in Path("/proc/meminfo").read_text().splitlines() if l.startswith(("MemTotal:","MemAvailable:","SwapFree:"))},"load":Path("/proc/loadavg").read_text().strip()}))
+          print("DISK",run("df","-h","/home/deploy"))
+          print("STATS",run("docker","stats","--no-stream","--format","{{.Name}} {{.CPUPerc}} {{.MemUsage}}"))
+          PY

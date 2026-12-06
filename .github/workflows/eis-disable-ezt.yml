@@ -1,0 +1,68 @@
+name: EIS TEST exclude article 93 and audit index
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eis-disable-ezt.yml']
+concurrency:
+  group: psadmin-test-vds-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eis-disable-ezt]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Remove EZT from TEST scope and inspect saved notices
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml exec -T test-web python -' <<'PY'
+          import os,json,re
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from django.db import transaction
+          from django.db.models import Count
+          from tender_selection.models import TenderHistory,EisIntakeSettings,EisCollectionCell
+          from tender_selection.eis_intake_rules import default_scope
+          def emit(k,v): print(k,json.dumps(v,default=str,ensure_ascii=False),flush=True)
+          typ="epNotificationEZT2020"
+          with transaction.atomic():
+              cfg=EisIntakeSettings.objects.select_for_update().get(pk=1)
+              scope={**default_scope(),**cfg.scope}
+              before=scope["methods"]
+              scope["methods"]=[m for m in before if m!=typ]
+              assert scope["methods"] and cfg.enabled
+              cfg.scope=scope
+              cfg.save(update_fields=["scope"])
+              emit("SCOPE",{"before":before,"after":scope["methods"],"enabled":cfg.enabled})
+          rows=TenderHistory.objects.filter(eis_observed_at__isnull=False,purchase_type=typ)
+          terms=re.compile(r"полиграф|типограф|буклет|брошюр|листовк|флаер|плакат|сувенир|блокнот|ежедневник|ручк[аи]|карандаш|канцеляр|футболк|толстовк|бейсболк|кепк|шоппер|термос|кружк|брелок|шарф|папк|бланк|календар|наклейк|стикер|нанесени|логотип|печатн|печат[ьи]|подарочн|пакет.*бумаж|блок.*бумаг",re.I)
+          total=known=matches=0
+          examples=[]
+          for row in rows.only("purchase_number","title","eis_index","max_price","published_at").iterator(chunk_size=200):
+              total+=1
+              names=row.eis_index.get("item_names",[])
+              if not row.title and not names: continue
+              known+=1
+              hit=[x for x in [row.title,*names] if terms.search(x or "")]
+              if hit:
+                  matches+=1
+                  if len(examples)<30:
+                      examples.append({"number":row.purchase_number,"title":row.title,"matching_items":list(dict.fromkeys(hit))[:8],"price":row.max_price,"published":row.published_at})
+          emit("INDEX_AUDIT",{"total":total,"searchable":known,"missing":total-known,"matches":matches,"examples":examples})
+          emit("EZT_CELLS",list(EisCollectionCell.objects.filter(document_type=typ).values("state").annotate(n=Count("id"))))
+          PY

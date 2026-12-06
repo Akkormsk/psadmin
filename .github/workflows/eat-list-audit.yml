@@ -1,0 +1,115 @@
+name: EAT TEST list comparison
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/eat-list-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[eat-list-audit]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Compare official list endpoints read-only
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /home/deploy/psadmin-test/deploy/vds
+          docker compose -f compose.test.yml exec -T test-web python - <<'PY'
+          import os,json,io,zipfile
+          from urllib.request import urlopen,Request
+          from xml.etree import ElementTree as ET
+          from datetime import datetime,timedelta,timezone
+          from concurrent.futures import ThreadPoolExecutor
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from tender_selection import eat_api as e
+          def emit(k,v): print(k,json.dumps(v,default=str,ensure_ascii=False),flush=True)
+          def local(s): return s.rsplit("}",1)[-1]
+          emit("CONFIG",{"token":bool(os.getenv("EAT_API_TOKEN")),"system":bool(os.getenv("EAT_EXT_SYSTEM")),"pull_enabled":os.getenv("EAT_PULL_ENABLED")=="1"})
+          schema_fields={}
+          try:
+              with urlopen(Request("https://agregatoreat.ru/integration/ecom/reference/eat-objects",headers={"User-Agent":"PSADMIN"}),timeout=25) as resp: raw=resp.read()
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  schemas=[ET.fromstring(z.read(n)) for n in z.namelist() if n.lower().endswith(".xsd")]
+              types={n.get("name"):n for root in schemas for n in root if local(n.tag) in ("complexType","element") and n.get("name")}
+              def fields(node,seen=None):
+                  seen=set(seen or ())
+                  out=[]
+                  for n in node.iter():
+                      if n is node: continue
+                      if local(n.tag)=="element":out.append({k:n.get(k) for k in ("name","ref","type","minOccurs","maxOccurs") if n.get(k) is not None})
+                      if local(n.tag)=="extension":
+                          b=n.get("base","").split(":")[-1]
+                          if b in types and b not in seen:out.extend(fields(types[b],seen|{b}))
+                  return out
+              for name in ("requestOrderList","requestOrderListLite","requestOrdersListLitePublished","requestOrderNotification"):
+                  if name in types:
+                      node=types[name]; type_=node.get("type","").split(":")[-1]
+                      schema_fields[name]=fields(types.get(type_,node))
+              emit("SCHEMA",schema_fields)
+          except Exception as exc:emit("SCHEMA_ERROR",type(exc).__name__)
+          now=datetime.now(timezone.utc)
+          from collections import Counter
+          def audit_full():
+              try:
+                  result=e.request("requestOrderList")
+                  orders=e._orders(result)
+                  counts=Counter()
+                  states=Counter()
+                  spec_fields=Counter()
+                  examples=[]
+                  for row in orders:
+                      children={local(c.tag):c for c in row}
+                      specs=children.get("specifications")
+                      items=[x for x in specs.iter() if local(x.tag)=="item"] if specs is not None else []
+                      cats=[x for x in row if local(x.tag)=="catalogCategoryRef"]
+                      names=[e._value(x,"shortName") or e._value(x,"fullName") for x in items]
+                      counts["rows"]+=1
+                      counts["title"]+=bool(e._value(row,"regName"))
+                      counts["price"]+=bool(e._value(row,"contractSum"))
+                      counts["deadline"]+=bool(e._value(row,"expireTime"))
+                      counts["region"]+=bool(e._value(row,"deliveryRegion"))
+                      counts["with_categories"]+=bool(cats)
+                      counts["with_specs"]+=bool(items)
+                      counts["with_names"]+=any(names)
+                      counts["items"]+=len(items)
+                      counts["named_items"]+=sum(bool(x) for x in names)
+                      states[e._value(row,"state") or "(empty)"]+=1
+                      for x in items:
+                          spec_fields.update(local(c.tag) for c in x)
+                      if len(examples)<3 and items:
+                          examples.append({"specs":[{local(c.tag): (c.text or "").strip()[:140] for c in item if local(c.tag) in ("shortName","fullName","code","sequenceNumber")} for item in items[:2]],
+                              "category_fields":[[local(c.tag) for c in x] for x in cats[:2]],"region":e._value(row,"deliveryRegion")[:100]})
+                  emit("FULL_COVERAGE",dict(counts))
+                  emit("STATES",dict(states))
+                  emit("SPEC_FIELDS",dict(spec_fields))
+                  emit("EXAMPLES",examples)
+              except Exception as exc:emit("FULL_ERROR",str(exc) if isinstance(exc,e.EatError) else type(exc).__name__)
+          def audit_published():
+              try:
+                  result=e.request("requestOrdersListLitePublished",dates=(now-timedelta(days=1),now))
+                  orders=e._orders(result)
+                  emit("PUBLISHED",{"rows":len(orders),"fields":sorted({local(c.tag) for n in orders for c in n})})
+              except Exception as exc:emit("PUBLISHED_ERROR",str(exc) if isinstance(exc,e.EatError) else type(exc).__name__)
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              a=pool.submit(audit_full)
+              b=pool.submit(audit_published)
+              a.result();b.result()
+          PY
+          REMOTE

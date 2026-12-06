@@ -1,0 +1,70 @@
+name: Universal intake TEST live audit
+on:
+  push:
+    branches: [feature/tender-intake]
+    paths: ['.github/workflows/intake-live-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: contains(github.event.head_commit.message, '[intake-status]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Read installed controller, source gates and local progress
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /home/deploy/psadmin-test/deploy/vds
+          docker compose -f compose.test.yml exec -T test-web python - <<'PY'
+          import os,json
+          from datetime import timedelta
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings")
+          import django
+          django.setup()
+          from django.db.models import Count,Max,Q
+          from django.db.migrations.recorder import MigrationRecorder
+          from django.utils import timezone
+          from tender_selection.models import EisIntakeSettings,EisCollectionCell,EisRequestReceipt,TenderHistory
+          from tender_selection.intake_registry import adapters
+          from tender_selection.eis_intake_rules import default_scope
+          from tender_selection.intake_monitor import source_cards
+          def emit(key,data):print(key,json.dumps(data,default=str,ensure_ascii=False),flush=True)
+          now=timezone.now()
+          cfg=EisIntakeSettings.load()
+          scope={**default_scope(),**cfg.scope}
+          emit("INSTALL",{"migration_0054":MigrationRecorder.Migration.objects.filter(app="tender_selection",name="0054_intake_source_queue").exists(),"adapters":[a.key for a in adapters()],"now":now})
+          emit("GATES",{"enabled":cfg.enabled,"sources":scope["sources"],"authorized":{a.key:a.authorized(cfg.controller) for a in adapters()},"legacy_eat_pull_enabled":os.getenv("EAT_PULL_ENABLED")=="1","faults":cfg.controller.get("source_faults",{}),"methods":scope.get("methods"),"started_at":cfg.started_at})
+          emit("PROVIDERS",cfg.controller.get("providers",{}))
+          emit("QUOTA_REJECTIONS",cfg.controller.get("quota_rejections",{}))
+          emit("QUOTA_RECOVERY",cfg.controller.get("quota_recovery",{}))
+          emit("MONITOR",source_cards(cfg,scope,now))
+          emit("QUEUE",list(EisCollectionCell.objects.values("source","state").annotate(n=Count("pk"))))
+          emit("RECENT",list(EisCollectionCell.objects.filter(finished_at__gte=now-timedelta(minutes=5),state="done").values("source").annotate(n=Count("pk"),last=Max("finished_at"))))
+          emit("LAST_SUCCESS",list(EisCollectionCell.objects.filter(state="done").values("source").annotate(last=Max("finished_at"))))
+          emit("RECEIPTS",list(EisRequestReceipt.objects.filter(at__gt=now-timedelta(minutes=1),at__lte=now).values("source","kind").annotate(n=Count("pk"))))
+          from tender_selection.intake_runtime import resources,database_capacity
+          from tender_selection.intake_quota import available
+          emit("DIAGNOSTICS",{"resources":resources(),"db_slots":database_capacity(),"available":{a.key:available(a,now) for a in adapters()},"blocks":list(EisRequestReceipt.objects.filter(kind="quota_block",at__gt=now).values("source","at")),"errors":list(EisCollectionCell.objects.exclude(error="").values("source","error","state").annotate(n=Count("pk")).order_by("-n")[:10])})
+          emit("EAT_TASKS",list(EisCollectionCell.objects.filter(source="eat").order_by("-window_start").values("period","state","attempts","retry_at","finished_at","error","stats__requests","stats__notices","stats__needs_details")[:5]))
+          emit("INDEX",list(TenderHistory.objects.filter(eis_observed_at__isnull=False).values("source").annotate(total=Count("pk"),last=Max("eis_observed_at"),admitted=Count("pk",filter=Q(filter_snapshot__intake__admitted=True)),excluded=Count("pk",filter=Q(filtered_out=True)))))
+          PY
+          docker compose -f compose.test.yml ps test-discovery-collector
+          REMOTE
+
+# Post-activation live audit
+
+# Live check 2026-12-05 08:19 Tbilisi
