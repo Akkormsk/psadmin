@@ -34,7 +34,20 @@ if docker container inspect "$name" >/dev/null 2>&1; then
   exit 1
 fi
 preflight
-timeout 300 docker pull "$image"
+# Monitor host memory during the image download as well as the container run.
+timeout 300 docker pull "$image" &
+pull_pid=$!
+while kill -0 "$pull_pid" 2>/dev/null; do
+  available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+  if (( available < abort_kib )); then
+    echo "ABORT: host available RAM below $reserve_mib MiB during pull"
+    kill "$pull_pid" 2>/dev/null || true
+    wait "$pull_pid" || true
+    exit 1
+  fi
+  sleep 2
+done
+wait "$pull_pid"
 digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
 echo "Pinned probe image: $digest"
 preflight
