@@ -7,9 +7,13 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory, rehearsal, cutover, prepare_filters, stage]
+        options: [discovery, inventory, rehearsal, cutover, prepare_filters, stage, activate]
       stage_sha:
         description: "Exact deployed TEST revision to build for PROD without switching"
+        type: string
+        required: false
+      activate_filter_snapshot:
+        description: "Private filter snapshot directory verified by rehearsal"
         type: string
         required: false
         default: discovery
@@ -29,7 +33,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage'
+    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage' && inputs.audit_scope != 'activate'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -196,3 +200,31 @@ jobs:
           git archive --format=tar HEAD |
             ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
               "set -eu; stage=/home/deploy/psadmin-prod-release/$SHA; mkdir -p \"\$stage\"; tar -xf - -C \"\$stage\"; test \"\$(docker exec psadmin-test-test-web-1 sed -n 's/^sha=//p' /app/.twin-version)\" = '$SHA'; docker build --build-arg GIT_SHA='$SHA' -t psadmin-web:staged-$SHA -f \"\$stage/deploy/vds/Dockerfile\" \"\$stage\" >/dev/null; test \"\$(docker run --rm --entrypoint cat psadmin-web:staged-$SHA /app/.release-sha)\" = '$SHA'; printf 'Staged verified image: %s\\n' '$SHA'"
+
+  activate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'activate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: psadmin-production-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Switch production to the verified TEST release
+        env:
+          SHA: ${{ inputs.stage_sha }}
+          FILTER_SNAPSHOT: ${{ inputs.activate_filter_snapshot }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$FILTER_SNAPSHOT" =~ ^/home/deploy/psadmin-release-private/filters/[0-9A-Za-z_-]+$ ]]
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          tar -cf - deploy/vds/activate-prod-release.sh scripts/apply_release_filters.py |
+            ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
+              "set -eu; umask 077; d=\$(mktemp -d); trap 'rm -rf -- \"\$d\"' EXIT; tar -xf - -C \"\$d\"; bash \"\$d/deploy/vds/activate-prod-release.sh\" '$SHA' '$FILTER_SNAPSHOT' 'Исполнение тендеров' \"\$d/scripts/apply_release_filters.py\""
