@@ -77,6 +77,16 @@ jobs:
               rm -- "$bad/prod.dump"
               echo "Removed only the incomplete dump from the failed release."
             fi
+            # Drop only images of known unsuccessful releases, if no container uses them.
+            # Existing releases, database volumes, and valid backups stay intact.
+            for rev in 9b84dad75fc67babd1f12b536b4a529fb4e966d3 eef60e1f7b6cd36783464b39c8122c81b2c0984d; do
+              tag="psadmin-web:release-$rev"
+              if docker image inspect "$tag" >/dev/null 2>&1; then
+                if [ -z "$(docker ps -aq --filter ancestor="$tag")" ]; then
+                  docker image rm "$tag" || true
+                fi
+              fi
+            done
             docker builder prune -f
             df -h "$HOME"
           '"'"''
