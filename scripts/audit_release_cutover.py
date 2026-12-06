@@ -33,6 +33,12 @@ def present(values):
 prod, test = json.loads(docker("inspect", "psadmin-web-1", "psadmin-test-test-web-1"))
 prod_env = environment(prod)
 test_env = environment(test)
+print("PROD database connection shape:", json.dumps({
+    "host": prod_env.get("DB_HOST"),
+    "port": prod_env.get("DB_PORT"),
+    "user_present": bool(prod_env.get("DB_USER")),
+    "password_present": bool(prod_env.get("DB_PASSWORD")),
+}, sort_keys=True))
 prod_file = credentials(Path.home() / "psadmin/deploy/vds/.env")
 print("Source credential presence:", json.dumps({
     "prod_running": present(prod_env),
