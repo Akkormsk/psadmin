@@ -771,12 +771,16 @@ jobs:
           set -euo pipefail
           printf '%s\n' '--- memory ---'
           free -h
+          printf '%s\n' '--- processes by resident memory, KiB ---'
+          ps -eo comm,rss --sort=-rss | head -25
           printf '%s\n' '--- disk ---'
           df -h /
           printf '%s\n' '--- containers ---'
           docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
           printf '%s\n' '--- docker disk ---'
           docker system df
+          printf '%s\n' '--- top-level directories, bytes ---'
+          du -x -B1 -d1 /home/deploy /var /usr /opt /tmp 2>/dev/null | sort -nr || true
           printf '%s\n' '--- selected directories ---'
           du -sh /home/deploy/backups /home/deploy/psadmin /home/deploy/psadmin-test /var/log 2>/dev/null || true
           REMOTE
