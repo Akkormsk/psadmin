@@ -3,7 +3,7 @@ Preserves existing cards/manual decisions; no network/AI calls.
 """
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from .models import Tender, TenderHistory, EisIntakeSettings
 from .eis_intake_rules import LocalFilter, default_rules, default_scope, rules_version
@@ -326,5 +326,7 @@ def replay(rule,scope,source=None):
     cfg=EisIntakeSettings.load()
     allowed=[a.key for a in adapters() if cfg.enabled and selected(scope,a.key) and a.authorized(cfg.controller)]
     query=query.filter(Q(tender__isnull=False)|Q(source__in=allowed))
-    for pk in query.order_by("pk").values_list("pk",flat=True).iterator(chunk_size=200):
+    # Prioritize the cards that are already visible to users, without changing
+    # the selection rule or resetting its persisted version.
+    for pk in query.order_by(F("tender_id").asc(nulls_last=True), "pk").values_list("pk",flat=True).iterator(chunk_size=200):
         replay_one(pk,rule)

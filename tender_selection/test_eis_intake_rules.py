@@ -124,6 +124,34 @@ class DirectAdmissionTests(TestCase):
         self.assertFalse(visible_incoming_tender_queryset().exists())
         self.assertEqual(Tender.objects.count(),4)
 
+    def test_replay_prioritizes_existing_incoming_over_older_index_entries(self):
+        from unittest.mock import patch
+        from .eis_intake_store import observe, replay, replay_one
+        from .models import TenderHistory
+        from .services import visible_incoming_tender_queryset
+
+        self.config.rules={**self.config.rules,"title_plus":"сувенир","min_price":"10000"}
+        self.config.save(update_fields=["rules"])
+        rule=LocalFilter(self.config.rules)
+        # The rejected record deliberately has the oldest index ID.
+        rejected={**self.facts,"number":"0123456789026000003","price":"5000"}
+        observe(rejected,{},rule)
+        observe(self.facts,{},rule)
+        self.config.rules["min_price"]="300000"
+        self.config.save(update_fields=["rules"])
+        incoming=TenderHistory.objects.get(purchase_number=self.facts["number"])
+        older=TenderHistory.objects.get(purchase_number=rejected["number"])
+        order=[]
+        def tracked(pk, current_rule):
+            result=replay_one(pk,current_rule)
+            order.append(pk)
+            if pk==incoming.pk:
+                self.assertFalse(visible_incoming_tender_queryset().exists())
+            return result
+        with patch("tender_selection.eis_intake_store.replay_one",side_effect=tracked):
+            replay(LocalFilter(self.config.rules),self.config.scope)
+        self.assertEqual(order,[incoming.pk,older.pk])
+
     def test_closed_settings_at_commit(self):
         from .eis_intake_store import observe
         from .models import Tender
