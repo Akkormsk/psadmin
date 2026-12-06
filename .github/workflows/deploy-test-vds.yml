@@ -771,6 +771,7 @@ jobs:
           set -euo pipefail
           printf '%s\n' '--- memory ---'
           free -h
+          awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapCached|Shmem|Slab|SReclaimable|SUnreclaim|Dirty|Writeback|AnonPages|Mapped|Active\(file\)|Inactive\(file\)):/ {print}' /proc/meminfo
           printf '%s\n' '--- processes by resident memory, KiB ---'
           ps -eo comm,rss --sort=-rss | head -25
           printf '%s\n' '--- disk ---'
@@ -783,6 +784,20 @@ jobs:
           du -x -B1 -d1 /home/deploy /var /usr /opt /tmp 2>/dev/null | sort -nr || true
           printf '%s\n' '--- selected directories ---'
           du -sh /home/deploy/backups /home/deploy/psadmin /home/deploy/psadmin-test /var/log 2>/dev/null || true
+          printf '%s\n' '--- backup inventory ---'
+          python3 - <<'PY'
+          from pathlib import Path
+          from datetime import datetime, timezone
+          roots = [Path('/home/deploy') / name for name in ('backups', 'psadmin-test-backups', 'psadmin-test-rollbacks', 'psadmin-release-private')]
+          for root in roots:
+              if not root.exists():
+                  continue
+              entries = sorted(root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+              print(root, 'entries', len(entries))
+              for entry in entries[:1]:
+                  stat = entry.stat()
+                  print('RECENT', entry, datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(), 'file_bytes', stat.st_size if entry.is_file() else None)
+          PY
           REMOTE
 
   cleanup_vds_build_cache:
