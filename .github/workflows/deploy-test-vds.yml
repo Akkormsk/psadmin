@@ -29,6 +29,12 @@ on:
         default: false
         type: boolean
 
+      cleanup_vds_copies:
+        description: "Keep one verified PROD release dump and one daily dump; remove redundant TEST and release copies"
+        required: false
+        default: false
+        type: boolean
+
       restore_board_tender:
         description: "Explicitly return one selected TEST tender to kanban for 168 hours, preserving EIS deadline and calculations"
         required: false
@@ -825,6 +831,95 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "$SSH_USER@$SSH_HOST" 'docker builder prune --all --force'
+
+  cleanup_vds_copies:
+    if: github.event_name == 'workflow_dispatch' && inputs.cleanup_vds_copies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: psadmin-production-deploy
+      cancel-in-progress: false
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+      - name: Keep minimal verified PROD copies and remove redundant copies
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+
+          root = Path.home()
+          daily = root / 'backups'
+          private = root / 'psadmin-release-private'
+          test_backups = root / 'psadmin-test-backups'
+          test_rollbacks = root / 'psadmin-test-rollbacks'
+          releases = root / 'psadmin-prod-release'
+
+          def newest_valid_daily():
+              for path in sorted(daily.glob('*.dump'), key=lambda p: p.stat().st_mtime, reverse=True):
+                  with path.open('rb') as stream:
+                      check = subprocess.run(['docker', 'exec', '-i', 'psadmin-db-1', 'pg_restore', '--list'], stdin=stream, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  if check.returncode == 0:
+                      return path
+              raise RuntimeError('No valid daily PROD dump; cleanup stopped')
+
+          def newest_valid_release():
+              candidates = sorted((p for p in private.iterdir() if p.is_dir() and (p / 'prod.dump.sha256').is_file() and (p / 'prod.dump').is_file()), key=lambda p: (p / 'prod.dump.sha256').stat().st_mtime, reverse=True)
+              for path in candidates:
+                  check = subprocess.run(['sha256sum', '-c', str(path / 'prod.dump.sha256')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  if check.returncode == 0:
+                      return path
+              raise RuntimeError('No verified release PROD dump; cleanup stopped')
+
+          keep_daily = newest_valid_daily()
+          keep_release = newest_valid_release()
+          live_sha = subprocess.check_output(['docker', 'exec', 'psadmin-web-1', 'cat', '/app/.release-sha'], text=True).strip()
+          if not re.fullmatch(r'[0-9a-f]{40}', live_sha) or not (releases / live_sha).is_dir():
+              raise RuntimeError('Live PROD release directory not found; cleanup stopped')
+          print('KEEP_DAILY', keep_daily, keep_daily.stat().st_size, flush=True)
+          print('KEEP_RELEASE_DUMP', keep_release / 'prod.dump', (keep_release / 'prod.dump').stat().st_size, flush=True)
+          print('KEEP_LIVE_CODE', releases / live_sha, flush=True)
+
+          def remove(path):
+              if path.is_dir() and not path.is_symlink():
+                  shutil.rmtree(path)
+              else:
+                  path.unlink()
+
+          for directory, keep in ((daily, keep_daily), (private, keep_release), (test_backups, None), (test_rollbacks, None)):
+              removed = 0
+              for entry in directory.iterdir():
+                  if entry == keep:
+                      continue
+                  remove(entry)
+                  removed += 1
+              print('REMOVED', directory, removed, flush=True)
+          removed = 0
+          for entry in releases.iterdir():
+              if entry.is_dir() and re.fullmatch(r'[0-9a-f]{40}', entry.name) and entry.name != live_sha:
+                  remove(entry)
+                  removed += 1
+          print('REMOVED_OLD_PROD_CODE', removed, flush=True)
+          PY
+          docker image prune -a --force
+          docker builder prune --all --force
+          df -h /
+          REMOTE
 
   refresh_estimates:
     if: github.event_name == 'workflow_dispatch' && !inputs.assistant_request && inputs.refresh_estimates != '' && github.ref == 'refs/heads/feature/m3-agent-simple'
