@@ -4,8 +4,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const script = fs.readFileSync('static/core/navigation.js', 'utf8');
 const storage = new Map();
-function page(href, {current = null, back = null, y = 0, user = '1'} = {}) {
-  const events = {}, listeners = {};
+function page(href, {current = null, back = null, y = 0, user = '1', switcher = false} = {}) {
+  const events = {}, listeners = {}, documentEvents = {}, menuEvents = {};
+  const menu = switcher ? {open:true, focused:false, contains:target=>target==='inside', addEventListener:(key,fn)=>{menuEvents[key]=fn;}, querySelector:()=>({focus:()=>{menu.focused=true;}})} : null;
   const location = new URL(href, 'https://test.example');
   const node = spec => spec && {dataset: spec.dataset, href: spec.href,
     addEventListener: (key, fn) => { listeners[key] = fn; }};
@@ -15,11 +16,12 @@ function page(href, {current = null, back = null, y = 0, user = '1'} = {}) {
   vm.runInNewContext(script, {
     URL, URLSearchParams, location, window,
     document: {currentScript:{dataset:{navigationUser:user}}, readyState:'complete',
-      querySelector: key => key === '[data-navigation-current]' ? currentNode : backNode},
+      addEventListener: (key,fn) => {documentEvents[key]=fn;},
+      querySelector: key => ({'[data-navigation-current]':currentNode,'[data-navigation-back]':backNode,'[data-app-switcher]':menu})[key] || null},
     sessionStorage:{getItem:key=>storage.get(key)||null,setItem:(key,v)=>storage.set(key,v),removeItem:key=>storage.delete(key)},
     requestAnimationFrame: fn => fn(),
   });
-  return {window, events, listeners, back:backNode};
+  return {window, events, listeners, back:backNode, menu, documentEvents, menuEvents};
 }
 const collection = (url, scope, remember) => ({dataset:{navigationUrl:url,navigationScope:scope,navigationRemember:remember}});
 const parent = (url, scope, remember) => ({href:url,dataset:{navigationScope:scope,navigationRemember:remember}});
@@ -44,6 +46,16 @@ page('/cash/?date=2026-12-01',{current:collection('/cash/','/cash/','date'),y:30
 const differentDate = page('/cash/operations/new/',{back:parent('/cash/?date=2026-12-02','/cash/','date')});
 assert.equal(differentDate.back.href,'/cash/?date=2026-12-02');
 console.log('PASS: sibling tabs, URL filters, scroll, user isolation and fixed parent context');
+const switcherPage = page('/tenders/boards/', {switcher:true});
+switcherPage.documentEvents.click({target:'inside'});
+assert.equal(switcherPage.menu.open,true);
+switcherPage.documentEvents.click({target:'outside'});
+assert.equal(switcherPage.menu.open,false);
+switcherPage.menu.open=true;
+switcherPage.menuEvents.keydown({key:'Escape'});
+assert.equal(switcherPage.menu.open,false);
+assert.equal(switcherPage.menu.focused,true);
+console.log('PASS: global app switcher closes outside and on Escape');
 
 // Execute the existing workspace close functions against a small deterministic
 // stack. This protects behavior, not just the old spelling of a JS statement.
