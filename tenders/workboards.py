@@ -105,6 +105,35 @@ def set_default_order_board(user, board):
 
 
 @transaction.atomic
+def delete_board(board, user):
+    """Delete an empty personal board, keeping a valid order destination."""
+    from django.core.exceptions import PermissionDenied
+    from django.db.models.deletion import ProtectedError
+    from orders.models import OrderPreferences
+
+    if board.created_by_id != user.pk:
+        raise PermissionDenied
+    preferences, _ = OrderPreferences.objects.get_or_create(user=user)
+    preferences = OrderPreferences.objects.select_for_update().get(pk=preferences.pk)
+    board = WorkBoard.objects.select_for_update().get(pk=board.pk, created_by=user)
+    # Card creation locks the queue; lock all columns before checking emptiness.
+    list(board.columns.select_for_update())
+    if board.cards.exists():
+        raise ValidationError("Нельзя удалить доску с карточками. Сначала освободите её.")
+    replacement = visible_boards(user).exclude(pk=board.pk).filter(columns__kind=WorkBoardColumn.Kind.QUEUE).first()
+    if replacement is None:
+        raise ValidationError("Нельзя удалить последнюю доску. Сначала создайте другую.")
+    if preferences.default_board_id in (None, board.pk):
+        preferences.default_board = replacement
+        preferences.save(update_fields=["default_board"])
+    try:
+        board.delete()
+    except ProtectedError as error:
+        raise ValidationError("Доска содержит связанные карточки.") from error
+    return replacement
+
+
+@transaction.atomic
 def _order_destination(owner):
     from orders.models import OrderPreferences
 

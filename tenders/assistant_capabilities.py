@@ -9,7 +9,7 @@ from .provider_calculators import ProviderCalculatorError, calculate_provider_bi
 from .proposals import apply_batch
 from .production_actions import add_route_calculation_sources, confirm_proposed_stage, confirm_route_training, deactivate_lesson, deactivate_route_knowledge, confirm_counterparty_with_stages, draft_production_counterparty, draft_production_feedback, reopen_confirmed_route, restore_requirement_to_route, revise_route_build, save_manual_training_example, select_route_catalog_product, start_route_build
 from .estimate_actions import set_tender_estimate_status, EstimateActionError
-from .workboards import add_column, create_board, create_task_card, create_task_from_plan, create_tender_card, delete_card, edit_task_work, move_card
+from .workboards import add_column, create_board, create_task_card, create_task_from_plan, create_tender_card, delete_card, delete_board, edit_task_work, move_card
 from .product_editing import save_manual_step, save_products
 
 
@@ -191,6 +191,18 @@ register_tool(AssistantTool(
     "workboard.create", "Создать рабочую доску", "Создаёт доску с колонками очереди и завершения.",
     {"name": {"type": "string", "required": True, "label": "Название доски"}},
     False, True, False, assistant_create_board, source="tenders.workboards.create_board",
+))
+def assistant_delete_board(user, payload):
+    board = _run_workboard(lambda: _board_for_user(user, payload["board_id"]))
+    board_id = board.pk
+    _run_workboard(lambda: delete_board(board, user))
+    return {"board_id": board_id, "deleted": True}
+
+
+register_tool(AssistantTool(
+    "workboard.delete", "Удалить пустую личную доску", "Удаляет только пустую доску владельца, если остаётся другая доска.",
+    {"board_id": {"type": "integer", "required": True, "reference": {"model": "tenders.WorkBoard", "label": "name"}}},
+    False, True, False, assistant_delete_board, source="tenders.workboards.delete_board",
 ))
 register_tool(AssistantTool(
     "workboard.column_add", "Добавить колонку доски", "Добавляет промежуточную колонку перед завершением.",

@@ -4,7 +4,7 @@
 {% block title %}Доски{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261127-shared-kanban">
-<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-1">
+<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-board-delete">
 <script src="{% static 'tenders/workboards-drag.js' %}?v=2" defer></script>
 {% endblock %}
 
@@ -44,12 +44,22 @@
               {% else %}
               <form method="post" action="{% url 'workboard_order_default' selected_board.pk %}">{% csrf_token %}<button type="submit" class="ts-quiet">Назначить по умолчанию</button></form>
               {% endif %}
+              <button type="button" class="ts-quiet wb-delete-board" onclick="this.closest('details').open=false;document.getElementById('wb-delete-board').showModal()">Удалить доску</button>
             </div>
           </details>
           <button type="button" class="ts-quiet" onclick="document.getElementById('wb-new-column').showModal()">+ Колонка</button>
           <button type="button" class="ts-quiet" onclick="document.getElementById('wb-new-task').showModal()">+ Задача</button>
         </div>
       </div>
+      <dialog id="wb-delete-board" class="wb-dialog">
+        <form method="post" action="{% url 'workboard_delete' selected_board.pk %}">
+          {% csrf_token %}
+          <h2>Удалить доску?</h2>
+          <p>«{{ selected_board.name }}» будет удалена вместе с пустыми колонками. Доску с карточками или последнюю личную доску удалить нельзя.</p>
+          {% if selected_board.pk == default_order_board_id %}<p>Другая личная доска станет доской для заказов по умолчанию.</p>{% endif %}
+          <div class="wb-actions wb-dialog-actions"><button type="button" class="button-secondary" onclick="this.closest('dialog').close()">Отмена</button><button type="submit" class="button-secondary wb-delete-board">Удалить</button></div>
+        </form>
+      </dialog>
       <dialog id="wb-new-task" class="wb-dialog">
         <form method="post" action="{% url 'workboard_task_create' selected_board.pk %}">
           {% csrf_token %}

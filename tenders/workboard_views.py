@@ -13,7 +13,7 @@ from tender_selection.models import Tender
 
 from .models import WorkBoard, WorkBoardCard, WorkBoardColumn
 from .workboards import (add_column, create_board, create_task_card, create_tender_card, move_card,
-                         task_progress, edit_task_work, create_task_from_plan, delete_card, visible_boards, set_default_order_board, _order_destination)
+                         task_progress, edit_task_work, create_task_from_plan, delete_card, delete_board, visible_boards, set_default_order_board, _order_destination)
 
 
 def _board_for_user(user, board_id):
@@ -81,6 +81,19 @@ def workboard_create(request):
         messages.error(request, _error_text(error))
         return redirect("workboard_list")
     return _board_redirect(board)
+
+
+@login_required
+@require_POST
+def workboard_delete(request, board_id):
+    board = _board_for_user(request.user, board_id)
+    try:
+        delete_board(board, request.user)
+    except ValidationError as error:
+        messages.error(request, _error_text(error))
+        return _board_redirect(board)
+    messages.success(request, "Доска удалена.")
+    return redirect("workboard_list")
 
 
 @login_required

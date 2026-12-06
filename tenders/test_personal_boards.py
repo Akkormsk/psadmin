@@ -36,3 +36,32 @@ class PersonalBoardTests(TestCase):
         self.assertEqual(self.client.post(reverse("workboard_order_default", args=[board.pk])).status_code, 403)
         self.assertEqual(self.client.post(reverse("workboard_card_delete", args=[card.pk])).status_code, 403)
         self.assertTrue(board.cards.filter(pk=card.pk).exists())
+
+    def test_delete_empty_board_and_replace_default(self):
+        user = get_user_model().objects.create_user("delete-owner")
+        self.client.force_login(user)
+        page = self.client.get(reverse("workboard_list"))
+        board = page.context["selected_board"]
+        other = create_board(user, "Другая")
+        self.assertContains(page, "Удалить доску")
+        url = reverse("workboard_delete", args=[board.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertFalse(visible_boards(user).filter(pk=board.pk).exists())
+        self.assertEqual(OrderPreferences.objects.get(user=user).default_board, other)
+        self.assertEqual(self.client.get(reverse("workboard_list")).context["selected_board"], other)
+
+    def test_delete_does_not_remove_cards_last_board_or_foreign_board(self):
+        user = get_user_model().objects.create_user("delete-guard")
+        other_user = get_user_model().objects.create_superuser("delete-admin", password="x")
+        self.client.force_login(user)
+        first = self.client.get(reverse("workboard_list")).context["selected_board"]
+        self.client.post(reverse("workboard_delete", args=[first.pk]))
+        self.assertTrue(visible_boards(user).filter(pk=first.pk).exists())
+        board = create_board(user, "Не пустая")
+        card = create_task_card(board, name="Сохранить")
+        self.client.post(reverse("workboard_delete", args=[board.pk]))
+        self.assertTrue(board.cards.filter(pk=card.pk).exists())
+        self.client.force_login(other_user)
+        self.assertEqual(self.client.post(reverse("workboard_delete", args=[first.pk])).status_code, 403)
+        self.assertTrue(visible_boards(user).filter(pk=first.pk).exists())

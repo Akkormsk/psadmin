@@ -129,3 +129,7 @@ html.wb-sorting,html.wb-sorting *{cursor:grabbing!important;user-select:none!imp
 .wb-board-settings > summary { cursor:pointer; list-style:none; padding:4px 8px; }
 .wb-board-settings > summary::-webkit-details-marker { display:none; }
 .wb-board-settings-menu { position:absolute; right:0; top:100%; z-index:10; white-space:nowrap; padding:8px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-pop); font-size:13px; }
+
+.wb-board-settings-menu .wb-delete-board { display:block; width:100%; text-align:left; margin-top:4px; }
+.wb-delete-board { color:var(--negative-ink); }
+.wb-delete-board:hover { background:var(--tint-negative); color:var(--negative-ink); }
