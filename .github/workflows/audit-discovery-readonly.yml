@@ -7,7 +7,11 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory, rehearsal, cutover, prepare_filters]
+        options: [discovery, inventory, rehearsal, cutover, prepare_filters, stage]
+      stage_sha:
+        description: "Exact deployed TEST revision to build for PROD without switching"
+        type: string
+        required: false
         default: discovery
       rehearsal_test_sha:
         description: "Exact SHA already running on TEST; required for the isolated PROD-data rehearsal"
@@ -25,7 +29,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters'
+    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -166,3 +170,29 @@ jobs:
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" python3 - < scripts/prepare_release_filters.py
+
+  stage:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'stage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.stage_sha }}
+      - name: Build the approved image without changing production services
+        env:
+          SHA: ${{ inputs.stage_sha }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SHA"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          git archive --format=tar HEAD |
+            ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
+              "set -eu; stage=/home/deploy/psadmin-prod-release/$SHA; mkdir -p \"\$stage\"; tar -xf - -C \"\$stage\"; test \"\$(docker exec psadmin-test-test-web-1 sed -n 's/^sha=//p' /app/.twin-version)\" = '$SHA'; docker build --build-arg GIT_SHA='$SHA' -t psadmin-web:staged-$SHA -f \"\$stage/deploy/vds/Dockerfile\" \"\$stage\" >/dev/null; test \"\$(docker run --rm --entrypoint cat psadmin-web:staged-$SHA /app/.release-sha)\" = '$SHA'; printf 'Staged verified image: %s\\n' '$SHA'"
