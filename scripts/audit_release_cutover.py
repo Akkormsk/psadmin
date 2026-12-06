@@ -53,6 +53,12 @@ for item in json.loads(docker("inspect", "psadmin-web-1", "psadmin-discovery-col
     mounts = [{"kind": m["Type"], "destination": m["Destination"], "volume": m.get("Name")}
               for m in item["Mounts"]]
     print("Mounts:", item["Name"].lstrip("/"), json.dumps(mounts, sort_keys=True))
+for item in json.loads(docker("inspect", "psadmin-discovery-collector-1", "psadmin-source-collector-1")):
+    print("Collector status:", item["Name"].lstrip("/"),
+          json.dumps({"status": item["State"]["Status"], "restarts": item["RestartCount"]}))
+running = docker("ps", "--format", "{{.Names}}").splitlines()
+print("Running TEST collectors:", sum(name.startswith("psadmin-") and "test" in name and "collector" in name
+                                       for name in running))
 
 # Only report top-level areas, never individual paths or filenames.
 changes = Counter()
@@ -95,3 +101,25 @@ else:
 result = docker("exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
                 "psadmin-web-1", "python", "manage.py", "shell", "--no-imports", "-c", filter_probe)
 print("PROD filter shape:", result.strip().splitlines()[-1])
+
+source_probe = """
+import json
+from django.db.models import Count
+from tender_selection.models import EisIntakeSettings, EisCollectionCell
+cfg = EisIntakeSettings.objects.get(pk=1)
+providers = cfg.controller.get("providers", {})
+print(json.dumps(dict(
+    enabled=cfg.enabled,
+    sources=cfg.scope.get("sources", []),
+    activation_verified=bool(cfg.controller.get("activation_verified")),
+    authorized_sources=cfg.controller.get("authorized_sources", {}),
+    faulted_sources=sorted(cfg.controller.get("source_faults", {})),
+    providers={name: dict(last_result_at=(state.get("last_result") or {}).get("at"),
+                          last_result_ok=(state.get("last_result") or {}).get("ok"))
+               for name, state in providers.items()},
+    queue=list(EisCollectionCell.objects.values("source", "state").annotate(count=Count("id"))),
+)))
+"""
+result = docker("exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
+                "psadmin-web-1", "python", "manage.py", "shell", "--no-imports", "-c", source_probe)
+print("PROD intake status:", result.strip().splitlines()[-1])
