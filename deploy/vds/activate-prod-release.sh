@@ -60,7 +60,7 @@ PY
 
 app() {
     docker run --rm --network psadmin_default --env-file "$new_env" \
-        -e DB_HOST=db -e DB_NAME="$1" -e DB_MAINTENANCE_NAME=postgres \
+        -e DB_HOST=db -e DB_PORT=5432 -e DB_NAME="$1" -e DB_MAINTENANCE_NAME=postgres \
         -e TENDER_DISCOVERY_BACKGROUND_ENABLED=0 -e TENDER_AUTOPULL_WEB_ENABLED=0 \
         -e EIS_NETPROBE_ON_START=0 -e MODULBANK_AUTOSYNC_ENABLED=0 \
         -e OASIS_AUTOSYNC_ENABLED=0 -v "$private:/proof" "$image" "${@:2}"
