@@ -37,7 +37,6 @@ services:
     volumes:
       - test_discovery:/var/lib/psadmin-test-discovery
       - shared_quota:/var/lib/psadmin-shared-quota
-    mem_limit: 600m
     depends_on:
       test-db:
         condition: service_healthy
@@ -54,7 +53,6 @@ services:
   test-db:
     image: postgres:16
     restart: unless-stopped
-    mem_limit: 300m
     command: postgres -c shared_buffers=64MB -c max_connections=20
     env_file: ../../../psadmin-test.env
     volumes:
