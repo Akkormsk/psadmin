@@ -10,6 +10,11 @@ def convert_existing_cards(apps, schema_editor):
         task = create_execution_task(apps, using, card.tender)
         # Preserve the card ID, board, column, position, timestamps and origin.
         Card.objects.using(using).filter(pk=card.pk).update(task_id=task.pk)
+    # PostgreSQL deferred foreign-key events must be checked before the next
+    # ALTER TABLE; keep schema and conversion in the same atomic migration.
+    if schema_editor.connection.vendor == "postgresql":
+        with schema_editor.connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
 
 def protect_execution_history(apps, schema_editor):

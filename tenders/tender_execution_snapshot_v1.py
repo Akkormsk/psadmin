@@ -4,7 +4,6 @@ Read tender evidence only; all editable execution rows belong to a new Task.
 Keep this version stable for historical migration replay.
 """
 from copy import deepcopy
-from django.db.models import Q
 
 
 def _active_sources(tender):
@@ -142,8 +141,12 @@ def create_execution_task(registry, using, tender):
     # archival. Accepted document extraction replaces pre-extraction goods.
     managed = [good for good in all_goods if (good.provenance or {}).get("card_edit") is not None]
     covered = {source.pk for good in managed for source in good.source_items.all()}
-    if any(source.source_type == "document_extraction" for source in sources):
+    has_document_extraction = any(source.source_type == "document_extraction" for source in sources)
+    if has_document_extraction:
         goods = [good for good in goods if good in managed]
+    # Match the accepted product presentation: a complete active working set
+    # replaces the raw source list unless document extraction supersedes it.
+    use_source_rows = has_document_extraction or not goods
     position = 0
     for good in goods:
         linked = list(good.source_items.all())
@@ -159,7 +162,7 @@ def create_execution_task(registry, using, tender):
             requirements=good.requirements, source_requirements=source_requirements,
             plans=_latest_plans(good), components=components, provenance={"commercial_item_id": good.pk})
         position += 1
-    for source in sources:
+    for source in sources if use_source_rows else ():
         if source.pk in covered:
             continue
         # Routes can have been prepared against a draft/source-linked product.

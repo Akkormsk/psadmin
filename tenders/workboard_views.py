@@ -211,7 +211,8 @@ def workboard_task_edit(request, card_id):
         edit_task_work(card, request.user, request.POST.get("action"), request.POST)
     except ValidationError as error:
         messages.error(request, _error_text(error))
-    return redirect("workboard_task_detail", card_id=card.pk)
+    url = reverse("workboard_task_detail", args=[card.pk])
+    return redirect(url + ("?workspace=1" if request.GET.get("workspace") == "1" else ""))
 
 
 @login_required
