@@ -18,8 +18,9 @@ new_compose="$stage/deploy/vds/compose.yml"
 prod_env="$HOME/psadmin/deploy/vds/.env"
 new_env="$stage/deploy/vds/.env"
 private="$(mktemp -d "$HOME/psadmin-release-private/release-XXXXXXXX")"
-candidate="psadmin_next_${sha:0:12}"
-previous="psadmin_previous_${sha:0:12}"
+release_id="${private##*/release-}"
+candidate="psadmin_next_$release_id"
+previous="psadmin_previous_$release_id"
 switched=0
 opened=0
 
@@ -28,10 +29,16 @@ opened=0
 [ "$(docker run --rm --entrypoint cat "$image" /app/.release-sha)" = "$sha" ]
 [ "$(docker exec psadmin-test-test-web-1 sed -n 's/^sha=//p' /app/.twin-version)" = "$sha" ]
 docker inspect psadmin-web-1 psadmin-caddy-1 psadmin-discovery-collector-1 psadmin-db-1 >/dev/null
+docker network inspect psadmin_default >/dev/null
 [ -z "$(docker ps --filter label=com.docker.compose.project=psadmin --format '{{.Names}}' |
     awk '$0!="psadmin-web-1" && $0!="psadmin-caddy-1" && $0!="psadmin-discovery-collector-1" && $0!="psadmin-db-1"')" ]
 
 old_image="$(docker inspect -f '{{.Image}}' psadmin-web-1)"
+database_size="$(docker exec psadmin-db-1 psql -XAt -U psadmin -d psadmin -v ON_ERROR_STOP=1 -c 'SELECT pg_database_size(current_database())')"
+docker_root="$(docker info --format '{{.DockerRootDir}}')"
+free_space="$(df -PB1 "$docker_root" | awk 'END {print $4}')"
+[[ "$database_size" =~ ^[0-9]+$ && "$free_space" =~ ^[0-9]+$ ]]
+[ "$free_space" -ge "$((3 * database_size))" ] || { echo 'Insufficient disk space for the fresh release copy.' >&2; exit 2; }
 docker tag "$old_image" "psadmin-web:rollback-$sha"
 cp -- "$prod_env" "$private/prod.env"
 cp -- "$filters_dir/prod-legacy.json" "$private/prod-legacy.json"
@@ -74,6 +81,7 @@ rollback() {
     docker start psadmin-discovery-collector-1 >/dev/null 2>&1 || true
 }
 trap rollback ERR
+trap 'rollback; exit 130' INT TERM
 
 # Freeze all known production writers before taking the final database copy.
 docker stop psadmin-caddy-1 psadmin-discovery-collector-1 psadmin-web-1 >/dev/null
