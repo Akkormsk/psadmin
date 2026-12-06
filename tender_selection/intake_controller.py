@@ -101,10 +101,17 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                 if cfg.enabled and pruned_hour!=now.replace(minute=0,second=0,microsecond=0):
                     prune_expired_index(now);pruned_hour=now.replace(minute=0,second=0,microsecond=0)
                 # The local selection is independent of provider network work.
-                revision=selection_version(rule,scope)
+                revision=(selection_version(rule,scope), cfg.enabled,
+                          tuple(a.key for a in providers if a.authorized(cfg.controller)))
                 if replayed!=revision:
-                    replay(rule,scope)
-                    replayed=revision
+                    try:
+                        replay(rule,scope)
+                        replayed=revision
+                    except Exception:
+                        # A failed local pass must not kill the source collector.
+                        # Its unchanged revision makes the next cycle retry it.
+                        import logging
+                        logging.getLogger(__name__).exception("Local selection replay failed")
                 enabled=[]
                 for a in providers:
                     key=a.key

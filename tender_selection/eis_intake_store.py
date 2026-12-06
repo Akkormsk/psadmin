@@ -323,6 +323,8 @@ def replay(rule,scope,source=None):
         Q(collecting_finished_at__gt=timezone.now())|Q(collecting_finished_at__isnull=True)
     ).exclude(rule_version=version)
     # Do not repeatedly lock excluded records of a disabled source.
-    query=query.filter(Q(tender__isnull=False)|Q(source__in=scope["sources"]))
+    cfg=EisIntakeSettings.load()
+    allowed=[a.key for a in adapters() if cfg.enabled and selected(scope,a.key) and a.authorized(cfg.controller)]
+    query=query.filter(Q(tender__isnull=False)|Q(source__in=allowed))
     for pk in query.order_by("pk").values_list("pk",flat=True).iterator(chunk_size=200):
         replay_one(pk,rule)

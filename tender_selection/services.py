@@ -69,9 +69,11 @@ def visible_found_tenders(queryset, *, show_all=False, include_board_pins=False,
     expired = 0
     # Auto exclusion is an admission decision, not a manual archive. Apply
     # it only to unworked incoming cards; trading and execution are untouched.
+    from .models import TenderHistory
+    excluded_ids = TenderHistory.objects.filter(tender__isnull=False, decision_source="auto",
+        filter_snapshot__intake__admitted=False).values("tender_id")
     excluded = Q(status=Tender.NEW, review=Tender.UNREVIEWED, outcome_status=Tender.OUTCOME_DRAFT,
-                 history_record__decision_source="auto",
-                 history_record__filter_snapshot__intake__admitted=False)
+                 estimates__isnull=True, pk__in=excluded_ids)
     hidden = queryset.filter(excluded).count()
     queryset = queryset.exclude(excluded)
     if not show_all:

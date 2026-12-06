@@ -104,7 +104,7 @@ def monitor_status(config,scope,now):
 def monitor_statistics(observed, days, source="all", revision=""):
     def read():
         admission = Q(filter_snapshot__intake__admitted=True)
-        rejection = Q(tender__isnull=True,filtered_out=True)
+        rejection = Q(filtered_out=True,decision_source="auto")
         daily = list(observed.annotate(day=TruncDate("eis_observed_at")).values("day").annotate(
             total=Count("pk"),admitted=Count("pk",filter=admission),
             rejected=Count("pk",filter=rejection),pending=Count("pk",filter=Q(reason_code="needs_details"))).order_by("day"))
@@ -152,7 +152,7 @@ def monitor_page(request, config, scope):
         return response
     page=None
     if request.GET.get("excluded")=="1":
-        rejected=observed.filter(tender__isnull=True,filtered_out=True)
+        rejected=observed.filter(filtered_out=True,decision_source="auto")
         page=Paginator(rejected.order_by("-eis_observed_at","-pk").only(
             "purchase_number","title","reason_text","max_price","collecting_finished_at","source_url"),50).get_page(request.GET.get("page"))
     return render(request,"tender_selection/eis_settings.html",{"tab":"monitor","days":days,"page":page,"monitor_source":source,"monitor_sources":source_choices(),
