@@ -38,21 +38,10 @@
                         <path d="M16 12.5h3.5"/><circle cx="16.6" cy="12.5" r="1"/>
                     </svg>
                 </span>
-                <div class="card-title">Зарплата</div>
-                <div class="card-desc">{% if request.user.is_superuser %}Зарплаты сотрудников и учёт заказов{% else %}Моя зарплата и мои заказы{% endif %}</div>
+                <div class="card-title">{% if request.user.is_superuser %}Зарплата и прибыль{% else %}Зарплата{% endif %}</div>
+                <div class="card-desc">{% if request.user.is_superuser %}Зарплаты сотрудников, прибыль и расходы{% else %}Моя зарплата и мои заказы{% endif %}</div>
             </a>
 
-            {% if request.user.is_superuser %}
-            <a class="card" href="/payroll/">
-                <span class="card-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 4v15a1 1 0 0 0 1 1h15"/><path d="M7.5 14.5l3.5-4 3 2.5 4.5-6"/><path d="M18.5 7h-3.2M18.5 7v3"/>
-                    </svg>
-                </span>
-                <div class="card-title">Финансовый учет</div>
-                <div class="card-desc">Прибыль компании, расходы</div>
-            </a>
-            {% endif %}
 
             <a class="card" href="{% url 'orders:home' %}">
                 <span class="card-icon" aria-hidden="true">

@@ -7,9 +7,8 @@
     <a href="{% url 'orders:home' %}" data-app-switch="orders">Расчёты заказов</a>
     <a href="{% url 'calculator_home' %}" data-app-switch="calculator">Калькулятор</a>
     <a href="{% url 'cash_home' %}" data-app-switch="cash">Финансы</a>
-    <a href="/finance/" data-app-switch="salary">Зарплата</a>
+    <a href="/finance/" data-app-switch="salary">{% if request.user.is_superuser %}Зарплата и прибыль{% else %}Зарплата{% endif %}</a>
     {% if request.user.is_superuser %}
-    <a href="{% url 'payroll:index' %}" data-app-switch="payroll">Финансовый учёт</a>
     <a href="{% url 'data' %}" data-app-switch="data">Данные</a>
     {% endif %}
   </div>

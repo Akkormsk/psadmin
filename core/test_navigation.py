@@ -59,8 +59,13 @@ class StructuralNavigationTests(SimpleTestCase):
         self.assertEqual(trading["parent"]["url"], "/")
         self.assertNotEqual(incoming["current"]["scope"], trading["current"]["scope"])
         self.assertEqual(incoming["current"]["url"], "/tender-selection/?view=list")
-        for url in ("/data/", "/data/?tab=capabilities", "/cash/", "/calculator/", "/payroll/", "/finance/calculation/", "/orders/"):
+        for url in ("/data/", "/data/?tab=capabilities", "/cash/", "/calculator/", "/finance/calculation/", "/orders/"):
             self.assertEqual(self.nav(url)["parent"]["url"], "/")
+
+    def test_financial_accounting_is_part_of_salary(self):
+        nav = self.nav("/payroll/", {"period": SimpleNamespace(code="2026-11")})
+        self.assertEqual(nav["parent"]["url"], "/finance/calculation/?period=2026-11")
+        self.assertEqual(nav["parent"]["label"], "Зарплата")
 
     def test_archive_retains_origin_when_stage_filter_changes(self):
         for stage in ("incoming", "lost", "won", ""):
@@ -145,3 +150,15 @@ class NavigationRenderingTests(TestCase):
         self.assertNotContains(response, 'data-app-switch="data"')
         self.assertNotContains(response, 'data-app-switch="payroll"')
         self.assertNotContains(self.client.get(reverse("workboard_list") + "?workspace=1"), "data-app-switcher")
+
+    def test_salary_is_the_single_entry_to_payroll_for_admin(self):
+        home = self.client.get("/")
+        self.assertContains(home, "Зарплата и прибыль")
+        self.assertNotContains(home, 'class="card" href="/payroll/"')
+        salary = self.client.get(reverse("finance:calculation"))
+        self.assertContains(salary, 'data-app-switch="salary"')
+        self.assertNotContains(salary, 'data-app-switch="payroll"')
+        self.assertContains(salary, "Финансовый учёт")
+        accounting = self.client.get(reverse("payroll:index") + "?period=2026-11")
+        self.assertContains(accounting, 'href="/finance/calculation/?period=2026-11" data-navigation-back')
+        self.assertContains(accounting, "← Зарплата")

@@ -24,7 +24,7 @@ PAGES = {
     "finance:calculation": ("Зарплата", "index"),
     "finance:manager_settings": ("Настройки сотрудников", "finance:calculation"),
     "finance:expenses": ("Постоянные расходы", "payroll:index"),
-    "payroll:index": ("Финансовый учёт", "index"),
+    "payroll:index": ("Финансовый учёт", "finance:calculation"),
     "tender_selection:list": ("Тендеры", "index"),
     "tender_selection:settings": ("Настройки подбора", "tender_selection:list"),
     "tender_selection:evaluation_settings": ("Настройки аналитики", "tender_selection:list"),
@@ -188,7 +188,7 @@ def navigation_for(request, context):
     elif route in ("transaction_create", "transaction_update", "reconcile", "audit_log"):
         date = context.get("selected_date")
         parent = target("cash_home", query={"date": date.isoformat()} if date else {}, remember=("date",))
-    elif route in ("finance:expenses", "finance:manager_settings"):
+    elif route in ("finance:expenses", "finance:manager_settings", "payroll:index"):
         period = context.get("period")
         parent = target(default, query={"period": period.code} if period else {}, remember=("period",))
 

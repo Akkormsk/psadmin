@@ -5,7 +5,7 @@
 
 {% block content %}
 <div class="container">
-  <a href="/" class="back-link">← На главную</a>
+  <a href="{% url 'finance:calculation' %}?period={{ period.code }}" class="back-link">← Зарплата</a>
   <h1>Финансовый учёт</h1>
 
   <div class="content-stack">
