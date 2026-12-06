@@ -84,7 +84,7 @@ def create_tender_card(board, tender):
 def visible_boards(user):
     if not user.is_authenticated:
         return WorkBoard.objects.none()
-    boards = WorkBoard.objects.all() if user.is_superuser else WorkBoard.objects.filter(created_by=user)
+    boards = WorkBoard.objects.filter(created_by=user)
     return boards.order_by("name", "pk")
 
 
@@ -104,6 +104,7 @@ def set_default_order_board(user, board):
     preferences.save(update_fields=["default_board"])
 
 
+@transaction.atomic
 def _order_destination(owner):
     from orders.models import OrderPreferences
 
@@ -117,14 +118,14 @@ def _order_destination(owner):
             return preferred
     # Reuse an existing dedicated board, never an arbitrary task/tender board.
     board = (
-        WorkBoard.objects.filter(created_by=owner, name="Заказы",
+        WorkBoard.objects.filter(created_by=owner, name="Заказы в исполнении",
                                  columns__kind=WorkBoardColumn.Kind.QUEUE)
         .exclude(cards__task__isnull=False)
         .exclude(cards__tender__isnull=False)
         .order_by("pk").first()
     )
     if board is None:
-        board = create_board(owner, "Заказы")
+        board = create_board(owner, "Заказы в исполнении")
     preferences.default_board = board
     preferences.save(update_fields=["default_board"])
     return board
@@ -206,7 +207,7 @@ def task_progress(task):
 def _lock_task_card(card, actor):
     locked = WorkBoardCard.objects.select_for_update().get(pk=card.pk)
     from django.core.exceptions import PermissionDenied
-    if not actor.is_superuser and locked.board.created_by_id != actor.pk:
+    if locked.board.created_by_id != actor.pk:
         raise PermissionDenied
     if locked.work_subject is None:
         raise ValidationError("Ручной маршрут доступен для задачи или заказа.")
@@ -400,7 +401,7 @@ def edit_task_work(card, actor, action, data):
 def create_task_from_plan(board, actor, payload):
     """Generic structured import, no project-specific seed or alternate data store."""
     from django.core.exceptions import PermissionDenied
-    if not actor.is_superuser and board.created_by_id != actor.pk:
+    if board.created_by_id != actor.pk:
         raise PermissionDenied
     if not isinstance(payload, dict):
         raise ValidationError("Ожидается объект задачи.")
@@ -444,7 +445,7 @@ def delete_card(card, actor):
     from django.db.models.deletion import ProtectedError
 
     locked = WorkBoardCard.objects.select_for_update().get(pk=card.pk)
-    if not actor.is_superuser and locked.board.created_by_id != actor.pk:
+    if locked.board.created_by_id != actor.pk:
         raise PermissionDenied
     try:
         if locked.task_id:

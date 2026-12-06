@@ -4,7 +4,7 @@
 {% block title %}Тендеры{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261127-shared-kanban">
-<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261127-7">
+<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-1">
 <script src="{% static 'tenders/workboards-drag.js' %}?v=2" defer></script>
 {% endblock %}
 
@@ -37,11 +37,16 @@
       <div class="ts-head">
         <h2 class="ts-head__title">{{ selected_board.name }}</h2>
         <div class="wb-actions">
-          {% if selected_board.pk == default_order_board_id %}
-          <span class="ts-quiet" title="Новые заказы будут передаваться на эту доску">✓ Для заказов по умолчанию</span>
-          {% else %}
-          <form method="post" action="{% url 'workboard_order_default' selected_board.pk %}">{% csrf_token %}<button type="submit" class="ts-quiet">По умолчанию для заказов</button></form>
-          {% endif %}
+          <details class="wb-board-settings">
+            <summary class="ts-quiet" aria-label="Настройки доски" title="Настройки доски">⋯</summary>
+            <div class="wb-board-settings-menu">
+              {% if selected_board.pk == default_order_board_id %}
+              <span>✓ По умолчанию для заказов</span>
+              {% else %}
+              <form method="post" action="{% url 'workboard_order_default' selected_board.pk %}">{% csrf_token %}<button type="submit" class="ts-quiet">Назначить по умолчанию</button></form>
+              {% endif %}
+            </div>
+          </details>
           <button type="button" class="ts-quiet" onclick="document.getElementById('wb-new-column').showModal()">+ Колонка</button>
           <button type="button" class="ts-quiet" onclick="document.getElementById('wb-new-task').showModal()">+ Задача</button>
         </div>

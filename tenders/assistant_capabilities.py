@@ -110,7 +110,7 @@ def _workboard_error(error):
 
 def _board_for_user(user, board_id):
     board = WorkBoard.objects.get(pk=board_id)
-    if not user.is_superuser and board.created_by_id != user.pk:
+    if board.created_by_id != user.pk:
         raise PermissionDenied("Нет доступа к этой доске")
     return board
 

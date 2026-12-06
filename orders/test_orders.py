@@ -201,7 +201,7 @@ class OrderWorkflowTests(TestCase):
         payload = response.context["initial"] | {"name": saved.name, "send_to_board": True}
         self.assertEqual(self.post(payload, saved.pk).status_code, 200)
         card = WorkBoardCard.objects.get(order_id=saved.order_id)
-        self.assertEqual(card.board.name, "Заказы")
+        self.assertEqual(card.board.name, "Заказы в исполнении")
         self.assertEqual(card.board.created_by, self.owner)
         self.assertEqual(card.column.kind, "queue")
         self.assertEqual(OrderPreferences.objects.get(user=self.owner).default_board, card.board)

@@ -10,16 +10,15 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from tender_selection.models import Tender
-from orders.models import OrderPreferences
 
 from .models import WorkBoard, WorkBoardCard, WorkBoardColumn
 from .workboards import (add_column, create_board, create_task_card, create_tender_card, move_card,
-                         task_progress, edit_task_work, create_task_from_plan, delete_card, visible_boards, set_default_order_board)
+                         task_progress, edit_task_work, create_task_from_plan, delete_card, visible_boards, set_default_order_board, _order_destination)
 
 
 def _board_for_user(user, board_id):
     board = get_object_or_404(WorkBoard, pk=board_id)
-    if not user.is_superuser and board.created_by_id != user.id:
+    if board.created_by_id != user.id:
         raise PermissionDenied
     return board
 
@@ -36,6 +35,7 @@ def _board_redirect(board):
 
 @login_required
 def workboard_list(request):
+    default_board = _order_destination(request.user)
     boards = list(visible_boards(request.user))
     selected = None
     requested_board = request.GET.get("board")
@@ -44,8 +44,8 @@ def workboard_list(request):
             selected = next(board for board in boards if str(board.pk) == requested_board)
         except StopIteration as error:
             raise Http404 from error
-    elif boards:
-        selected = boards[0]
+    else:
+        selected = default_board
 
     columns = []
     if selected:
@@ -77,7 +77,7 @@ def workboard_list(request):
         "nav_counts": nav_counts,
         "boards": boards,
         "selected_board": selected,
-        "default_order_board_id": OrderPreferences.objects.filter(user=request.user).values_list("default_board_id", flat=True).first(),
+        "default_order_board_id": default_board.pk,
         "columns": columns,
     })
 

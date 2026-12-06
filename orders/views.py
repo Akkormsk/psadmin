@@ -70,7 +70,7 @@ def page(request, pk=None):
         lines = [stored_line(estimate, line) for line in estimate.lines.all()]
         card = getattr(estimate.order, "workboard_card", None)
         board_url = None
-        if card and (request.user.is_superuser or card.board.created_by_id == request.user.pk):
+        if card and card.board.created_by_id == request.user.pk:
             board_url = reverse("workboard_task_detail", args=[card.pk])
         summary = _display_summary(
             stored_summary(estimate), delivery=estimate.russia_delivery, extra=estimate.extra_expenses,

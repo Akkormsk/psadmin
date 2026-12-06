@@ -124,3 +124,8 @@ html.wb-sorting,html.wb-sorting *{cursor:grabbing!important;user-select:none!imp
 .wb-task-page .wb-dialog h2{margin-bottom:12px}
 .wb-task-page summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
 @media(max-width:640px){body.workspace-embedded .wb-task-page{padding:20px 16px 32px}.wb-task-title h1{font-size:19px}.wb-item-body{padding-left:10px}.wb-stage-body{padding-left:14px}.wb-task-workflow{gap:8px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:18px}.wb-task-statuses{flex-basis:100%;width:100%}.wb-task-page .wb-task-next{margin-left:auto;min-height:36px;padding:8px 12px;font-size:13px}.wb-task-page .wb-task-status{font-size:12px;padding:8px 9px}.wb-task-page .wb-grip{width:24px}}
+
+.wb-board-settings { position:relative; }
+.wb-board-settings > summary { cursor:pointer; list-style:none; padding:4px 8px; }
+.wb-board-settings > summary::-webkit-details-marker { display:none; }
+.wb-board-settings-menu { position:absolute; right:0; top:100%; z-index:10; white-space:nowrap; padding:8px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-pop); font-size:13px; }

@@ -143,15 +143,16 @@ class WorkBoardViewTests(TestCase):
             outcome_status=Tender.OUTCOME_WON,
         )
         self.client.force_login(admin)
+        admin_board = create_board(admin, "Исполнение")
 
         response = self.client.post(
             reverse("workboard_tender_add", args=[tender.pk]),
-            {"board_id": self.board.pk},
+            {"board_id": admin_board.pk},
         )
 
         self.assertRedirects(response, reverse("tender_selection:detail", args=[tender.pk]), fetch_redirect_response=False)
-        self.assertTrue(WorkBoardCard.objects.filter(board=self.board, tender=tender).exists())
-        self.client.post(reverse("workboard_tender_add", args=[tender.pk]), {"board_id": self.board.pk})
+        self.assertTrue(WorkBoardCard.objects.filter(board=admin_board, tender=tender).exists())
+        self.client.post(reverse("workboard_tender_add", args=[tender.pk]), {"board_id": admin_board.pk})
         self.assertEqual(WorkBoardCard.objects.filter(tender=tender).count(), 1)
         page = self.client.get(reverse("workboard_list"))
         self.assertContains(page, "workboards.css")
