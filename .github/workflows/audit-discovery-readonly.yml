@@ -7,7 +7,7 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory, rehearsal, cutover, prepare_filters, stage, activate, clear_failed]
+        options: [discovery, inventory, rehearsal, cutover, prepare_filters, stage, activate, clear_failed, sources]
       stage_sha:
         description: "Exact deployed TEST revision to build for PROD without switching"
         type: string
@@ -33,7 +33,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage' && inputs.audit_scope != 'activate' && inputs.audit_scope != 'clear_failed'
+    if: inputs.audit_scope != 'rehearsal' && inputs.audit_scope != 'cutover' && inputs.audit_scope != 'prepare_filters' && inputs.audit_scope != 'stage' && inputs.audit_scope != 'activate' && inputs.audit_scope != 'clear_failed' && inputs.audit_scope != 'sources'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -247,3 +247,25 @@ jobs:
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" python3 - < scripts/clear_failed_release_copies.py
+
+  sources:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test-server' && inputs.audit_scope == 'sources'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: psadmin-production-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure PROD access and start its sole source collector
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" python3 - < scripts/enable_prod_sources.py
