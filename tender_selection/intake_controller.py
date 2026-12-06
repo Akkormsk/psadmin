@@ -10,7 +10,7 @@ from .intake_registry import adapters,selected,scope_defaults,Policy
 from .intake_quota import available,SafeError,recover_legacy
 from .intake_runtime import Adaptive,database_capacity,resources
 from .eis_intake_rules import LocalFilter,default_rules
-from .eis_intake_store import replay,prune_expired_index
+from .eis_intake_store import replay,prune_expired_index,selection_version
 
 def report(providers,active,adaptives,errors,config,now,outcomes=None):
     with transaction.atomic():
@@ -51,7 +51,7 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
     ceiling=max(1,database_capacity())
     adaptives={a.key:Adaptive(ceiling,a.policy) for a in providers}
     global_resources=Adaptive(ceiling,Policy())
-    futures={};contexts={};planned={};replayed={};errors={};outcomes={};pruned_hour=None
+    futures={};contexts={};planned={};replayed=None;errors={};outcomes={};pruned_hour=None
     manual=manual_at is not None
     attempted=set()
     initial=EisIntakeSettings.load()
@@ -100,11 +100,16 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                     cfg.started_at=now;cfg.save(update_fields=["started_at"])
                 if cfg.enabled and pruned_hour!=now.replace(minute=0,second=0,microsecond=0):
                     prune_expired_index(now);pruned_hour=now.replace(minute=0,second=0,microsecond=0)
+                # The local selection is independent of provider network work.
+                revision=selection_version(rule,scope)
+                if replayed!=revision:
+                    replay(rule,scope)
+                    replayed=revision
                 enabled=[]
                 for a in providers:
                     key=a.key
                     if not cfg.enabled or not selected(scope,key) or not a.authorized(cfg.controller) or cfg.controller.get("source_faults",{}).get(key):
-                        planned.pop(key,None);replayed.pop(key,None)
+                        planned.pop(key,None)
                         continue
                     try:
                         if key not in contexts:contexts[key]=a.prepare(cfg,now)
@@ -112,9 +117,6 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                             planned[key]=a.manual_plan(cfg,scope,manual_at,contexts[key],planned.get(key))
                         else:
                             planned[key]=a.plan(cfg,scope,now,contexts[key],planned.get(key))
-                        replay_key=(rule.version,json.dumps({s.name:scope.get(s.name) for s in a.settings()},sort_keys=True))
-                        if replayed.get(key)!=replay_key:
-                            replay(rule,scope,source=key);replayed[key]=replay_key
                         errors.pop(key,None);enabled.append(a)
                     except Exception as exc:
                         errors[key]=str(exc) if isinstance(exc,SafeError) else type(exc).__name__

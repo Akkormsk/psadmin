@@ -67,6 +67,13 @@ def visible_found_tenders(queryset, *, show_all=False, include_board_pins=False,
     """Read persisted admission; never repeat primary or secondary filtering."""
     now = timezone.now()
     expired = 0
+    # Auto exclusion is an admission decision, not a manual archive. Apply
+    # it only to unworked incoming cards; trading and execution are untouched.
+    excluded = Q(status=Tender.NEW, review=Tender.UNREVIEWED, outcome_status=Tender.OUTCOME_DRAFT,
+                 history_record__decision_source="auto",
+                 history_record__filter_snapshot__intake__admitted=False)
+    hidden = queryset.filter(excluded).count()
+    queryset = queryset.exclude(excluded)
     if not show_all:
         expired_filter = Q(collecting_finished_at__lt=now)
         if include_board_pins:
@@ -77,7 +84,7 @@ def visible_found_tenders(queryset, *, show_all=False, include_board_pins=False,
     for tender in rows:
         tender.match_hits = []
         tender.filtered_out = False
-    return rows, 0, expired
+    return rows, hidden, expired
 
 
 def visible_incoming_tender_queryset():

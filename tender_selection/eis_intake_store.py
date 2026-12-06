@@ -6,7 +6,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from .models import Tender, TenderHistory, EisIntakeSettings
-from .eis_intake_rules import LocalFilter, default_rules, default_scope
+from .eis_intake_rules import LocalFilter, default_rules, default_scope, rules_version
 from .intake_registry import adapter_for, selected
 from .notification import parse_notification, _dt
 from .eis_source import _object
@@ -111,13 +111,29 @@ def fields(facts, now):
                 published_at=facts["published"],collecting_finished_at=facts["deadline"],eis_url=facts["url"],
                 last_pulled_at=now)
 
+def selection_version(rule, scope):
+    """One persisted revision for every local selection setting."""
+    return rules_version({"selection": 2, "rules": rule.rules, "scope": {**default_scope(), **scope}})
+
+
+def unworked_incoming():
+    return Q(tender__status=Tender.NEW, tender__review=Tender.UNREVIEWED,
+             tender__outcome_status=Tender.OUTCOME_DRAFT, tender__estimates__isnull=True)
+
+
+def eligible_index():
+    # own_funnel/was_opened are historical facts, not a user selection.
+    return (Q(tender__isnull=True, own_funnel=False, was_opened=False, outcome_status="")
+            | unworked_incoming())
+
+
 def apply_decision(history,facts,rule,now,payload=None,scope=None):
     scope=scope or default_scope()
     # Missing provider details must not be misclassified as an OKPD mismatch.
     # Only preliminarily suitable records request enrichment.
     effective=LocalFilter({**rule.rules,"okpd2":[]}) if facts.get("needs_details") else rule
     reason,hits=effective.decide(facts,now)
-    if not adapter_for(history.source).accepts(facts,scope):
+    if not selected(scope, history.source) or not adapter_for(history.source).accepts(facts,scope):
         reason="primary_scope"
     elif not reason and facts.get("needs_details"):
         reason="needs_details"
@@ -125,7 +141,7 @@ def apply_decision(history,facts,rule,now,payload=None,scope=None):
         reason="law_unknown"
     if not reason and Tender.objects.filter(law=history.law,purchase_number=facts["number"]).exclude(source=history.source).exists():
         reason="identity_conflict"
-    history.rule_version="" if reason=="primary_scope" else rule.version
+    history.rule_version=selection_version(rule,scope)
     history.plus_hits=hits["title_plus"]+hits["items_plus"]
     history.minus_hits=hits["title_minus"]+hits["items_minus"]
     history.filter_snapshot={"intake":{"source":history.source,"admitted":not reason},"hits":hits}
@@ -134,6 +150,12 @@ def apply_decision(history,facts,rule,now,payload=None,scope=None):
     history.reason_code=reason
     history.reason_text=REASONS.get(reason,"")
     history.filtered_out=None if reason=="needs_details" else bool(reason)
+    if history.tender_id:
+        # Keep the card and all saved data. The incoming list reads this
+        # same admission decision; changing filters never archives a card.
+        history.save(update_fields=["rule_version","plus_hits","minus_hits","filter_snapshot",
+            "decision_source","decision_at","reason_code","reason_text","filtered_out"])
+        return "excluded" if reason else "admitted"
     if reason:
         history.status=Tender.DISMISSED
         history.own_funnel=False
@@ -149,7 +171,7 @@ def apply_decision(history,facts,rule,now,payload=None,scope=None):
     tender=Tender.objects.create(source=history.source,law=history.law,purchase_number=facts["number"],first_seen_at=now,**values)
     # Tender.save links the same history row. Refresh before persisting decision
     # to avoid overwriting the saved identity or lifecycle metadata.
-    TenderHistory.objects.filter(pk=history.pk).update(rule_version=rule.version,
+    TenderHistory.objects.filter(pk=history.pk).update(rule_version=history.rule_version,
         plus_hits=history.plus_hits,minus_hits=history.minus_hits,filter_snapshot=history.filter_snapshot,
         decision_source="auto",decision_at=now,reason_code="",reason_text="",filtered_out=False,
         eis_index=compact(facts),eis_observed_at=history.eis_observed_at)
@@ -231,6 +253,12 @@ def observe(facts,payload,rule):
             existing.notification_checked_at=now
             existing.notification_error=""
         existing.save()
+        # Fresh provider facts are judged by exactly the same selection rules.
+        history.refresh_from_db()
+        if history.decision_source == "auto" and TenderHistory.objects.filter(pk=history.pk).filter(unworked_incoming()).exists():
+            config=EisIntakeSettings.objects.select_for_update().get(pk=1)
+            current=LocalFilter(config.rules)
+            apply_decision(history,facts,current,now,scope={**default_scope(),**config.scope})
         return "updated"
     # A previously manually processed/dismissed detached history is protected.
     if history.decision_source=="manual" or history.was_opened or history.outcome_status or history.own_funnel:
@@ -265,32 +293,36 @@ def observe(facts,payload,rule):
 def replay_one(pk,rule):
     with transaction.atomic():
         history=TenderHistory.objects.select_for_update().get(pk=pk)
-        if (history.tender_id or history.decision_source!="auto" or history.was_opened
-                or history.own_funnel or history.outcome_status or history.rule_version==rule.version
-                or "item_names" not in history.eis_index
-                or (history.collecting_finished_at is not None and history.collecting_finished_at <= timezone.now())):
+        if (history.decision_source!="auto" or "item_names" not in history.eis_index
+                or (history.collecting_finished_at is not None and history.collecting_finished_at <= timezone.now())
+                or not TenderHistory.objects.filter(pk=pk).filter(eligible_index()).exists()):
             return "protected"
         config=EisIntakeSettings.objects.select_for_update().get(pk=1)
-        if not config.enabled or not selected(config.scope,history.source) or not adapter_for(history.source).authorized(config.controller):
-            return "paused"
-        current=LocalFilter({**default_rules(),**config.rules})
-        if history.rule_version==current.version:
+        scope={**default_scope(),**config.scope}
+        current=LocalFilter(config.rules)
+        if history.rule_version==selection_version(current,scope):
             return "protected"
-        return apply_decision(history,history_facts(history),current,timezone.now(),scope={**default_scope(),**config.scope})
+        # A local decision on an existing incoming card does not require
+        # permission to collect new records from its upstream source.
+        if not history.tender_id and (not config.enabled or not selected(scope,history.source)
+                or not adapter_for(history.source).authorized(config.controller)):
+            return "paused"
+        return apply_decision(history,history_facts(history),current,timezone.now(),scope=scope)
+
 
 def replay(rule,scope,source=None):
-    # No network work: providers supply only the local scope predicate.
+    """One local replay for indexed exclusions and unworked incoming cards."""
     from .intake_registry import adapters
     scope={**default_scope(),**scope}
-    for adapter in adapters():
-        if (source is not None and source!=adapter.key) or not selected(scope,adapter.key):
-            continue
-        query=TenderHistory.objects.filter(source=adapter.key,tender__isnull=True,
-            decision_source="auto",own_funnel=False,was_opened=False,outcome_status="",
-            eis_observed_at__isnull=False,eis_index__has_key="item_names"
-        ).filter(Q(collecting_finished_at__gt=timezone.now())|Q(collecting_finished_at__isnull=True)).exclude(rule_version=rule.version)
-        query=adapter.scope_query(query,scope)
-        for pk in query.values_list("pk",flat=True).iterator(chunk_size=200):
-            if not EisIntakeSettings.objects.filter(pk=1,enabled=True).exists():
-                return
-            replay_one(pk,rule)
+    version=selection_version(rule,scope)
+    query=TenderHistory.objects.filter(
+        source__in=[a.key for a in adapters() if source is None or source==a.key],
+        decision_source="auto", eis_observed_at__isnull=False,
+        eis_index__has_key="item_names",
+    ).filter(eligible_index()).filter(
+        Q(collecting_finished_at__gt=timezone.now())|Q(collecting_finished_at__isnull=True)
+    ).exclude(rule_version=version)
+    # Do not repeatedly lock excluded records of a disabled source.
+    query=query.filter(Q(tender__isnull=False)|Q(source__in=scope["sources"]))
+    for pk in query.order_by("pk").values_list("pk",flat=True).iterator(chunk_size=200):
+        replay_one(pk,rule)

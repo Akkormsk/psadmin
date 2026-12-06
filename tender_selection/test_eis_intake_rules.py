@@ -80,6 +80,50 @@ class DirectAdmissionTests(TestCase):
         self.assertEqual(TenderHistory.objects.filter(eis_observed_at__isnull=False).count(),1)
         self.assertEqual(observe(self.facts,{},LocalFilter(self.config.rules)),"duplicate")
         self.assertEqual(Tender.objects.count(),1)
+    def test_one_replay_updates_index_and_incoming_without_deleting_or_changing_work(self):
+        from .eis_intake_store import observe,replay
+        from .models import Tender,TenderHistory
+        from .services import visible_incoming_tender_queryset
+        self.config.rules={**self.config.rules,"title_plus":"сувенир","min_price":"10000"}
+        self.config.save(update_fields=["rules"])
+        rule=LocalFilter(self.config.rules)
+        self.assertEqual(observe(self.facts,{},rule),"admitted")
+        original=Tender.objects.get()
+        working={**self.facts,"number":"0123456789026000002"}
+        observe(working,{},rule)
+        worked=Tender.objects.get(purchase_number=working["number"])
+        worked.review=Tender.INTERESTING
+        worked.save(update_fields=["review"])
+        rejected={**self.facts,"number":"0123456789026000003","price":"5000"}
+        observe(rejected,{},rule)
+        expensive={**self.facts,"number":"0123456789026000004","price":"350000"}
+        observe(expensive,{},rule)
+        self.config.rules["min_price"]="300000"
+        self.config.save(update_fields=["rules"])
+        replay(LocalFilter(self.config.rules),self.config.scope)
+        self.assertEqual(set(visible_incoming_tender_queryset().values_list("purchase_number",flat=True)),{expensive["number"]})
+        original.refresh_from_db()
+        self.assertEqual(original.status,Tender.NEW)
+        self.assertEqual(original.history_record.reason_code,"price")
+        self.assertFalse(original.history_record.filter_snapshot["intake"]["admitted"])
+        worked.refresh_from_db()
+        self.assertEqual(worked.review,Tender.INTERESTING)
+        self.assertTrue(worked.history_record.filter_snapshot["intake"]["admitted"])
+        self.config.rules["min_price"]="1000"
+        self.config.save(update_fields=["rules"])
+        replay(LocalFilter(self.config.rules),self.config.scope)
+        self.assertEqual(set(visible_incoming_tender_queryset().values_list("purchase_number",flat=True)),
+                         {original.purchase_number,rejected["number"],expensive["number"]})
+        self.assertEqual(Tender.objects.get(purchase_number=original.purchase_number).pk,original.pk)
+        self.assertEqual(TenderHistory.objects.count(),4)
+        self.assertEqual(Tender.objects.count(),4)
+        # The same action applies words, not only prices.
+        self.config.rules["items_minus"]="блокнот"
+        self.config.save(update_fields=["rules"])
+        replay(LocalFilter(self.config.rules),self.config.scope)
+        self.assertFalse(visible_incoming_tender_queryset().exists())
+        self.assertEqual(Tender.objects.count(),4)
+
     def test_closed_settings_at_commit(self):
         from .eis_intake_store import observe
         from .models import Tender
