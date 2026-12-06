@@ -86,6 +86,8 @@ rollback() {
         app psadmin python /app/scripts/swap_release_database.py \
             --active psadmin --staged "$previous" --retain "$candidate" \
             --expected-active-oid "$new_oid" --expected-staged-oid "$old_oid" || true
+    else
+        db_sql "DROP DATABASE IF EXISTS $candidate" >/dev/null 2>&1 || true
     fi
     docker tag "psadmin-web:rollback-$sha" psadmin-web:latest
     docker compose -f "$prod_compose" up -d --no-deps web caddy || true
