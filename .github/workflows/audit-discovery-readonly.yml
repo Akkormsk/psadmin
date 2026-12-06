@@ -7,7 +7,7 @@ on:
     inputs:
       audit_scope:
         type: choice
-        options: [discovery, inventory, rehearsal, cutover, prepare_filters, stage, activate, clear_failed, sources, secondary, secondary_once]
+        options: [discovery, inventory, incoming, rehearsal, cutover, prepare_filters, stage, activate, clear_failed, sources, secondary, secondary_once]
       stage_sha:
         description: "Exact deployed TEST revision to build for PROD without switching"
         type: string
@@ -52,6 +52,7 @@ jobs:
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
           audit_script=scripts/audit_discovery_readonly.py
           if [ "$AUDIT_SCOPE" = inventory ]; then audit_script=scripts/release_inventory_readonly.py; fi
+          if [ "$AUDIT_SCOPE" = incoming ]; then audit_script=scripts/audit_incoming_cleanup.py; fi
           mkdir -p inventory-results
           for container in psadmin-web-1 psadmin-test-test-web-1; do
             echo "Read-only audit: $container"
