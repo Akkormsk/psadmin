@@ -4,7 +4,7 @@
 {% block title %}Доски{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261127-shared-kanban">
-<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-card-transfer">
+<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-transfer-select">
 <script src="{% static 'tenders/workboards-drag.js' %}?v=3" defer></script>
 {% endblock %}
 
@@ -112,9 +112,12 @@
         <form method="post" id="wb-card-transfer-form">
           {% csrf_token %}
           <h2>Перенести на доску</h2>
-          <label class="wb-file-field">Доска<select class="form-control" name="board_id" required>
-            {% for board in boards %}{% if board.pk != selected_board.pk %}<option value="{{ board.pk }}">{{ board.name }}</option>{% endif %}{% endfor %}
-          </select></label>
+          <div class="wb-file-field wb-transfer-field">
+            <span id="wb-transfer-board-label">Доска</span>
+            <select class="form-control" name="board_id" aria-labelledby="wb-transfer-board-label" tabindex="-1" required>
+              {% for board in boards %}{% if board.pk != selected_board.pk %}<option value="{{ board.pk }}">{{ board.name }}</option>{% endif %}{% endfor %}
+            </select>
+          </div>
           <p class="wb-hint">Карточка попадёт в очередь выбранной доски. Подзадачи и их выполнение сохранятся.</p>
           <div class="wb-actions wb-dialog-actions"><button type="button" class="button-secondary" onclick="this.closest('dialog').close()">Отмена</button><button type="submit" class="button-success">Перенести</button></div>
         </form>

@@ -144,3 +144,10 @@ html.wb-sorting,html.wb-sorting *{cursor:grabbing!important;user-select:none!imp
 .wb-card-menu button:hover,.wb-card-menu button:focus-visible { background:var(--surface-2); }
 .wb-card-menu button.wb-delete-board { color:var(--negative-ink); }
 @media(hover:none){.wb-card-menu-trigger{opacity:1;pointer-events:auto;}}
+
+/* Keep the shared custom select inside the transfer dialog's layout.
+   No wrapping label: it would also activate the hidden native select. */
+.wb-transfer-field .custom-select { display:block; width:100%; min-width:0; }
+.wb-transfer-field .custom-select__button { font-size:13px; overflow-wrap:anywhere; }
+.wb-transfer-field .custom-select__menu { position:static; width:100%; margin-top:6px; max-height:min(200px, 30vh); box-shadow:none; }
+.wb-transfer-field .custom-select__option { font-size:13px; overflow-wrap:anywhere; }
