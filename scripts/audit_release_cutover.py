@@ -125,3 +125,13 @@ print(json.dumps(dict(
 result = docker("exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
                 "psadmin-web-1", "python", "manage.py", "shell", "--no-imports", "-c", source_probe)
 print("PROD intake status:", result.strip().splitlines()[-1])
+secondary_log = Path.home() / "psadmin-release-private/secondary-once.log"
+if secondary_log.exists():
+    lines = secondary_log.read_text(errors="replace").splitlines()
+    print("PROD secondary cycle summary:", json.dumps({
+        "log_lines": len(lines),
+        "reported_jobs": sorted({key for key in (
+            "notifications", "docs", "outcomes", "протоколы", "сроки", "уборка")
+            if any("autopull: " + key in line for line in lines)}),
+        "exception_reports": sum(" failed" in line or "Traceback" in line for line in lines),
+    }, ensure_ascii=False))
