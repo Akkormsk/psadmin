@@ -76,7 +76,7 @@ class BoundedControllerIntegrationTests(TransactionTestCase):
         pressure={"memory_used":100*1024**2,"headroom":400*1024**2,"rss_mb":100,"cpu_busy":False,"disk_free":1024**3}
         with patch.dict("os.environ",{"EAT_API_TOKEN":"offline","EAT_EXT_SYSTEM":"offline","EIS_TOKEN":"offline","TENDER_SOURCE_NETWORK_ENABLED":"1","PSADMIN_SHARED_INTAKE_QUOTA_DIR":"","PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED":"0"}),patch.object(eis.Adapter,"prepare",return_value=directory),patch.object(Client,"manifest",return_value=("test",{})) as manifest,patch("tender_selection.eat_api._send",side_effect=send) as eat_send,patch("tender_selection.intake_controller.resources",return_value=pressure),patch("tender_selection.intake_runtime.resources",return_value=pressure):
             result=run(watch=False,manual_at=at,manual_deadline=at+timedelta(seconds=30))
-        self.assertEqual(result["incomplete"],0)
+        self.assertEqual(result["incomplete"],0,(result,list(EisCollectionCell.objects.exclude(state="done").values("source","period","state","error")),EisIntakeSettings.load().controller.get("providers")))
         self.assertEqual(manifest.call_count,1)
         self.assertEqual(eat_send.call_count,2)
         self.assertEqual(EisCollectionCell.objects.filter(source="eat",period="snap",state="done").count(),1)

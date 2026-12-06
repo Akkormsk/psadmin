@@ -129,7 +129,7 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                         count=sum(1 for x,_ in futures.values() if x.key==a.key)
                         if len(futures)>=ceiling or not adaptives[a.key].allowed(count,db_slots=database_capacity()) or not available(a,now):continue
                         try:
-                            cell=(a.manual_next(scope,now,contexts[a.key],planned[key],attempted)
+                            cell=(a.manual_next(scope,now,contexts[a.key],planned[a.key],attempted)
                                   if manual else a.next_task(scope,now,contexts[a.key]))
                             if cell is None:continue
                             a.claim(cell)
