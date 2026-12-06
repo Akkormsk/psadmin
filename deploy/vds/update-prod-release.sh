@@ -31,6 +31,21 @@ docker inspect psadmin-db-1 psadmin-caddy-1 psadmin-source-collector-1 >/dev/nul
 # Build a versioned image BEFORE copying any private configuration.
 docker build --build-arg GIT_SHA="$sha" -t "psadmin-web:release-$sha" -f "$new_dir/Dockerfile" "$stage" >"$private/build.log" 2>&1 || { echo "Build failed; private log: $private/build.log"; exit 1; }
 test "$(docker run --rm --entrypoint cat "psadmin-web:release-$sha" /app/.release-sha)" = "$sha"
+# Check available storage before taking the live application offline. Keep every valid dump.
+latest_dump="$(find "$HOME/psadmin-release-private" -name prod.dump.sha256 -type f -printf '%T@ %h\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
+if [ -n "$latest_dump" ]; then
+  test -s "$latest_dump/prod.dump"
+  dump_bytes="$(stat -c %s "$latest_dump/prod.dump")"
+else
+  dump_bytes=0
+fi
+available="$(df -B1 --output=avail "$private" | tail -1 | tr -d ' ')"
+required=$((dump_bytes + dump_bytes / 5 + 536870912))
+echo "Backup disk preflight: available=$available required=$required bytes"
+if [ "$available" -lt "$required" ]; then
+  echo "Insufficient disk space for verified backup; PROD left running."
+  exit 2
+fi
 cp -- "$old_dir/.env" "$private/prod.env"
 python3 - "$old_dir/.env" "$new_dir/.env" "$sha" <<'PY'
 import sys

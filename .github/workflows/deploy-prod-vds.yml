@@ -63,6 +63,23 @@ jobs:
           sha="$(git rev-parse HEAD)"
           archive="/home/deploy/psadmin-main-${sha}-${GITHUB_RUN_ID}.tar.gz"
           git archive --format=tar "$sha" | gzip -9 > release.tar.gz
+          # Reclaim only the known incomplete dump from the failed 06 Dec release.
+          # No verified backup, database volume, or running image is deleted.
+          ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'bash -ec '"'"'
+            exec 8>"$HOME/.psadmin-production-release.lock"
+            flock -n 8
+            bad="$HOME/psadmin-release-private/update-LxeipgKM"
+            good="$HOME/psadmin-release-private/update-HvkJ1O50"
+            if [ -f "$bad/prod.dump" ] && [ ! -e "$bad/prod.dump.sha256" ] && [ ! -e "$bad/prod.dump.list" ]; then
+              test -s "$good/prod.dump"
+              test -s "$good/prod.dump.list"
+              sha256sum -c "$good/prod.dump.sha256" >/dev/null
+              rm -- "$bad/prod.dump"
+              echo "Removed only the incomplete dump from the failed release."
+            fi
+            docker builder prune -f
+            df -h "$HOME"
+          '"'"''
           scp -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes release.tar.gz "deploy@$SSH_HOST:$archive"
           # Run from a real file: Docker can otherwise consume the unread SSH script.
           ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
