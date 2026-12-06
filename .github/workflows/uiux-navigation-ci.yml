@@ -37,6 +37,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - run: node --check static/tenders/workboards-drag.js
       - name: Offline targeted regressions
         run: |
-          python manage.py test core.test_navigation tenders.test_workboards tenders.test_personal_boards tenders.test_workboard_ownership orders.test_orders tender_selection.test_import_number --noinput -v 2
+          python manage.py test core.test_navigation tenders.test_workboards tenders.test_personal_boards tenders.test_workboard_ownership tenders.test_workboard_capabilities orders.test_orders tender_selection.test_import_number --noinput -v 2

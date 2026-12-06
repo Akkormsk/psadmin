@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 from tender_selection.models import Tender
 
 from .models import WorkBoard, WorkBoardCard, WorkBoardColumn
-from .workboards import (add_column, create_board, create_task_card, create_tender_card, move_card,
+from .workboards import (add_column, create_board, create_task_card, create_tender_card, move_card, transfer_card,
                          task_progress, edit_task_work, create_task_from_plan, delete_card, delete_board, visible_boards, set_default_order_board, _order_destination)
 
 
@@ -167,6 +167,26 @@ def workboard_card_move(request, card_id):
     if request.POST.get("from_task") == "1" and card.task_id:
         return redirect("workboard_task_detail", card_id=card.pk)
     return _board_redirect(board)
+
+
+@login_required
+@require_POST
+def workboard_card_transfer(request, card_id):
+    card = get_object_or_404(WorkBoardCard, pk=card_id)
+    source = _board_for_user(request.user, card.board_id)
+    try:
+        board_id = int(request.POST.get("board_id", ""))
+    except (ValueError, TypeError):
+        messages.error(request, "Выберите доску.")
+        return _board_redirect(source)
+    destination = _board_for_user(request.user, board_id)
+    try:
+        transfer_card(card, destination, request.user)
+    except ValidationError as error:
+        messages.error(request, _error_text(error))
+        return _board_redirect(source)
+    messages.success(request, f"Карточка перенесена на доску «{destination.name}».")
+    return _board_redirect(source)
 
 
 @login_required

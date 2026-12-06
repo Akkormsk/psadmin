@@ -65,3 +65,70 @@ class PersonalBoardTests(TestCase):
         self.client.force_login(other_user)
         self.assertEqual(self.client.post(reverse("workboard_delete", args=[first.pk])).status_code, 403)
         self.assertTrue(visible_boards(user).filter(pk=first.pk).exists())
+
+    def test_transfer_preserves_card_task_and_progress_and_allows_empty_board_deletion(self):
+        from .models import WorkBoardCard, TenderCommercialItem
+        from .workboards import edit_task_work, task_progress
+
+        user = get_user_model().objects.create_user("transfer-owner")
+        self.client.force_login(user)
+        source = self.client.get(reverse("workboard_list")).context["selected_board"]
+        destination = create_board(user, "Производство")
+        card = create_task_card(source, name="Не потерять", description="Описание")
+        edit_task_work(card, user, "add_item", {"name": "Подзадача"})
+        item = TenderCommercialItem.objects.get(task=card.task)
+        edit_task_work(card, user, "add_step", {"item_id": item.pk, "name": "Этап", "criterion": "Готово"})
+        before = task_progress(card.task)
+        page = self.client.get(reverse("workboard_list"))
+        self.assertContains(page, "Перенести на доску")
+        self.assertContains(page, "Действия карточки")
+        url = reverse("workboard_card_transfer", args=[card.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url, {"board_id": destination.pk}).status_code, 302)
+        card.refresh_from_db()
+        self.assertEqual(card.board, destination)
+        self.assertEqual(card.column.kind, "queue")
+        self.assertEqual(card.task.description, "Описание")
+        self.assertEqual(task_progress(card.task)["total"], before["total"])
+        self.assertTrue(TenderCommercialItem.objects.filter(pk=item.pk, task=card.task).exists())
+        self.assertEqual(WorkBoardCard.objects.filter(task=card.task).count(), 1)
+        self.client.post(reverse("workboard_delete", args=[source.pk]))
+        self.assertFalse(visible_boards(user).filter(pk=source.pk).exists())
+        self.assertTrue(destination.cards.filter(pk=card.pk).exists())
+
+    def test_transfer_rejects_foreign_destination_and_source_even_for_admin(self):
+        user = get_user_model().objects.create_user("transfer-user")
+        admin = get_user_model().objects.create_superuser("transfer-admin", password="x")
+        source = create_board(user, "Моя")
+        foreign = create_board(admin, "Чужая")
+        card = create_task_card(source, name="Закрытая")
+        url = reverse("workboard_card_transfer", args=[card.pk])
+        self.client.force_login(user)
+        self.assertEqual(self.client.post(url, {"board_id": foreign.pk}).status_code, 403)
+        self.client.force_login(admin)
+        self.assertEqual(self.client.post(url, {"board_id": foreign.pk}).status_code, 403)
+        card.refresh_from_db()
+        self.assertEqual(card.board, source)
+
+    def test_transfer_preserves_order_and_tender_references(self):
+        from orders.models import Order
+        from tender_selection.models import Tender
+        from .models import WorkBoardCard
+        from .workboards import create_tender_card
+
+        user = get_user_model().objects.create_superuser("transfer-business", password="x")
+        self.client.force_login(user)
+        source = create_board(user, "Начальная")
+        destination = create_board(user, "Конечная")
+        order = Order.objects.create(name="Заказ")
+        order_card = WorkBoardCard.objects.create(board=source, column=source.columns.get(kind="queue"), order=order)
+        tender = Tender.objects.create(purchase_number="999", title="Тендер", outcome_status=Tender.OUTCOME_WON)
+        tender_card = create_tender_card(source, tender)
+        for card in (order_card, tender_card):
+            self.client.post(reverse("workboard_card_transfer", args=[card.pk]), {"board_id": destination.pk})
+            card.refresh_from_db()
+            self.assertEqual(card.board, destination)
+            self.assertEqual(card.column.kind, "queue")
+        self.assertEqual(order_card.order_id, order.pk)
+        self.assertEqual(tender_card.tender_id, tender.pk)
+        self.assertFalse(source.cards.exists())

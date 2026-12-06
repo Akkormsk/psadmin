@@ -3,6 +3,52 @@
   if (!board) return;
   const status = document.querySelector('[data-board-move-status]');
   let dragged = null, busy = false, suppressClick = false;
+  const menu = document.getElementById('wb-card-menu');
+  const deleteForm = document.getElementById('wb-card-delete-form');
+  const transferForm = document.getElementById('wb-card-transfer-form');
+  const transferDialog = document.getElementById('wb-card-transfer-dialog');
+  let activeTrigger = null, selectedTrigger = null;
+  function closeMenu(focus = false) {
+    if (activeTrigger) {
+      activeTrigger.setAttribute('aria-expanded', 'false');
+      if (focus) activeTrigger.focus();
+    }
+    activeTrigger = null;
+    if (menu) menu.hidden = true;
+  }
+  if (menu && deleteForm) {
+    board.addEventListener('click', event => {
+      const trigger = event.target.closest('[data-card-menu-trigger]');
+      if (!trigger || busy || suppressClick) return;
+      if (activeTrigger === trigger) { closeMenu(true); return; }
+      closeMenu();
+      activeTrigger = selectedTrigger = trigger;
+      trigger.setAttribute('aria-expanded', 'true');
+      deleteForm.action = trigger.dataset.deleteUrl;
+      if (transferForm) transferForm.action = trigger.dataset.transferUrl;
+      menu.hidden = false;
+      const rect = trigger.getBoundingClientRect();
+      menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+      menu.style.top = Math.max(8, rect.bottom + menu.offsetHeight + 8 > window.innerHeight ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4) + 'px';
+      menu.querySelector('button').focus({preventScroll:true});
+    });
+    document.addEventListener('click', event => {
+      if (!menu.contains(event.target) && !event.target.closest('[data-card-menu-trigger]')) closeMenu();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && activeTrigger) { event.preventDefault(); closeMenu(true); }
+    });
+    window.addEventListener('resize', () => closeMenu());
+    window.addEventListener('scroll', () => closeMenu(), true);
+    menu.querySelector('[data-card-transfer]')?.addEventListener('click', () => {
+      closeMenu(true);
+      transferDialog.showModal();
+    });
+    deleteForm.addEventListener('submit', event => {
+      if (!selectedTrigger || !confirm(selectedTrigger.dataset.deleteWarning)) event.preventDefault();
+      closeMenu(true);
+    });
+  }
   function clearTargets() { board.querySelectorAll('.is-drop-target').forEach(n => n.classList.remove('is-drop-target')); }
   board.addEventListener('click', e => {
     const card = e.target.closest('[data-board-card]');
@@ -42,6 +88,7 @@
   board.addEventListener('dragstart', e => {
     const card = e.target.closest('[data-board-card]');
     if (!card || busy || e.target.closest('button,form')) { e.preventDefault(); return; }
+    closeMenu();
     dragged = card; suppressClick = true;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', card.dataset.moveUrl);
@@ -70,7 +117,7 @@
     if (column === card.closest('[data-board-column]')) return;
     busy = true; status.hidden = true;
     try {
-      const token = card.querySelector('[name=csrfmiddlewaretoken]').value;
+      const token = deleteForm.querySelector('[name=csrfmiddlewaretoken]').value;
       const response = await fetch(card.dataset.moveUrl, {
         method:'POST', credentials:'same-origin',
         headers:{'X-CSRFToken':token,'Accept':'application/json'},

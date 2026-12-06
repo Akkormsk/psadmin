@@ -4,8 +4,8 @@
 {% block title %}Доски{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261127-shared-kanban">
-<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-board-delete">
-<script src="{% static 'tenders/workboards-drag.js' %}?v=2" defer></script>
+<link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-card-transfer">
+<script src="{% static 'tenders/workboards-drag.js' %}?v=3" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -91,9 +91,7 @@
           <div class="kb-column__cards">
             {% for card in column.visible_cards %}
               <article class="kb-card" data-board-card data-card-id="{{ card.pk }}" data-move-url="{% url 'workboard_card_move' card.pk %}" draggable="true">
-                <form class="kb-card__dismiss wb-card-delete" method="post" action="{% url 'workboard_card_delete' card.pk %}" onsubmit="return confirm('{% if card.task %}Удалить задачу, её подзадачи, маршруты и историю выполнения?{% else %}Убрать карточку с доски? Сам тендер сохранится.{% endif %}')">
-                  {% csrf_token %}<button type="submit" class="hover-action" title="Удалить карточку" aria-label="Удалить карточку">×</button>
-                </form>
+                <button type="button" class="kb-card__dismiss wb-card-menu-trigger" aria-label="Действия карточки" aria-expanded="false" aria-controls="wb-card-menu" title="Действия карточки" data-card-menu-trigger data-transfer-url="{% url 'workboard_card_transfer' card.pk %}" data-delete-url="{% url 'workboard_card_delete' card.pk %}" data-delete-warning="{% if card.task %}Удалить задачу, её подзадачи, маршруты и историю выполнения?{% elif card.order %}Убрать карточку с доски? Сам заказ сохранится.{% else %}Убрать карточку с доски? Сам тендер сохранится.{% endif %}">⋯</button>
                 {% if card.work_subject %}
                   <a class="kb-card__title wb-card-open" draggable="false" data-workspace-open data-workspace-title="{{ card.work_subject.name }}" href="{% url 'workboard_task_detail' card.pk %}">{{ card.work_subject.name }}</a>
                   {% if card.progress.total %}<div class="wb-card-progress"><div><span data-progress-count>{{ card.progress.done }} из {{ card.progress.total }} подзадач</span><span data-progress-percent>{{ card.progress.percent }}%</span></div><progress max="100" value="{{ card.progress.percent }}" aria-label="Выполнение подзадач"></progress></div>{% endif %}
@@ -107,6 +105,23 @@
         </section>
         {% endfor %}
       </section>
+      <div id="wb-card-menu" class="wb-card-menu" hidden>
+        {% if boards|length > 1 %}<button type="button" data-card-transfer>Перенести на доску</button>{% endif %}
+        <form id="wb-card-delete-form" method="post">{% csrf_token %}<button type="submit" class="wb-delete-board">Удалить</button></form>
+      </div>
+      {% if boards|length > 1 %}
+      <dialog id="wb-card-transfer-dialog" class="wb-dialog">
+        <form method="post" id="wb-card-transfer-form">
+          {% csrf_token %}
+          <h2>Перенести на доску</h2>
+          <label class="wb-file-field">Доска<select class="form-control" name="board_id" required>
+            {% for board in boards %}{% if board.pk != selected_board.pk %}<option value="{{ board.pk }}">{{ board.name }}</option>{% endif %}{% endfor %}
+          </select></label>
+          <p class="wb-hint">Карточка попадёт в очередь выбранной доски. Подзадачи и их выполнение сохранятся.</p>
+          <div class="wb-actions wb-dialog-actions"><button type="button" class="button-secondary" onclick="this.closest('dialog').close()">Отмена</button><button type="submit" class="button-success">Перенести</button></div>
+        </form>
+      </dialog>
+      {% endif %}
     {% else %}
       <div class="ts-empty">Пока нет досок. Создайте первую доску.</div>
     {% endif %}

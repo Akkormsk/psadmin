@@ -15,6 +15,7 @@ urlpatterns = [
     path("boards/cards/<int:card_id>/task/", workboard_views.workboard_task_detail, name="workboard_task_detail"),
     path("boards/cards/<int:card_id>/task/edit/", workboard_views.workboard_task_edit, name="workboard_task_edit"),
     path("boards/<int:board_id>/tasks/import/", workboard_views.workboard_task_import, name="workboard_task_import"),
+    path("boards/cards/<int:card_id>/transfer/", workboard_views.workboard_card_transfer, name="workboard_card_transfer"),
     path("boards/cards/<int:card_id>/move/", workboard_views.workboard_card_move, name="workboard_card_move"),
     path("boards/cards/<int:card_id>/delete/", workboard_views.workboard_card_delete, name="workboard_card_delete"),
     path("assistant/", assistant_ui.console, name="assistant_console"),

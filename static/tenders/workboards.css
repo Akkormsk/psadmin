@@ -133,3 +133,14 @@ html.wb-sorting,html.wb-sorting *{cursor:grabbing!important;user-select:none!imp
 .wb-board-settings-menu .wb-delete-board { display:block; width:100%; text-align:left; margin-top:4px; }
 .wb-delete-board { color:var(--negative-ink); }
 .wb-delete-board:hover { background:var(--tint-negative); color:var(--negative-ink); }
+
+/* A single floating card menu is outside the horizontally scrolling kanban. */
+.wb-card-menu-trigger { z-index:2; opacity:0; pointer-events:none; border:0; background:var(--surface); color:var(--ink-2); border-radius:6px; font-size:18px; line-height:1; min-width:26px; min-height:26px; padding:2px; box-shadow:none; cursor:pointer; }
+[data-board-card]:hover .wb-card-menu-trigger,[data-board-card]:focus-within .wb-card-menu-trigger,.wb-card-menu-trigger[aria-expanded=true] { opacity:1; pointer-events:auto; }
+.wb-card-menu-trigger:hover { background:var(--surface-2); color:var(--ink); }
+.wb-card-menu { position:fixed; z-index:1100; min-width:170px; max-width:calc(100vw - 16px); padding:5px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-sm); box-shadow:var(--shadow-pop); }
+.wb-card-menu form { margin:0; }
+.wb-card-menu button { display:block; width:100%; text-align:left; border:0; background:transparent; box-shadow:none; padding:9px 11px; border-radius:6px; font-size:13px; color:var(--ink); }
+.wb-card-menu button:hover,.wb-card-menu button:focus-visible { background:var(--surface-2); }
+.wb-card-menu button.wb-delete-board { color:var(--negative-ink); }
+@media(hover:none){.wb-card-menu-trigger{opacity:1;pointer-events:auto;}}

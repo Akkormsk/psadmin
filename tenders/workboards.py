@@ -209,6 +209,30 @@ def move_card(card, column):
     return locked
 
 
+@transaction.atomic
+def transfer_card(card, destination, actor):
+    """Move the existing card to the queue of another personal board."""
+    from django.core.exceptions import PermissionDenied
+
+    board_ids = {card.board_id, destination.pk}
+    boards = {b.pk: b for b in WorkBoard.objects.filter(pk__in=board_ids).order_by("pk").select_for_update()}
+    if len(boards) != len(board_ids) or any(b.created_by_id != actor.pk for b in boards.values()):
+        raise PermissionDenied
+    if card.board_id == destination.pk:
+        raise ValidationError("Выберите другую доску.")
+    queue = WorkBoardColumn.objects.select_for_update().get(board_id=destination.pk, kind=WorkBoardColumn.Kind.QUEUE)
+    locked = WorkBoardCard.objects.select_for_update().get(pk=card.pk)
+    if locked.board_id != card.board_id:
+        raise ValidationError("Карточка уже перемещена. Обновите страницу.")
+    if locked.import_key and destination.cards.filter(import_key=locked.import_key).exists():
+        raise ValidationError("На выбранной доске уже есть задача с таким ключом импорта.")
+    locked.board = destination
+    locked.column = queue
+    locked.position = _next_card_position(queue)
+    locked.save(update_fields=["board", "column", "position", "updated_at"])
+    return locked
+
+
 def task_progress(task):
     items = []
     for item in task.commercial_items.order_by("position", "pk"):

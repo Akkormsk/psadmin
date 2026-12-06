@@ -9,7 +9,7 @@ from .provider_calculators import ProviderCalculatorError, calculate_provider_bi
 from .proposals import apply_batch
 from .production_actions import add_route_calculation_sources, confirm_proposed_stage, confirm_route_training, deactivate_lesson, deactivate_route_knowledge, confirm_counterparty_with_stages, draft_production_counterparty, draft_production_feedback, reopen_confirmed_route, restore_requirement_to_route, revise_route_build, save_manual_training_example, select_route_catalog_product, start_route_build
 from .estimate_actions import set_tender_estimate_status, EstimateActionError
-from .workboards import add_column, create_board, create_task_card, create_task_from_plan, create_tender_card, delete_card, delete_board, edit_task_work, move_card
+from .workboards import add_column, create_board, create_task_card, create_task_from_plan, create_tender_card, delete_card, delete_board, edit_task_work, move_card, transfer_card
 from .product_editing import save_manual_step, save_products
 
 
@@ -165,6 +165,13 @@ def assistant_move_card(user, payload):
     return {"card_id": card.pk, "column_id": card.column_id}
 
 
+def assistant_transfer_card(user, payload):
+    card = _run_workboard(lambda: transfer_card(
+        _card_for_user(user, payload["card_id"]), _board_for_user(user, payload["board_id"]), user,
+    ))
+    return {"card_id": card.pk, "board_id": card.board_id, "column_id": card.column_id}
+
+
 def assistant_edit_task(user, payload):
     data = {key: value for key, value in payload.items() if key not in {"card_id", "action"}}
     card = _run_workboard(lambda: edit_task_work(
@@ -223,6 +230,11 @@ register_tool(AssistantTool(
     "workboard.card_move", "Переместить карточку", "Перемещает карточку в другую колонку той же доски.",
     {"card_id": {"type": "integer", "required": True, "reference": {"model": "tenders.WorkBoardCard", "label": ["task", "tender"]}}, "column_id": {"type": "integer", "required": True, "reference": {"model": "tenders.WorkBoardColumn", "label": "name"}}},
     False, True, False, assistant_move_card, source="tenders.workboards.move_card",
+))
+register_tool(AssistantTool(
+    "workboard.card_transfer", "Перенести карточку на другую доску", "Перемещает существующую карточку в очередь другой личной доски, сохраняя связанные данные.",
+    {"card_id": {"type": "integer", "required": True, "reference": {"model": "tenders.WorkBoardCard", "label": ["task", "tender"]}}, "board_id": {"type": "integer", "required": True, "reference": {"model": "tenders.WorkBoard", "label": "name"}}},
+    False, True, False, assistant_transfer_card, source="tenders.workboards.transfer_card",
 ))
 register_tool(AssistantTool(
     "workboard.task_edit", "Изменить состав и выполнение задачи", "Изменяет задачу, подзадачи, этапы или проверки через общий исполнитель карточки.",
