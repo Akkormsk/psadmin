@@ -2530,3 +2530,17 @@ body.workspace-embedded .provider-detail-page__card { display:grid; min-height:c
 :where(details:not([class]),details.disclosure) > summary:hover { color:var(--ink); }
 :where(details:not([class]),details.disclosure) > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
 @media(prefers-reduced-motion:reduce) { :where(details:not([class]),details.disclosure) > summary::before { transition:none; } }
+
+/* Global application switcher is not part of any application's tab strip. */
+.app-navigation { flex-wrap: wrap; padding-right: min(220px, 22vw); }
+.app-switcher { position: relative; flex: 0 0 auto; }
+.app-switcher summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; padding: 6px 8px; border-radius: var(--radius-sm); }
+.app-switcher summary::-webkit-details-marker { display: none; }
+.app-switcher[open] summary, .app-switcher summary:hover { background: var(--surface-2); color: var(--ink); }
+.app-switcher__links { position: absolute; top: calc(100% + 5px); left: 0; z-index: 1001; display: grid; min-width: 186px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); }
+.app-switcher__links a { display: block; padding: 9px 12px; border-radius: var(--radius-sm); white-space: nowrap; }
+.app-switcher__links a:hover, .app-switcher__links a:focus-visible { background: var(--surface-2); color: var(--ink); }
+@media (max-width: 768px) {
+  .app-navigation { padding-right: 0; gap: 8px; }
+  .app-switcher__links { position: fixed; top: 80px; left: 16px; right: 16px; }
+}

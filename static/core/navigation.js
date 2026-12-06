@@ -48,6 +48,18 @@
     });
   }
   restoreLink();
+  var appSwitcher = document.querySelector("[data-app-switcher]");
+  if (appSwitcher) {
+    document.addEventListener("click", function (event) {
+      if (appSwitcher.open && !appSwitcher.contains(event.target)) appSwitcher.open = false;
+    });
+    appSwitcher.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && appSwitcher.open) {
+        appSwitcher.open = false;
+        appSwitcher.querySelector("summary").focus();
+      }
+    });
+  }
   if (current) {
     var pending = read("pending");
     try { sessionStorage.removeItem(prefix + "pending"); } catch (_) {}

@@ -117,3 +117,31 @@ class NavigationRenderingTests(TestCase):
         self.assertContains(response, 'class="ts-refresh__settings"')
         self.assertContains(response, "<span>Настройки</span>")
         self.assertNotContains(response, 'class="ts-refresh__params"')
+
+    def test_tenders_and_boards_are_separate_top_level_apps(self):
+        for view in ("list", "kanban"):
+            response = self.client.get(reverse("tender_selection:list") + "?view=" + view)
+            self.assertContains(response, "<h1>Тендеры</h1>", html=True)
+            self.assertContains(response, 'aria-label="Раздел тендеров"')
+            nav_html = response.content.decode().split('aria-label="Раздел тендеров"', 1)[1].split("</nav>", 1)[0]
+            self.assertIn("Входящие", nav_html)
+            self.assertIn("Торги", nav_html)
+            self.assertNotIn("Доски", nav_html)
+            self.assertContains(response, 'data-app-switch="boards"')
+        boards = self.client.get(reverse("workboard_list"))
+        self.assertContains(boards, "<h1>Доски</h1>", html=True)
+        self.assertContains(boards, "<title>Доски</title>", html=True)
+        self.assertNotContains(boards, 'aria-label="Раздел тендеров"')
+        self.assertContains(boards, 'data-app-switch="tenders"')
+        self.assertContains(boards, 'aria-label="Выбор доски"')
+
+    def test_global_switcher_respects_roles_and_embedded_pages(self):
+        manager = get_user_model().objects.create_user("navigation-manager", password="x")
+        self.client.force_login(manager)
+        response = self.client.get(reverse("workboard_list"))
+        self.assertContains(response, 'data-app-switch="boards"')
+        self.assertContains(response, 'data-app-switch="orders"')
+        self.assertNotContains(response, 'data-app-switch="tenders"')
+        self.assertNotContains(response, 'data-app-switch="data"')
+        self.assertNotContains(response, 'data-app-switch="payroll"')
+        self.assertNotContains(self.client.get(reverse("workboard_list") + "?workspace=1"), "data-app-switcher")

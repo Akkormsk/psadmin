@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
-    <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261203-green">
+    <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261206-app-switcher">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -31,10 +31,11 @@
     <nav class="app-navigation" aria-label="Навигация">
       {% if app_nav.parent.url == '/' %}<a href="{% url 'index' %}" data-navigation-home>← На главную</a>
       {% else %}<a href="{{ app_nav.parent.url }}" data-navigation-back data-navigation-scope="{{ app_nav.parent.scope }}" data-navigation-remember="{{ app_nav.parent.remember }}">← {{ app_nav.parent.label }}</a><a href="{% url 'index' %}" data-navigation-home>На главную</a>{% endif %}
+      {% include "core/_app_switcher.html" %}
     </nav>
     {% endif %}
     {% if app_nav.current and app_nav.current.scope %}<span hidden data-navigation-current data-navigation-user="{{ request.user.pk }}" data-navigation-url="{{ app_nav.current.url }}" data-navigation-scope="{{ app_nav.current.scope }}" data-navigation-remember="{{ app_nav.current.remember }}"></span>{% endif %}
-    <script defer src="{% static 'core/navigation.js' %}?v=20261205-1" data-navigation-user="{{ request.user.pk }}"></script>
+    <script defer src="{% static 'core/navigation.js' %}?v=20261206-app-switcher" data-navigation-user="{{ request.user.pk }}"></script>
     {% endif %}
     <div class="toast-stack" aria-live="polite" aria-atomic="true">
         {% for message in messages %}

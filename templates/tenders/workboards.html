@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Тендеры{% endblock %}
+{% block title %}Доски{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'tender_selection/tenders.css' %}?v=20261127-shared-kanban">
 <link rel="stylesheet" href="{% static 'tenders/workboards.css' %}?v=20261206-1">
@@ -11,8 +11,7 @@
 {% block content %}
 <div class="container">
   <a href="/" class="back-link">← На главную</a>
-  <h1>Тендеры</h1>
-  {% include "tender_selection/_nav.html" with active="workboards" %}
+  <h1>Доски</h1>
   <div class="wb-board-navigation">
     {% if boards %}
     <nav class="workboards-switcher" aria-label="Выбор доски">
