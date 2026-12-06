@@ -655,6 +655,15 @@ def notification_for(tender, *, force: bool = False) -> dict | None:
 DOCUMENT_PREFETCH_PAUSE_SECONDS = 10
 
 
+def _secondary_working(query):
+    """Direct mode: background point requests only for our active pipeline."""
+    from .eis_intake_rules import direct_mode
+    if not direct_mode():
+        return query
+    return query.filter(Q(status=Tender.NEW,review=Tender.INTERESTING)|Q(status=Tender.PUSHED),
+                        archived_at__isnull=True).exclude(outcome_status__in=(Tender.OUTCOME_WON,Tender.OUTCOME_LOST,Tender.OUTCOME_NOT_PARTICIPATED))
+
+
 def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_PAUSE_SECONDS) -> tuple[int, int]:
     """Фоновая докачка документов для общего кэша,
     у тендеров с ещё открытым приёмом заявок — ближайший срок подачи первым. К моменту
@@ -666,7 +675,7 @@ def retry_pending_documents(*, limit: int = 8, pause: float = DOCUMENT_PREFETCH_
     from .notification import parse_notification
 
     tenders = (
-        Tender.objects.filter(law="fz44", source=Tender.EIS, collecting_finished_at__gte=timezone.now())
+        _secondary_working(Tender.objects.filter(law="fz44", source=Tender.EIS, collecting_finished_at__gte=timezone.now()))
         .exclude(status=Tender.DISMISSED).exclude(notification_raw={})
         .order_by("collecting_finished_at")
     )
@@ -712,7 +721,7 @@ def retry_pending_notifications(*, limit: int = 10, recent: int = 300) -> tuple[
     )
     attempted = succeeded = 0
     tenders = (
-        Tender.objects.filter(never_checked | failed_earlier, law="fz44", source=Tender.EIS)
+        _secondary_working(Tender.objects.filter(never_checked | failed_earlier, law="fz44", source=Tender.EIS))
         .order_by("-last_pulled_at")[:recent]
     )
     for tender in tenders:
@@ -737,11 +746,14 @@ def retry_pending_deadlines(*, limit: int = 10, pause: float = None) -> tuple[in
         pause = gosplan.THROTTLE_SECONDS
     now = timezone.now()
     settings = FilterSettings.load()
-    tenders = Tender.objects.filter(
-        law="fz44", source=Tender.EIS, status=Tender.NEW, review=Tender.UNREVIEWED,
-        collecting_finished_at__lt=now,
-        collecting_finished_at__gte=now - timedelta(days=settings.incoming_ttl_days),
-    ).order_by("-collecting_finished_at")[:limit]
+    from .eis_intake_rules import direct_mode
+    base=Tender.objects.filter(law="fz44",source=Tender.EIS,
+        collecting_finished_at__lt=now,collecting_finished_at__gte=now-timedelta(days=settings.incoming_ttl_days))
+    if direct_mode():
+        base=_secondary_working(base)
+    else:
+        base=base.filter(status=Tender.NEW,review=Tender.UNREVIEWED)
+    tenders=base.order_by("-collecting_finished_at")[:limit]
 
     attempted = succeeded = 0
     for tender in tenders:
@@ -1159,7 +1171,7 @@ def retry_pending_outcomes(*, limit: int = 5) -> tuple[int, int]:
     иначе оставляет цену/снижение как есть, а решение по-прежнему за администратором.
     Идёт мелкими порциями по тому же паттерну, что retry_pending_documents/_risks."""
     attempted = succeeded = 0
-    tenders = Tender.objects.filter(
+    tenders = _secondary_working(Tender.objects.filter(
         Q(outcome_status=Tender.OUTCOME_PENDING, outcome_checked_at__isnull=True)
         | Q(outcome_status=Tender.OUTCOME_PUBLISHED, outcome_checked_at__lt=timezone.now() - CONTRACT_RECHECK)
         # Архивный показанный тендер, который мы не отслеживали (см. purge_stale) —
@@ -1169,7 +1181,7 @@ def retry_pending_outcomes(*, limit: int = 5) -> tuple[int, int]:
             protocol_checked_at__isnull=False, outcome_checked_at__isnull=True)
         | Q(status=Tender.DISMISSED, contract_price__isnull=False, contract_winner_inn="",
             outcome_checked_at__lt=timezone.now() - CONTRACT_RECHECK)
-    ).filter(source=Tender.EIS).order_by("created_at")[:50]
+    ).filter(source=Tender.EIS)).order_by("created_at")[:50]
     for tender in tenders:
         if attempted >= limit:
             break
@@ -1461,7 +1473,7 @@ def retry_pending_protocols(*, limit: int = 6, pause: float = PROTOCOL_PAUSE_SEC
     from .protocols import ProtocolError
 
     now = timezone.now()
-    base = Tender.objects.filter(protocol={}, law="fz44", source=Tender.EIS)
+    base = _secondary_working(Tender.objects.filter(protocol={}, law="fz44", source=Tender.EIS))
     bidding = base.filter(
         Q(protocol_checked_at__isnull=True) | Q(protocol_checked_at__lt=now - PROTOCOL_RECHECK),
         outcome_status=Tender.OUTCOME_PENDING, collecting_finished_at__lt=now,

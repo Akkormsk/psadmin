@@ -16,6 +16,8 @@ services:
       TENDER_DISCOVERY_ROLE: standalone
       TENDER_DISCOVERY_FEED_DIR: /var/lib/psadmin-test-discovery
       GOSPLAN_QUOTA_DIR: /var/lib/psadmin-shared-quota
+      PSADMIN_SHARED_INTAKE_QUOTA_DIR: /var/lib/psadmin-shared-quota
+      PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED: "1"
       GOSPLAN_RECEIPTS_DIR: /var/lib/psadmin-test-discovery
       GOSPLAN_CLIENT_ID: test
       GOSPLAN_REQUESTS_PER_MINUTE: ${PSADMIN_TEST_GOSPLAN_REQUESTS_PER_MINUTE:-9}

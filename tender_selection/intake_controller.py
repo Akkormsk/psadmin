@@ -39,6 +39,8 @@ def fault(adapter,error):
         cfg.save(update_fields=["controller"])
 
 def run(watch=True, *, manual_at=None, manual_deadline=None):
+    if manual_at is not None and (watch or manual_deadline is None):
+        raise SafeError("manual collection requires a fixed deadline and no watch")
     if connection.vendor!="postgresql":
         raise SafeError("controller requires PostgreSQL")
     with connection.cursor() as c:
@@ -54,6 +56,7 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
     attempted=set()
     initial=EisIntakeSettings.load()
     frozen=(initial.scope,initial.rules)
+    frozen_scope={**scope_defaults(),**initial.scope}
     reason=""
     try:
         now=timezone.now()
@@ -93,7 +96,7 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                         continue
                     break
                 rule=LocalFilter({**default_rules(),**cfg.rules})
-                if cfg.enabled and cfg.started_at is None:
+                if cfg.enabled and not manual and cfg.started_at is None:
                     cfg.started_at=now;cfg.save(update_fields=["started_at"])
                 if cfg.enabled and pruned_hour!=now.replace(minute=0,second=0,microsecond=0):
                     prune_expired_index(now);pruned_hour=now.replace(minute=0,second=0,microsecond=0)
@@ -160,12 +163,12 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
         if manual:
             counts={"done":0,"incomplete":0}
             for a in providers:
-                if not selected(scope,a.key):
+                if not selected(frozen_scope,a.key):
                     continue
                 if a.key not in planned:
                     counts["incomplete"]+=1
                     continue
-                cells=a.manual_cells(scope,contexts[a.key],planned[a.key])
+                cells=a.manual_cells(frozen_scope,contexts[a.key],planned[a.key])
                 counts["done"]+=cells.filter(state="done").count()
                 counts["incomplete"]+=cells.exclude(state__in=("done","split")).count()
             return {**counts,"reason":reason or ("Не все участки завершены" if counts["incomplete"] else "")}

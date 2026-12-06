@@ -25,7 +25,12 @@ def direct_mode():
 
 def source_network_enabled():
     # Allows a shared credential to have a single live request budget during cutover.
-    return os.getenv("TENDER_SOURCE_NETWORK_ENABLED", "1") == "1"
+    if os.getenv("TENDER_SOURCE_NETWORK_ENABLED","1")!="1":
+        return False
+    if os.getenv("PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED")=="1":
+        from .intake_shared_budget import ready
+        return ready()
+    return True
 
 def default_scope():
     from .intake_registry import scope_defaults

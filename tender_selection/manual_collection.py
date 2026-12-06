@@ -49,7 +49,8 @@ def running():
 
 def start():
     from .eis_intake_rules import source_network_enabled
-    if not manual_environment() or not source_network_enabled():
+    from .intake_shared_budget import ready
+    if not manual_environment() or not source_network_enabled() or not ready():
         raise ValueError("Ручной сбор недоступен: общий лимит источников ещё не подключён.")
     cfg=EisIntakeSettings.load()
     if not cfg.controller.get("activation_verified"):
@@ -81,7 +82,8 @@ def execute(at,expected_signature,lock_fd):
     from .eis_intake_rules import source_network_enabled
     from .intake_controller import run
     from .intake_registry import adapters,selected
-    if not manual_environment() or not source_network_enabled():
+    from .intake_shared_budget import ready
+    if not manual_environment() or not source_network_enabled() or not ready():
         raise CommandError("Ручной сбор доступен только на TEST с общим лимитом.")
     if lock_fd is None:
         raise CommandError("Запустите разовый обход кнопкой.")
@@ -98,6 +100,7 @@ def execute(at,expected_signature,lock_fd):
     previous=cfg.enabled
     # Safety ceiling for the lifetime of a single process, not an API rate.
     deadline=at+timedelta(seconds=int(os.getenv("PSADMIN_MANUAL_MAX_SECONDS","21600")))
+    os.environ["PSADMIN_MANUAL_DEADLINE"]=str(deadline.timestamp())
     set_status(state="running",started_at=at.isoformat(),finished_at=None,reason="",done=0,incomplete=0)
     EisIntakeSettings.objects.filter(pk=1).update(enabled=True)
     try:
