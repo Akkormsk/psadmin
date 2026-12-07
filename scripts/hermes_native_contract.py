@@ -85,6 +85,8 @@ def get(path, key=KEY):
 
 
 def main():
+    assert os.geteuid() != 0, "The pinned gateway must run without root privileges"
+    print("Native probe UID:", os.geteuid(), flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", 18081), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     home = Path(tempfile.mkdtemp(prefix="hermes-native-"))
