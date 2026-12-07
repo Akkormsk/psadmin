@@ -16,3 +16,5 @@
 `manage.py gateway_balance`), `spend_rub(usage, model)` (оценка стоимости
 вызова из точных токенов ответа), `RATES_RUB_PER_M` (тарифы моделей, ₽ за 1M
 токенов — обновлять из дашборда AI Gateway при появлении новых моделей).
+
+Hermes manual chat pilot: store native response usage (input/output/cache/reasoning/API call count only if supplied), tool output count, elapsed time and start/end timestamps on each visible assistant event. GPT-6 Luna public ordinary rate 14/68 RUB per million input/output tokens verified 07.12.2026 (https://timeweb.cloud/services/ai-gateway); estimate without cache adjustments only, not actual billing. Missing usage/rate/count is unknown, never zero. Shared export includes per-turn metadata and total only when all turns have estimates. Actual Timeweb charges and actual provider request counts reconcile using the dedicated key request logs (https://timeweb.cloud/docs/ai-gateway/logs); no confirmed direct billing API or actual reconciliation in this change. Provider key cap remains mandatory.

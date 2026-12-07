@@ -14,6 +14,7 @@ from xlrd.biffh import XLRDError
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
+from django.db import transaction
 
 from .assistant_agent import reply
 from .models import ConversationAttachment, OwnerFeedbackEvent, OwnerInteraction
@@ -131,21 +132,37 @@ def _conversations(user):
     return OwnerInteraction.objects.filter(context__kind=CONVERSATION_KIND, context__owner_id=user.pk, status="open").order_by("-created_at")
 
 
+@transaction.atomic
 def clear_conversations(user):
+    from django.contrib.auth import get_user_model
+    get_user_model().objects.select_for_update().get(pk=user.pk)
     conversations = OwnerInteraction.objects.filter(
         context__kind=CONVERSATION_KIND, context__owner_id=user.pk,
     )
-    # QuerySet.delete is atomic and cascades only to messages and attachments.
-    _total, deleted = conversations.delete()
-    return deleted.get(OwnerInteraction._meta.label, 0)
+    ids = list(conversations.select_for_update().values_list("pk", flat=True))
+    protected = set(OwnerFeedbackEvent.objects.filter(
+        interaction_id__in=ids, scope="assistant_conversation",
+        payload__kind="confirmation_required", payload__data__origin="external_mcp_action",
+    ).values_list("interaction_id", flat=True))
+    protected.update(conversations.filter(engine_key="hermes").values_list("pk", flat=True))
+    if conversations.filter(engine_key="hermes", context__hermes_turn__state__in=["running", "unknown"]).exists():
+        raise ValueError("Нельзя очищать историю до завершения или сверки запуска Hermes.")
+    protected.update(OwnerFeedbackEvent.objects.filter(
+        interaction_id__in=ids, scope="assistant_conversation", payload__kind="external_action_receipt",
+    ).values_list("interaction_id", flat=True))
+    archived = conversations.filter(pk__in=protected, status="open").update(status="archived")
+    _total, deleted = conversations.filter(pk__in=ids).exclude(pk__in=protected).delete()
+    return archived + deleted.get(OwnerInteraction._meta.label, 0)
 
 
 def create_conversation(user, title="", context=None):
     title = title.strip() or "Новая рабочая беседа"
     context = context if isinstance(context, dict) else {}
     context = {key: str(value)[:240] for key, value in context.items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
+    from .hermes_chat import ENGINE, owner_enabled
     return OwnerInteraction.objects.create(
         status="open",
+        engine_key=ENGINE if owner_enabled(user) else "",
         question=title,
         context={"kind": CONVERSATION_KIND, "title": title, "owner_id": user.pk, "business_context": context},
     )
@@ -161,6 +178,7 @@ def serialize_conversation(conversation):
         "title": conversation.context.get("title") or conversation.question,
         "business_context": conversation.context.get("business_context", {}),
         "created_at": conversation.created_at.isoformat(),
+        **({"engine": conversation.engine_key} if conversation.engine_key else {}),
     }
 
 
@@ -258,6 +276,12 @@ def add_assistant_message(conversation, text, kind="text", data=None):
 
 
 def respond(conversation, user, text, context=None, attachments=None):
+    from .hermes_chat import ENGINE, owner_enabled, respond_native
+    from .hermes_transport import HermesError
+    if conversation.engine_key == ENGINE:
+        return respond_native(conversation, user, text, context, attachments)
+    if owner_enabled(user):
+        raise HermesError("Это старая беседа. Начните новую беседу Hermes.")
     text = text.strip()
     context = {key: str(value)[:240] for key, value in (context or {}).items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
     attachments = attachments or active_attachments(conversation, user)

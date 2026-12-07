@@ -776,6 +776,8 @@ def _json_from_model(content, *, strict_root=False):
 
 
 def _ai_gateway_json(prompt, upload=None, scan_ocr=False, max_tokens=6000, image_data_urls=None, image_detail="high", timeout=90, network_attempts=3, json_attempts=2, model=None, response_contract="", capture_incomplete_response=False, reasoning_effort=None, thinking=None, shared_context=None, image_labels=None):
+    from .model_call_policy import require_model_calls_allowed
+    require_model_calls_allowed()
     api_key = os.getenv("TIMEWEB_AI_API_KEY", "").strip()
     base_url = os.getenv("TIMEWEB_AI_BASE_URL", "https://api.timeweb.ai/v1").rstrip("/")
     model = (model or "").strip() or os.getenv("TIMEWEB_AI_MODEL", "gemini/gemini-3.1-flash-lite").strip()
@@ -2164,6 +2166,8 @@ def _embedding_model():
 
 
 def _embedding_vectors(texts, model=None):
+    from .model_call_policy import require_model_calls_allowed
+    require_model_calls_allowed()
     api_key = os.getenv("TIMEWEB_AI_API_KEY", "").strip()
     base_url = os.getenv("TIMEWEB_AI_BASE_URL", "https://api.timeweb.ai/v1").rstrip("/")
     model = model or _embedding_model()

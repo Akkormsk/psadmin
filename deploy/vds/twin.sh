@@ -33,6 +33,8 @@ stop_automatic_workers() {
 
 case "${1:-}" in
   up)
+    # Stop only the dedicated TEST Hermes before its shared network namespace changes.
+    if docker container inspect psadmin-test-hermes >/dev/null 2>&1; then docker rm -f psadmin-test-hermes >/dev/null; fi
     twin --profile mcp-pilot stop mcp-pilot
     stop_automatic_workers
     twin build test-web
@@ -43,6 +45,7 @@ case "${1:-}" in
     wait_healthy
     ;;
   refresh-db)
+    if docker container inspect psadmin-test-hermes >/dev/null 2>&1; then docker rm -f psadmin-test-hermes >/dev/null; fi
     twin --profile mcp-pilot stop mcp-pilot
     stop_automatic_workers
     twin stop test-web

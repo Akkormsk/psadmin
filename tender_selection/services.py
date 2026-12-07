@@ -2003,6 +2003,8 @@ def tender_document_pdf(user, tender_id, document_index):
 @transaction.atomic
 def refresh_document_analysis(user, tender_id, *, routes_only=False):
     """Schedule the shared complete intake refresh; do not create an estimate."""
+    from tenders.model_call_policy import require_model_calls_allowed
+    require_model_calls_allowed()
     import threading
     from tenders.models import TenderComputeJob
 

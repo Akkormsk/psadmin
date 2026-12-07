@@ -142,13 +142,14 @@ register_tool(AssistantTool(
     "Точно повторяет кнопку «В работу»: переводит входящий тендер на оценку и запускает штатную фоновую оценку рисков. Не даёт произвольно менять технический статус.",
     {'tender_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tender_selection.Tender', 'label': ['purchase_number', 'title']}}}, False, True, True, _start_evaluation,
     source="tender_selection.services.update_tender_review",
+    model_effect="Может запустить предметную фоновую оценку рисков.",
 ))
 register_tool(AssistantTool(
     "tender.documents_list", "Показать документы тендера",
     "Показывает имена и ссылки на прикреплённые к выбранному тендеру документы. Перед разбором содержания сначала получи этот список.",
     {"tender_id": {"type": "integer", "description": "Идентификатор выбранного тендера"}},
     True, False, True, lambda user, payload: list_tender_documents(user, payload["tender_id"]),
-    source="tender_selection.services.list_tender_documents",
+    source="tender_selection.services.list_tender_documents", mcp_direct_read=True,
 ))
 register_tool(AssistantTool(
     "tender.document_preview", "Разобрать документ тендера",
@@ -190,6 +191,7 @@ register_tool(AssistantTool(
     {'tender_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tender_selection.Tender', 'label': ['purchase_number', 'title']}}, 'interaction_id': {'type': 'integer', 'required': True, 'label': 'Запрос уточнения', 'reference': {'model': 'tenders.OwnerInteraction', 'label': ['question']}}, 'answer': {'type': 'string', 'required': True, 'label': 'Ответ'}},
     False, True, True, _answer_owner_question,
     source="tender_selection.services.answer_tender_owner_question",
+    model_effect="Может запустить фоновый пересчёт маршрута с расходом ИИ.",
 ))
 register_tool(AssistantTool(
     "tender.document_proposals", "Принять или отклонить состав из документации",
@@ -209,6 +211,7 @@ register_tool(AssistantTool(
     False, True, True,
     lambda user, payload: _tender_action(refresh_document_analysis, user, payload, "tender_id"),
     source="tender_selection.services.refresh_document_analysis",
+    model_effect="Запускает специализированный фоновый анализ документов и маршрутов с отдельным бюджетом ИИ.",
 ))
 
 register_tool(AssistantTool(
@@ -228,6 +231,7 @@ register_tool(AssistantTool(
     False, True, True,
     lambda user, payload: _tender_action(import_tender_by_number, user, payload, "purchase_number"),
     source="tender_selection.services.import_tender_by_number",
+    model_effect="Новая карточка может попасть в штатную очередь предметного анализа.",
 ))
 
 register_tool(AssistantTool(
@@ -236,7 +240,7 @@ register_tool(AssistantTool(
     {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}},
     True, False, False,
     lambda user, payload: _tender_action(tender_refresh_status_for, user, payload, "tender_id"),
-    source="tender_selection.services.tender_refresh_status_for",
+    source="tender_selection.services.tender_refresh_status_for", mcp_direct_read=True,
 ))
 
 register_tool(AssistantTool(
@@ -244,7 +248,7 @@ register_tool(AssistantTool(
     "Читает тот же маршрут, что выдвижное окно позиции: этапы, актуальность и требующие уточнения сведения. Не запускает ИИ и не создаёт расчёт.",
     {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}, "source_item_id": {"type": "integer", "required": True, "label": "Товарная позиция", "reference": {"model": "tenders.TenderSourceItem", "label": ["original_text"]}}},
     True, False, True, lambda user, payload: _tender_action(source_route_for, user, payload, "tender_id", "source_item_id"),
-    source="tender_selection.services.source_route_for",
+    source="tender_selection.services.source_route_for", mcp_direct_read=True,
 ))
 
 
@@ -252,7 +256,7 @@ register_tool(AssistantTool(
     "tender.intake_readiness", "Готовность всех входящих",
     "Читает общий счётчик всех текущих входящих: завершённые этапы, подтверждение профиля, готовые маршруты и причины незавершённости. Ничего не запускает и не изменяет.",
     {}, True, False, True, lambda user, payload: intake_readiness_for(user),
-    source="tender_selection.services.intake_readiness_for",
+    source="tender_selection.services.intake_readiness_for", mcp_direct_read=True,
 ))
 
 

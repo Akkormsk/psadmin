@@ -31,6 +31,8 @@ def json_from_model(content: str) -> dict:
 
 def chat_json(system: str, user: str, *, model: str, max_tokens: int, timeout: int = 90, thinking=None, reasoning_effort=None) -> dict:
     """Возвращает {'data': dict, 'usage': dict}."""
+    from tenders.model_call_policy import require_model_calls_allowed
+    require_model_calls_allowed()
     api_key = os.getenv("TIMEWEB_AI_API_KEY", "").strip()
     base_url = os.getenv("TIMEWEB_AI_BASE_URL", "https://api.timeweb.ai/v1").rstrip("/")
     if not api_key:
