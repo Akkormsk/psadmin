@@ -148,8 +148,20 @@ document.addEventListener('submit',async event=>{
 
 // Route structure editor: local draft, one save; no AI or supplier requests.
 (() => {
+  function renumber(form) {
+    const rows=[...form.querySelectorAll('[data-route-draft-row]')];
+    rows.forEach((line,index)=>{
+      const number=index+1;
+      line.querySelector('[data-route-number]').textContent=number;
+      line.querySelector('select').setAttribute('aria-label','Этап '+number);
+      line.querySelector('[data-route-remove]').setAttribute('aria-label','Удалить этап '+number);
+    });
+    form.querySelector('[data-route-add]').disabled=rows.length>=12;
+  }
   function row(form, id, process, name) {
-    const line=document.createElement('div');line.className='ts-manual-step__fields';line.dataset.routeDraftRow='';
+    const item=document.createElement('li');
+    const line=document.createElement('div');line.className='training-route__step ts-route-edit-row';line.dataset.routeDraftRow='';
+    const number=document.createElement('span');number.className='ts-route-edit-number';number.dataset.routeNumber='';number.setAttribute('aria-hidden','true');
     if(id)line.dataset.stepId=id;
     const select=document.createElement('select');select.required=true;select.setAttribute('aria-label','Этап маршрута');
     const empty=new Option('Выберите этап','');select.add(empty);
@@ -157,10 +169,12 @@ document.addEventListener('submit',async event=>{
     if(options)select.append(options.content.cloneNode(true));
     if(process && ![...select.options].some(o=>o.value===process))select.add(new Option(name,process));
     select.value=process||'';
-    const remove=document.createElement('button');remove.type='button';remove.className='ts-product-icon';remove.dataset.routeRemove='';remove.setAttribute('aria-label','Удалить этап');remove.title='Удалить этап';remove.textContent='×';
-    line.append(select,remove);form.querySelector('[data-route-draft]').append(line);
+    const remove=document.createElement('button');remove.type='button';remove.className='ts-route-edit-remove';remove.dataset.routeRemove='';remove.title='Удалить этап';
+    remove.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6M14 10v6"/></svg>';
+    line.append(number,select,remove);item.append(line);form.querySelector('[data-route-draft]').append(item);renumber(form);
+    return select;
   }
-  function close(slot,form){form.hidden=true;slot.querySelector('[data-product-calculation-body]').hidden=false;form.querySelector('[data-route-draft]').replaceChildren();form.querySelector('[data-route-edit-error]').textContent='';}
+  function close(slot,form){form.hidden=true;slot.querySelector('[data-product-calculation-body]').hidden=false;slot.querySelector('[data-route-edit]').setAttribute('aria-pressed','false');form.querySelector('[data-route-draft]').replaceChildren();form.querySelector('[data-route-edit-error]').textContent='';}
   document.addEventListener('click',event=>{
     const button=event.target.closest('[data-route-edit],[data-route-add],[data-route-remove],[data-route-cancel]');
     if(!button)return;
@@ -169,10 +183,10 @@ document.addEventListener('submit',async event=>{
       if(!form.hidden){close(slot,form);return;}
       form.querySelector('[data-route-draft]').replaceChildren();
       for(const original of form.querySelectorAll('[data-route-original]'))row(form,original.dataset.stepId,original.dataset.processId,original.dataset.processName);
-      slot.querySelector('[data-product-calculation-body]').hidden=true;form.hidden=false;
+      slot.querySelector('[data-product-calculation-body]').hidden=true;form.hidden=false;button.setAttribute('aria-pressed','true');
     }else if(button.hasAttribute('data-route-cancel'))close(slot,form);
-    else if(button.hasAttribute('data-route-remove'))button.closest('[data-route-draft-row]').remove();
-    else if(form.querySelectorAll('[data-route-draft-row]').length<12)row(form,'','','');
+    else if(button.hasAttribute('data-route-remove')){button.closest('li').remove();renumber(form);}
+    else if(form.querySelectorAll('[data-route-draft-row]').length<12)row(form,'','','').focus();
   });
   document.addEventListener('submit',async event=>{
     const form=event.target.closest('[data-route-structure-editor]');if(!form)return;event.preventDefault();
@@ -196,6 +210,6 @@ document.addEventListener('submit',async event=>{
         else document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:result.economy}));
       }
     }catch(problem){if(error.isConnected)error.textContent=problem.message;else window.alert(problem.message);}
-    finally{delete form.dataset.saving;form.querySelectorAll('button,select').forEach(node=>node.disabled=false);}
+    finally{delete form.dataset.saving;form.querySelectorAll('button,select').forEach(node=>node.disabled=false);renumber(form);}
   });
 })();

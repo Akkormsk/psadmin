@@ -353,3 +353,16 @@ class MarketChartsSmokeTests(SimpleTestCase):
         self.assertEqual(result['price']['count'], 3)
         self.assertEqual(result['participants']['missing'], 1)
         self.assertEqual(result['same_customer_count'], 2)
+
+
+    def test_route_editor_keeps_compact_numbered_chain(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        template = (root / 'templates/tender_selection/_product_route_section.html').read_text()
+        script = (root / 'static/tender_selection/product-editing.js').read_text()
+        css = (root / 'static/tender_selection/product-editing.css').read_text()
+        self.assertIn('class="training-route__steps" data-route-draft', template)
+        self.assertIn('class="ts-route-edit-actions"', template)
+        self.assertIn('training-route__step ts-route-edit-row', script)
+        self.assertIn('renumber(form)', script)
+        self.assertIn('flex:1 1 0;min-width:0;width:100%', css)

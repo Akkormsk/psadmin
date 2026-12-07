@@ -59,3 +59,29 @@
   .ts-product-inline-finance .ts-finance-cell::before { content:attr(data-label); display:block; font-size:.6875rem; color:var(--ink-3); }
   .ts-product-inline-finance .ts-finance-cell { align-self:end; }
 }
+
+
+/* Route structure: the existing green route chain, with compact editable rows. */
+.ts-product-calculation > .ts-product-title-edit { margin-bottom:12px; }
+.ts-product-calculation > .ts-product-title-edit h4 { margin:0; }
+[data-route-edit][aria-pressed="true"] { border-color:var(--border-positive);background:var(--tint-positive);color:var(--accent-strong); }
+[data-route-structure-editor] { margin:0;min-width:0; }
+[data-route-structure-editor][hidden], [data-product-calculation-body][hidden] { display:none!important; }
+[data-route-structure-editor] .ts-route-edit-row { display:flex;align-items:center;gap:9px;padding:7px 10px;min-height:44px;box-sizing:border-box; }
+.ts-route-edit-number { flex:0 0 22px;width:22px;height:22px;display:grid;place-items:center;border-radius:6px;background:var(--tint-positive);color:var(--positive-ink);font-size:12px;font-weight:700; }
+[data-route-structure-editor] .ts-route-edit-row select { box-sizing:border-box;flex:1 1 0;min-width:0;width:100%;max-width:100%;height:34px;min-height:34px;margin:0;padding:4px 30px 4px 9px;border:1px solid var(--field-border);border-radius:7px;background-color:var(--surface);color:var(--ink);font:inherit;font-size:13px;line-height:1.3;box-shadow:none; }
+[data-route-structure-editor] .ts-route-edit-row select:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
+[data-route-structure-editor] .ts-route-edit-remove { flex:0 0 30px;width:30px;height:30px;min-height:0;padding:0;margin:0;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--ink-3);box-shadow:none;cursor:pointer; }
+[data-route-structure-editor] .ts-route-edit-remove:hover { background:light-dark(#fce9e9,#402729);color:light-dark(#ad3434,#ffa0a0); }
+[data-route-edit] svg,[data-route-structure-editor] svg { display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round; }
+.ts-route-edit-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap; }
+.ts-route-edit-actions .ts-manual-step__buttons { margin-left:auto; }
+[data-route-structure-editor] [data-route-add] { display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 8px;font-size:12px;color:var(--accent-strong);border-color:transparent; }
+[data-route-structure-editor] [data-route-add]:hover { background:var(--tint-positive); }
+[data-route-structure-editor] button:disabled { opacity:.55;cursor:default; }
+[data-route-structure-editor] .form-error { font-size:12px;margin:6px 0 0; }
+[data-route-structure-editor] .form-error:empty { display:none; }
+@container tender-route (max-width:22rem) {
+  [data-route-structure-editor] .ts-route-edit-row { gap:6px;padding:7px; }
+  [data-route-structure-editor] .ts-route-edit-row select { padding-left:6px; }
+}
