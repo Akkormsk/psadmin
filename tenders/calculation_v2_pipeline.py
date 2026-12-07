@@ -2689,7 +2689,10 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
     cached, pending, reused_decisions = [], [], []
     for item in items:
         plan = plans.get(item.pk)
-        if plan and (plan.steps.exists() or not processes) and (plan.metadata.get('manual_structure') or _route_input_matches(plan, item.source_item, processes, knowledge, answers[item.source_item_id])) and plan.status in {"planned", "ready", "needs_review"}:
+        if plan and (plan.steps.exists() or not processes) and (
+                plan.metadata.get('manual_structure') or (
+                _route_input_matches(plan, item.source_item, processes, knowledge, answers[item.source_item_id])
+                and plan.status in {"planned", "ready", "needs_review"})):
             cached.append(_saved_route_decision(item.pk, plan))
         elif item.source_item.is_active and (draft := draft_plans.get((item.source_item_id, fingerprints[item.pk]))) and draft.steps.exists():
             reused_decisions.append(_saved_route_decision(item.pk, draft))

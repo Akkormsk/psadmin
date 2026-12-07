@@ -186,7 +186,7 @@ document.addEventListener('submit',async event=>{
       steps:rows.map(node=>({id:node.dataset.stepId?Number(node.dataset.stepId):null,process_id:Number(node.querySelector('select').value)}))};
     form.dataset.saving='1';form.querySelectorAll('button,select').forEach(node=>node.disabled=true);error.textContent='';
     try{
-      const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.elements.csrfmiddlewaretoken.value},body:JSON.stringify(payload)});
+      const response=await fetch(form.getAttribute('action'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.elements.csrfmiddlewaretoken.value},body:JSON.stringify(payload)});
       const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось сохранить маршрут.');
       const holder=document.createElement('div');holder.innerHTML=result.html;
       const fresh=holder.querySelector('[data-product-calculation]');if(!fresh)throw Error('Маршрут сохранён. Обновите карточку.');

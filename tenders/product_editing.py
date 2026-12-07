@@ -690,6 +690,15 @@ def save_route_prices(user, estimate, data):
         if subject is None:
             raise ValueError('У строки расчёта нет связи с товаром.')
         good = subject.commercial_item if line.component_id else subject
+        from .models import ComponentRoutePlan
+        plans = ComponentRoutePlan.objects.filter(commercial_item=good, component__status='active', scope='component')
+        if line.component_id:
+            plans = plans.filter(component_id=line.component_id)
+        plan = plans.order_by('-pk').first()
+        if plan and plan.metadata.get('manual_structure'):
+            posted_steps = (production.get('route') or {}).get('processes') or []
+            if [str(step.get('id')) for step in posted_steps] != [str(step.pk) for step in plan.steps.order_by('position')]:
+                raise ValueError('Маршрут изменился. Откройте карточку заново.')
         updates.append((good, subject, _merge_automatic_route_price(subject, automatic, line.quantity)))
     for good, subject, update in updates:
         if not _update_existing_route_cost(user, tender, good, subject, update, allow_manual=True):

@@ -714,3 +714,23 @@ class ProductEditingTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(len(source_route_snapshots(self.tender)[self.source.pk]['steps']), 1)
         self.assertFalse(self.tender.estimates.get().lines.get().requirements['card_edit']['known'])
+
+        # An additional step uses the same registry and remains unpriced.
+        route = source_route_snapshots(self.tender)[self.source.pk]
+        payload['revision'] = [step['id'] for step in route['steps']]
+        payload['steps'].append({'id': None, 'process_id': first.pk})
+        response = self.client.post(url, payload, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(len(source_route_snapshots(self.tender)[self.source.pk]['steps']), 2)
+        self.assertEqual(OwnerFeedbackEvent.objects.filter(interaction__engine_key='manual_route').count(), 3)
+        # A subsequent routing job reuses the owner's route without provider work.
+        class NoRouter:
+            def route(router, **kwargs):
+                raise AssertionError('Manual structure must not be rebuilt')
+        plan = ComponentRoutePlan.objects.get(pk=route['plan_id'])
+        plan.status = 'stale'
+        plan.save(update_fields=['status'])
+        job = TenderComputeJob.objects.create(tender=self.tender)
+        component = self.good.components.get(status='active')
+        decisions = route_tender_batch(job, NoRouter(), _items=[component])
+        self.assertEqual(list(decisions[0].process_ids), [replacement.pk, first.pk])
