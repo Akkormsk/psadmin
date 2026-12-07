@@ -39,6 +39,12 @@ class IntakeRefreshTests(TestCase):
             self.assertNotIn('cost', tender_refresh_status_for(manager, self.tender.pk))
 
     def setUp(self):
+        # This fixture invokes the worker synchronously inside Django TestCase's
+        # transaction; the actual background worker owns its own connection.
+        if isinstance(self, TestCase):
+            connection_cleanup = patch('django.db.close_old_connections')
+            connection_cleanup.start()
+            self.addCleanup(connection_cleanup.stop)
         route_fixtures.SourceRouteTests.setUp(self)
         self.user = get_user_model().objects.create_superuser('intake-owner', password='test')
         self.client.force_login(self.user)

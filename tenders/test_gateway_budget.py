@@ -62,3 +62,23 @@ class SpendRubStillWorksTests(SimpleTestCase):
     def test_known_model_rate_unchanged_by_the_catalog_rewrite(self):
         cost = gateway_budget.spend_rub({"prompt_tokens": 1_000_000, "completion_tokens": 0}, "openai/gpt-4.1-mini")
         self.assertEqual(cost, 54)
+
+
+class OptionalCostLimitTests(SimpleTestCase):
+    def test_no_cap_is_not_a_default_amount(self):
+        from decimal import Decimal
+        from unittest.mock import patch
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, GatewayBatchRouter
+        from tenders.source_memory import RequestLimits
+        with patch.dict('os.environ', {'CALCULATION_V2_ROUTE_MAX_COST_RUB': ''}):
+            self.assertIsNone(GatewayBatchRouter().max_cost_rub)
+        engine = GatewayDocumentEnricher()
+        engine.cost_rub = 100
+        self.assertIsNone(engine.remaining_budget())
+        self.assertIsNone(gateway_budget.optional_cost_limit(''))
+        self.assertEqual(gateway_budget.remaining_cost_limit(Decimal('12'), 10), Decimal('2'))
+        self.assertEqual(gateway_budget.optional_cost_limit('0'), Decimal('0'))
+        with patch('tenders.gateway_budget.model_catalog', return_value=[{'id': 'openai/gpt-4.1-mini', 'max_input_tokens': 1000000, 'max_output_tokens': 32000}]):
+            self.assertTrue(RequestLimits('openai/gpt-4.1-mini', None, 32000).fits(500000, 32000))
+            self.assertFalse(RequestLimits('openai/gpt-4.1-mini', Decimal('10'), 32000).fits(500000, 32000))
+            self.assertFalse(RequestLimits('openai/gpt-4.1-mini', None, 32000).fits(990000, 32000))

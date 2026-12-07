@@ -184,7 +184,8 @@ def mark_tender_inputs_changed(tender, *, commercial_ids=()):
             data['stale'] = True
             current.risk_assessment = data
             current.save(using=using, update_fields=['risk_assessment'])
-        invalidate_analysis(current, kind='risk')
+        if not notice_only_current:
+            invalidate_analysis(current, kind='risk')
         tender.risk_assessment = current.risk_assessment
         if commercial_ids:
             ComponentRoutePlan.objects.using(using).filter(commercial_item__tender=current, commercial_item_id__in=commercial_ids,
