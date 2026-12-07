@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     env:
-      TARGET_SHA: ${{ inputs.target_sha || vars.PSADMIN_MCP_TEST_DEPLOY_SHA }}
+      TARGET_SHA: ${{ inputs.target_sha }}
       GH_TOKEN: ${{ github.token }}
       SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
     steps:
@@ -56,8 +56,7 @@ jobs:
         if: steps.gate.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          git fetch origin "$TARGET_SHA"
-          git show "$TARGET_SHA:requirements-mcp.txt" > pilot-requirements.txt
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/requirements-mcp.txt?ref=$TARGET_SHA" > pilot-requirements.txt
           mkdir deps
           python -m pip install --no-cache-dir --target deps -r pilot-requirements.txt
           tar -czf pilot-deps.tar.gz -C deps .
