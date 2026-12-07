@@ -50,11 +50,11 @@ jobs:
       - name: Verify PROD configuration matches TEST
         run: |
           python - <<'PY'
-          import subprocess, yaml
+          import subprocess, re
           def verify(text):
-              services=yaml.safe_load(text)['services']
               for name in ('web','intake-worker'):
-                  assert services[name]['environment'].get('CALCULATION_V2_SOURCE_MEMORY_ENABLED') == '1', name
+                  service=re.search(r'(?ms)^  '+name+r':\n(.*?)(?=^  [a-z][a-z-]*:|^\S|\Z)', text)
+                  assert service and re.search(r'(?m)^      CALCULATION_V2_SOURCE_MEMORY_ENABLED: "1"$', service.group(1)), name
           old=subprocess.check_output(['git','show','50a63234cd319336893a3463ace90812648c82b6:deploy/vds/compose.yml'],text=True)
           try:
               verify(old)
