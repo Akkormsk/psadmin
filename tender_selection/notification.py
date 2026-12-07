@@ -112,7 +112,12 @@ def _items(source: dict) -> list[dict]:
                     if not code_name: code_name=_dig(d,"OKPD2","OKPDName",default="")
                 if not item_name: item_name=", ".join(dict.fromkeys(names))
                 if not code and codes: code=codes[0]
+            # EIS assigns sid to the purchase object itself, not its classifier.
+            # Missing/invalid values are deliberately not replaced by a row number.
+            sid = it.get("sid")
+            position_id = str(sid).strip() if type(sid) in (str, int) else ""
             items.append({
+                **({"external_position_id": position_id} if position_id else {}),
                 "name":item_name,"code":code,"code_name":code_name,
                 "okpd2_codes":list(dict.fromkeys(codes)),
                 "quantity":_dig(it,"quantity","value",default=""),
