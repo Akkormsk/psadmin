@@ -1,132 +1,54 @@
-name: Hermes offline VDS resource probe
-# 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
+name: Activate deployed TEST Hermes
 on:
   push:
     branches: [feature/hermes-implementation]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
-  workflow_dispatch:
-    inputs:
-      offline_probe:
-        description: 'Explicit approval for another disposable Hermes resource probe'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  probe:
-    if: github.ref == 'refs/heads/feature/hermes-implementation'
+  activate:
+    if: github.event.head_commit.message == 'Activate verified TEST Hermes only' && github.run_attempt == 1
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate offline probe
-        run: bash -n scripts/hermes_m0_probe.sh
-      - name: Configure verified SSH
+      - name: Activate verified deployed release without rebuilding
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          HERMES_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}
+          OWNER_ID: ${{ vars.PSADMIN_HERMES_PILOT_OWNER_ID }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-      - name: Verify sites before probe
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        run: |
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
-          done
-      - name: Disposable Hermes health and memory only
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
-          RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
-          DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
-          CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
-        run: |
+          [[ -z "$OWNER_ID" || "$OWNER_ID" =~ ^[0-9]+$ ]]
+          test -n "$HERMES_KEY"
+          ssh_cmd=(ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST")
+          "${ssh_cmd[@]}" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          for value in "$MEMORY" "$RESERVE" "$DISK"; do [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]]; done
-          [[ "$CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]]
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
-      - name: Reclaim abandoned TEST-only one-off containers
-        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Reclaim abandoned TEST deployment processes'
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
-          echo BEFORE; free -m
-          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
-          echo 'Top resident processes (names only)'
-          ps -eo pid,comm,rss --sort=-rss | head -16
-          # Deployment and this maintenance job use the same serialized group.
-          # Never touch live services, shared volumes, prod processes, or host caches.
-          for id in $(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.oneoff=True --filter label=com.docker.compose.service=test-web); do
-            name=$(docker inspect -f '{{.Name}}' "$id")
-            [[ "$name" =~ ^/psadmin-test-test-web-run-[a-z0-9]+$ ]] || continue
-            running=$(docker inspect -f '{{.State.Running}}' "$id")
-            if [[ "$running" == true ]]; then
-              cmd=$(docker inspect -f '{{json .Config.Cmd}}' "$id")
-              if [[ "$cmd" != *manage.py* || "$cmd" != *'"test"'* ]]; then
-                echo "Skipped running non-test one-off: $name"
-                continue
-              fi
-              docker stop -t 10 "$id" >/dev/null
-            fi
-            docker rm "$id" >/dev/null
-            echo "Removed abandoned TEST one-off: $name"
-          done
-          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
-            # The named disposable probe is not the persistent owner runtime.
-            docker rm -f psadmin-hermes-m0-probe >/dev/null
-            echo 'Removed disposable Hermes probe'
+          cd /home/deploy/psadmin-test
+          test "$(sed -n 's/^sha=//p' .twin-version)" = '5c738189a344c40f10ee2e55659bc4d227d1c510'
+          docker exec psadmin-test-test-web-1 python -c 'from pathlib import Path; assert "sha=5c738189a344c40f10ee2e55659bc4d227d1c510" in Path("/app/.twin-version").read_text().splitlines(); print("Verified deployed TEST SHA")'
+          test "$(docker inspect -f '{{.State.Health.Status}}' psadmin-test-test-web-1)" = healthy
+          if docker container inspect psadmin-test-hermes >/dev/null 2>&1; then
+            echo 'Existing Hermes container: activation refused to avoid replacing live runtime'
+            exit 1
           fi
-          echo AFTER; free -m
-          echo 'TEST release marker (SHA only)'
-          grep -Eo '[0-9a-f]{40}' /home/deploy/psadmin-test/.twin-version | head -1
-          REMOTE
-      - name: Read-only VDS status and cleanup verification
-        if: always()
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
           free -m
-          df -h /home/deploy
-          docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
-          for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
-            docker inspect --format '{{.Name}} running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" || true
-          done
-          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
-            echo 'WARNING: disposable probe still exists'
-          else
-            echo 'Disposable probe absent'
-          fi
-          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
           REMOTE
-      - name: Verify both sites independently
+          printf '%s' "$HERMES_KEY" | "${ssh_cmd[@]}" "cd /home/deploy/psadmin-test/deploy/vds && python3 activate_test_hermes.py '$OWNER_ID'"
+          "${ssh_cmd[@]}" 'free -m; docker inspect -f "Hermes running={{.State.Running}} oom={{.State.OOMKilled}}" psadmin-test-hermes'
+      - name: Verify public sites
         if: always()
         run: |
-          status=0
           for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url") || status=1
+            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url")
             printf '%s HTTP %s\n' "$url" "$code"
-            case "$code" in 200|301|302|303|307|308) ;; *) status=1 ;; esac
+            case "$code" in 200|301|302|303|307|308) ;; *) exit 1 ;; esac
           done
-          exit "$status"
