@@ -15,8 +15,6 @@ from .assistant_read import MAX_ROWS, ReadPlanError, compact_read_fields, input_
 from .model_call_policy import ModelCallDenied, forbid_model_calls
 
 MAX_MCP_RESULT_BYTES = 512 * 1024
-# Private Hermes pilot only: bound expensive READ payloads; never truncate data silently.
-HERMES_READ_RESULT_BYTES = 64 * 1024
 READ_PLAN_LIMITS = {"fields": 32, "filters": 16, "aggregates": 12, "group_by": 3, "order_by": 8}
 from .assistant_tools import (
     AssistantToolError, available_resources, execute_tool, tool_name,
@@ -248,11 +246,7 @@ def model_read_payload(result):
     return {key: value for key, value in result.items() if key != "display"} if isinstance(result, dict) else result
 
 
-class MCPReadResultTooLarge(AssistantToolError):
-    """Safe to narrow and retry a read; no action has been committed."""
-
-
-def build_mcp_read_server(bridge, *, read_result_limit=None):
+def build_mcp_read_server(bridge):
     """Official SDK adapter for READ and optional owner-confirmed ACTION proposals."""
     from mcp.server import Server
     from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
@@ -270,9 +264,6 @@ def build_mcp_read_server(bridge, *, read_result_limit=None):
                 # Retain provenance, count, comparisons and aggregate scope.
                 result = model_read_payload(result)
             encoded = json.dumps(result, cls=DjangoJSONEncoder, ensure_ascii=False, separators=(",", ":"))
-            if (read_result_limit is not None and params.name.startswith("read_")
-                    and len(encoded.encode("utf-8")) > read_result_limit):
-                raise MCPReadResultTooLarge("READ result exceeds the context budget")
             if len(encoded.encode("utf-8")) > MAX_MCP_RESULT_BYTES:
                 raise AssistantToolError("MCP result too large; request fewer fields or rows")
             data = json.loads(encoded)
@@ -283,11 +274,7 @@ def build_mcp_read_server(bridge, *, read_result_limit=None):
             # may contain public field hints. Never echo unknown user values,
             # internal exception details, or fields outside a restricted grant.
             message = "MCP request rejected: check tool parameters and permitted scope."
-            if isinstance(exc, MCPReadResultTooLarge):
-                message = ("Результат чтения превышает бюджет контекста. Данные не усечены и не возвращены. "
-                           "Запросите меньше полей или строк, примените фильтры, суммы или группировку. "
-                           "Не выдавайте частичную выборку за полную.")
-            elif bridge.all_resources and isinstance(exc.__cause__, ReadPlanError):
+            if bridge.all_resources and isinstance(exc.__cause__, ReadPlanError):
                 message = str(exc.__cause__)[:1000]
             return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
 

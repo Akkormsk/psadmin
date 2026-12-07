@@ -118,30 +118,32 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
         "custom_providers": [{"name": "timeweb-test", "base_url": "https://api.timeweb.ai/v1",
             "api_key": gateway_key, "model": MODEL, "api_mode": "codex_responses"}],
         "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0,
-                  "reasoning_effort": "low"},
+                  "reasoning_effort": "medium"},
         "mcp_servers": {"psadmin": {"url": "http://127.0.0.1:8000/_hermes/mcp",
             "headers": {"Authorization": "Bearer " + identity["mcp_key"]},
             "supports_parallel_tool_calls": False, "timeout": 15, "connect_timeout": 10,
             "tools": {"prompts": False, "resources": False}}},
         "platform_toolsets": {"api_server": ["mcp-psadmin", "memory", "skills"]},
-        # Native options verified in the pinned image config_defaults.py.
-        # Do not introduce another planner, compressor or tool router.
-        "tools": {"tool_search": {"enabled": "on", "listing": "auto",
-                                    "listing_max_tokens": 1200, "search_default_limit": 3,
-                                    "max_search_limit": 8}, "connectors": {"enabled": False}},
-        "compression": {"enabled": True, "threshold_tokens": 48000,
-                        "proactive_prune_tokens": 18000, "proactive_prune_min_result_chars": 4000,
-                        "proactive_prune_min_reclaim_tokens": 1500,
-                        "protect_last_n": 8, "min_tail_user_messages": 2,
-                        "micro_compact": False},
+        # Let the pinned native agent manage context, deferral and caching
+        # using its defaults. No workload-derived limits without evidence.
+        "tools": {"connectors": {"enabled": False}},
+        "plugins": {"enabled": ["psadmin-observer"]},
+        "telemetry": {"shared_metrics": {"enabled": False, "send": False}},
         "fallback_providers": [],
         "auxiliary": {"transient_retries": 0, "free_only": True,
-                      "title_generation": {"enabled": False, "model_upgrade_enabled": False},
-                      "compression": {"provider": "auto", "model": MODEL,
-                                      "base_url": "https://api.timeweb.ai/v1",
-                                      "api_key": gateway_key, "reasoning_effort": "low"}},
+                      "title_generation": {"enabled": False, "model_upgrade_enabled": False}},
         "gateway": {"api_server": {"max_concurrent_runs": 1}},
     }
+    # The repository-owned extension uses the official Hermes lifecycle API.
+    # No plugin installation from the network, external collector or AI analysis.
+    source = APP / "deploy/vds/hermes_observer"
+    destination = PROFILE / "plugins" / "psadmin-observer"
+    destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in ("plugin.yaml", "__init__.py"):
+        content = (source / name).read_text()
+        if name.endswith(".py"):
+            compile(content, name, "exec")
+        write_private(destination / name, content)
     write_private(PROFILE / "config.yaml", json.dumps(config))
     env = {"PSADMIN_HERMES_CHAT_ENABLED": 1, "PSADMIN_HERMES_ENVIRONMENT": "test",
         "PSADMIN_HERMES_PILOT_READY": 1, "PSADMIN_HERMES_PILOT_OWNER_ID": owner,
@@ -165,10 +167,11 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
             raise RuntimeError("Insufficient RAM after TEST web recreation")
         # Secrets are in private mounted profile and env-file, not command arguments.
         runtime_env = PROFILE / "gateway.env"
+        observer_boot = secrets.token_hex(16)
         write_private(runtime_env, "\n".join([
             "HOME=/profile", "HERMES_HOME=/profile", "API_SERVER_ENABLED=true",
             "API_SERVER_HOST=127.0.0.1", "API_SERVER_KEY=" + identity["api_key"],
-            "HERMES_GATEWAY_NO_SUPERVISE=1"]) + "\n")
+            "HERMES_GATEWAY_NO_SUPERVISE=1", "PSADMIN_OBSERVER_BOOT=" + observer_boot]) + "\n")
         command(["docker", "run", "-d", "--name", AGENT, "--init",
             "--network", "container:" + WEB, "--pull=never", "--restart", "no",
             "--memory", str(MEMORY)+"m", "--memory-swap", str(MEMORY)+"m",
@@ -210,6 +213,11 @@ with u.urlopen(u.Request('http://127.0.0.1:8642/v1/models',headers={'Authorizati
 print(json.dumps({'native_gateway':True,'private_mcp_tools':len(names),'idle_denied':True}))
 """
         print(exec_web(check).splitlines()[-1], flush=True)
+        # Registration evidence only, not a fabricated paid request.
+        marker = PROFILE / "plugin-data" / "psadmin-observer" / "ready"
+        loaded = marker.is_file() and marker.read_text().strip() == observer_boot
+        print(json.dumps({"native_observer_registered": loaded,
+                          "real_request_receipts": "pending manual use"}), flush=True)
         if available_mib() < RESERVE:
             raise RuntimeError("RAM reserve breached during idle")
         active = True
