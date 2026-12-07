@@ -10,7 +10,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pilot:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/hermes-implementation' && github.run_attempt == 1 && github.event.head_commit.message == 'test: one approved Luna Responses pilot'
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/feature/hermes-implementation' &&
+      github.run_attempt == 1 && github.event.head_commit.message == 'test: run approved Luna Responses pilot'
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     env:
