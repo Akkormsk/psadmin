@@ -29,25 +29,16 @@ jobs:
             "deploy@$SSH_HOST" 'docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python -' <<'PY'
           import pathlib,re
           root=pathlib.Path("/opt/hermes")
-          def show(name,a,b):
+          def hits(name,pattern,n=3):
               p=root/name
               if not p.is_file(): return
-              print("SOURCE",name,a,b)
-              for i,l in enumerate(p.read_text().splitlines()[a-1:b],a):
-                  print(str(i)+": "+l)
-          show("hermes_cli/config_defaults.py",560,625)
-          show("hermes_cli/config_defaults.py",1924,1980)
-          show("hermes_cli/config_defaults.py",690,780)
-          show("gateway/platforms/api_server.py",3540,3640)
-          for p in (root/"tools").rglob("*.py"):
-              if "mcp" not in str(p.relative_to(root)): continue
               lines=p.read_text().splitlines()
-              for i,l in enumerate(lines):
-                  if re.search(r'structuredContent|structured_content|result\.content|supports_parallel_tool_calls|\.content\s*or',l):
-                      show(str(p.relative_to(root)),max(1,i-4),i+9)
-          for p in (root/"gateway/platforms").glob("api_server*.py"):
-              lines=p.read_text().splitlines()
-              for i,l in enumerate(lines):
-                  if re.search(r'session_prompt_tokens|session_completion_tokens|api_call_count|cache_read_tokens|cache_write_tokens|"usage": usage|"runtime":',l):
-                      show(str(p.relative_to(root)),max(1,i-3),i+8)
+              print("SOURCE",name)
+              inds={j for i,l in enumerate(lines) if re.search(pattern,l) for j in range(max(0,i-n),min(len(lines),i+n+1))}
+              for j in sorted(inds)[:180]: print(str(j+1)+": "+lines[j])
+          hits("tools/deferral.py",r'mcp_|mcp-|defer.*name|fnmatch|explicit|defer.*tool|toolset',2)
+          hits("gateway/platforms/api_server.py",r'usage_delta|_reset.*usage|session_prompt_tokens|_finish_turn_result|_turn_usage|usage_before|session_cache_read_tokens|api_calls|_create_agent\(',4)
+          for p in root.glob("agent/*.py"):
+              if p.name in {"session_persistence.py","agent_init.py","turn_context.py","usage.py","usage_tracking.py","agent_core.py"}:
+                  hits(str(p.relative_to(root)),r'session_prompt_tokens\s*=|session_cache_read_tokens\s*=|session_completion_tokens\s*=|session_prompt_tokens\s*\+=|session_total_tokens\s*=|api_calls',2)
           PY
