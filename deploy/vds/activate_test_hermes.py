@@ -124,6 +124,9 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
             "supports_parallel_tool_calls": False, "timeout": 15, "connect_timeout": 10,
             "tools": {"prompts": False, "resources": False}}},
         "platform_toolsets": {"api_server": ["mcp-psadmin", "memory", "skills"]},
+        # This dedicated business profile does not use arbitrary project skills.
+        # Native memory and agent-created/edited skills remain available.
+        "skills": {"project_discovery": False},
         # Let the pinned native agent manage context, deferral and caching
         # using its defaults. No workload-derived limits without evidence.
         # The observed greeting used no tools but paid for the eager catalogue.
@@ -148,6 +151,13 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
             compile(content, name, "exec")
         write_private(destination / name, content)
     write_private(PROFILE / "config.yaml", json.dumps(config))
+    # SOUL.md is the native primary identity, not an extra system message or agent.
+    # Keep the original profile identity recoverable, outside prompt discovery.
+    soul = PROFILE / "SOUL.md"
+    original_soul = PROFILE / ".psadmin-before-specialization-soul"
+    if soul.is_file() and not original_soul.exists():
+        write_private(original_soul, soul.read_text())
+    write_private(soul, (APP / "deploy/vds/hermes_profile/SOUL.md").read_text())
     env = {"PSADMIN_HERMES_CHAT_ENABLED": 1, "PSADMIN_HERMES_ENVIRONMENT": "test",
         "PSADMIN_HERMES_PILOT_READY": 1, "PSADMIN_HERMES_PILOT_OWNER_ID": owner,
         "PSADMIN_HERMES_API_URL": "http://127.0.0.1:8642/v1/responses",
@@ -168,6 +178,21 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
             raise RuntimeError("TEST web did not become healthy")
         if available_mib() < MEMORY + RESERVE:
             raise RuntimeError("Insufficient RAM after TEST web recreation")
+        # Official native blank-slate migration: remove ONLY pristine bundled
+        # skills; keep edited, installed and learned skills, and all memory/history.
+        # Run offline in an isolated disposable container, sequentially before the gateway.
+        command(["docker", "run", "--rm", "--network", "none", "--pull=never",
+                 "--memory", str(MEMORY)+"m", "--memory-swap", str(MEMORY)+"m",
+                 "--cpus", "0.5", "--pids-limit", "256", "--cap-drop=ALL",
+                 "--security-opt=no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}",
+                 "-e", "HOME=/profile", "-e", "HERMES_HOME=/profile",
+                 "-v", str(PROFILE)+":/profile", "--entrypoint", "/opt/hermes/.venv/bin/hermes",
+                 IMAGE, "skills", "opt-out", "--remove", "--yes"], timeout=120)
+        if not (PROFILE / ".no-bundled-skills").is_file():
+            raise RuntimeError("Native bundled skills opt-out not verified")
+        if available_mib() < MEMORY + RESERVE:
+            raise RuntimeError("Insufficient RAM after native profile migration")
+        print("PSADMIN_PROFILE_SPECIALIZED; native skills opt-out verified", flush=True)
         # Secrets are in private mounted profile and env-file, not command arguments.
         runtime_env = PROFILE / "gateway.env"
         observer_boot = secrets.token_hex(16)
@@ -213,12 +238,22 @@ denied=rpc('tools/call',{'name':'read_cash_transactions','arguments':{'plan':{'f
 assert 'error' in denied or denied.get('result',{}).get('isError'), 'Idle run accessed business data'
 with u.urlopen(u.Request('http://127.0.0.1:8642/v1/models',headers={'Authorization':'Bearer '+os.environ['PSADMIN_HERMES_API_KEY']}),timeout=5) as r:
     assert json.load(r)['data']
-print(json.dumps({'native_gateway':True,'private_mcp_tools':len(names),'idle_denied':True}))
+with u.urlopen(u.Request('http://127.0.0.1:8642/v1/skills',headers={'Authorization':'Bearer '+os.environ['PSADMIN_HERMES_API_KEY']}),timeout=10) as r:
+    skill_payload=json.load(r)
+    skills=skill_payload if isinstance(skill_payload,list) else skill_payload.get('skills',skill_payload.get('data'))
+    assert isinstance(skills,list), 'Unexpected native skills response'
+with u.urlopen(u.Request('http://127.0.0.1:8642/v1/capabilities',headers={'Authorization':'Bearer '+os.environ['PSADMIN_HERMES_API_KEY']}),timeout=5) as r:
+    capabilities=json.load(r)
+    assert isinstance(capabilities,dict)
+print(json.dumps({'native_gateway':True,'private_mcp_tools':len(names),'idle_denied':True,
+                  'native_skill_catalog_count':len(skills),'native_capabilities_available':True}))
 """
         print(exec_web(check).splitlines()[-1], flush=True)
         # Registration evidence only, not a fabricated paid request.
         marker = PROFILE / "plugin-data" / "psadmin-observer" / "ready"
         loaded = marker.is_file() and marker.read_text().strip() == observer_boot
+        if not loaded:
+            raise RuntimeError("Native observer registration not verified")
         print(json.dumps({"native_observer_registered": loaded,
                           "real_request_receipts": "pending manual use"}), flush=True)
         if available_mib() < RESERVE:
