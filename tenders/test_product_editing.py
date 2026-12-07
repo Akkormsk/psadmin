@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from tender_selection.models import Tender
-from .models import ComponentRoutePlan, TenderCommercialItem
+from .models import ComponentRoutePlan, TenderCommercialItem, TenderLine, TenderSourceItem
 from .calculation_v2_pipeline import ingest_source_items, build_commercial_items
 from .test_calculation_v2_pipeline import notification, raw_item
 from .product_editing import product_editor, save_products
@@ -418,3 +418,183 @@ class ProductEditingTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         estimate.refresh_from_db()
         self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('100.10'))
+
+    def test_working_products_keep_source_set_hierarchy(self):
+        from .product_editing import apply_working_products
+
+        self.tender.notification_raw = notification([raw_item('Набор')], [])
+        self.tender.save(update_fields=['notification_raw'])
+        parent = TenderSourceItem.objects.create(
+            tender=self.tender, source_key='set-parent', source_type='notification',
+            original_text='Набор', quantity=1, unit='набор',
+            metadata={'notification_index': 0},
+        )
+        self.source.parent = parent
+        self.source.source_type = 'document_component'
+        self.source.metadata = {
+            'relationship': 'component', 'parent_display_name': 'Набор',
+            'quantity_per_parent': '1',
+        }
+        self.source.save(update_fields=['parent', 'source_type', 'metadata'])
+        self.good.provenance = {'card_edit': {'nmck': '', 'group': ''}}
+        self.good.save(update_fields=['provenance'])
+
+        rows = apply_working_products(self.tender, [{
+            'source_id': self.source.pk, 'name': self.source.original_text,
+            'quantity': self.source.quantity, 'unit': self.source.unit,
+        }], {})
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['group_key'], parent.pk)
+        self.assertEqual(rows[0]['parent_display_name'], 'Набор')
+        self.assertEqual(rows[0]['original_item']['name'], 'Набор')
+
+    def test_legacy_three_sets_manual_stage_update_preserves_estimate_and_reopens(self):
+        from django.urls import reverse
+        from .models import ComponentOperationStep, ProcessDefinition
+        from .calculation_v2_pipeline import source_route_snapshots
+
+        group_specs = [
+            ('Набор 1', '150', '3766.67', '565000.50', [
+                ('Короб деревянный 1', '700', '80', '20'),
+                ('Шар 1 серебро', '300', '200', '10'),
+                ('Варежки 1 красные', '400', '0', '15'),
+            ]),
+            ('Набор 2', '100', '3466.67', '346667', [
+                ('Шарф 2', '600', '0', '15'),
+                ('Термокружка 2 черная', '310', '270', '10'),
+                ('Пакет 2 35х40', '200', '0', '10'),
+            ]),
+            ('Набор 3', '150', '4166.67', '625000.50', [
+                ('Короб деревянный 3', '700', '80', '10'),
+                ('Шар 3 красный', '300', '100', '10'),
+                ('Варежки 3 синие', '400', '0', '15'),
+                ('Термос 3 металл', '638', '100', '10'),
+                ('Пакет 1 50х40', '200', '0', '10'),
+            ]),
+        ]
+        notice_items, parents, goods = [], [], []
+        for group_index, (group_name, quantity, price, total, members) in enumerate(group_specs):
+            notice_item = raw_item(group_name, quantity)
+            notice_item.update(price=price, sum=total)
+            notice_items.append(notice_item)
+            parent = TenderSourceItem.objects.create(
+                tender=self.tender, source_key=f'set-{group_index}',
+                source_type='notification', original_text=group_name,
+                quantity=Decimal(quantity), unit='набор',
+                metadata={'notification_index': group_index},
+            )
+            parents.append(parent)
+            for name, material, application, logistics in members:
+                if name == 'Шар 1 серебро':
+                    source, good = self.source, self.good
+                    source.parent = parent
+                    source.source_type = 'document_extraction'
+                    source.original_text = name
+                    source.quantity, source.unit = Decimal(quantity), 'шт'
+                    source.metadata = {'relationship': 'component', 'parent_display_name': group_name,
+                                       'quantity_per_parent': '1'}
+                    source.save()
+                    good.display_name, good.quantity, good.unit = name, Decimal(quantity), 'шт'
+                    good.provenance = {}
+                    good.save()
+                else:
+                    source = TenderSourceItem.objects.create(
+                        tender=self.tender, source_key=f'child-{len(goods)}',
+                        source_type='document_extraction', original_text=name,
+                        quantity=Decimal(quantity), unit='шт',
+                        metadata={'relationship': 'component', 'parent_display_name': group_name,
+                                  'quantity_per_parent': '1'},
+                        parent=parent,
+                    )
+                    good = TenderCommercialItem.objects.create(
+                        tender=self.tender, source_key=f'good-{len(goods)}',
+                        display_name=name, quantity=Decimal(quantity), unit='шт',
+                    )
+                    good.source_items.add(source)
+                goods.append((good, material, application, logistics))
+        self.tender.notification_raw = notification(notice_items, [])
+        self.tender.save(update_fields=['notification_raw'])
+
+        state = product_editor(self.tender)
+        costs_by_good = {
+            good.pk: (material, application, logistics)
+            for good, material, application, logistics in goods
+        }
+        for row in state['items']:
+            material, application, logistics = costs_by_good[row['commercial_id']]
+            row.update(mode='manual', cost_entry='parts', material=material,
+                       application=application, logistics=logistics, nmck='')
+        self.save(state)
+        estimate = self.tender.estimates.get()
+        self.assertEqual(Decimal(estimate.summary_snapshot['nmck_total']), Decimal('1536668.00'))
+        self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('786200.00'))
+        self.assertEqual(estimate.lines.count(), 11)
+        self.assertEqual(len(estimate.summary_snapshot['groups']), 3)
+
+        target_good = self.good
+        target_component = target_good.components.get(status='active')
+        plan = target_good.route_plans.create(component=target_component, status='planned')
+        steps = []
+        for position, name in enumerate(('Тираж', 'Сборка', 'Отделка', 'Контроль')):
+            process = ProcessDefinition.objects.create(name=name, role=ProcessDefinition.ROLE_PRODUCTION)
+            steps.append(ComponentOperationStep.objects.create(
+                route_plan=plan, process=process, position=position,
+            ))
+        state = product_editor(self.tender)
+        target_row = next(row for row in state['items'] if row['commercial_id'] == target_good.pk)
+        target_row['mode'] = 'route'
+        production_steps = [
+            {'id': step.pk, 'process_id': step.process_id, 'name': step.process.name,
+             'position': step.position} for step in steps
+        ]
+        save_products(self.user, self.tender.pk, state, route_updates={
+            f'good-{target_good.pk}': {
+                'values': {'material': '510', 'application': '0', 'logistics': '0'},
+                'known': True,
+                'requirements': {'production': {
+                    'stage': 'training_dialogue', 'route': {'processes': production_steps},
+                    'costs': [{'step_id': step.pk, 'amount_total': str(cost)}
+                              for step, cost in zip(steps, (40000, 27000, 4500, 5000))],
+                    'totals': {'material_unit': '510', 'application_unit': '0', 'logistics_unit': '0'},
+                }},
+            },
+        })
+        estimate.refresh_from_db()
+        legacy_line = estimate.lines.exclude(commercial_item=target_good).first()
+        legacy_requirements = dict(legacy_line.requirements)
+        legacy_requirements['card_edit'] = {'mode': 'manual', 'known': True}
+        legacy_line.requirements = legacy_requirements
+        legacy_line.save(update_fields=['requirements'])
+        line_ids = set(estimate.lines.values_list('pk', flat=True))
+
+        self.client.force_login(self.user)
+        snapshot = source_route_snapshots(self.tender, sources=[self.source])[self.source.pk]
+        self.assertEqual(snapshot['state'], 'ready', snapshot)
+        for step, mode, amount in zip(steps, ('unit', 'unit', 'unit', 'total'),
+                                      ('300', '200', '35', '2000')):
+            response = self.client.post(reverse('tender_selection:save_manual_step', args=[self.tender.pk]), {
+                'source_id': self.source.pk, 'plan_id': snapshot['plan_id'],
+                'step_id': step.pk, 'mode': mode, 'amount': amount,
+            }, content_type='application/json', secure=True)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertTrue(response.json()['saved'])
+
+        estimate.refresh_from_db()
+        self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), line_ids)
+        self.assertEqual(estimate.lines.count(), 11)
+        self.assertEqual(Decimal(estimate.summary_snapshot['nmck_total']), Decimal('1536668.00'))
+        self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('791950.00'))
+        target_line = estimate.lines.get(commercial_item=target_good)
+        self.assertEqual(len(target_line.requirements['production']['manual_prices']), 4)
+        self.assertEqual(target_line.requirements['production']['totals']['cost_total'], '82250.00')
+        legacy_line.refresh_from_db()
+        self.assertEqual(legacy_line.material_unit, Decimal('700'))
+
+        response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]),
+                                   {'analysis_snapshot': '1', 'full_card': '1'}, secure=True)
+        self.assertEqual(response.status_code, 200)
+        groups = response.context['display_item_groups']
+        self.assertEqual(sorted(len(group['items']) for group in groups), [3, 3, 5])
+        self.assertEqual(sum(group['finance']['nmck_total'] for group in groups), Decimal('1536668'))
+        self.assertEqual(response.context['product_finance_totals']['purchase_total'], Decimal('791950'))

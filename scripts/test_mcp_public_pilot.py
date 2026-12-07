@@ -58,6 +58,16 @@ async def exercise(url):
             assert status.structured_content["status"] == "waiting_confirmation"
             result = await client.call_tool("read_cash_transactions", {"plan": {"fields": ["amount"]}})
             assert result.structured_content["total_count"] == 3
+        # Valid requests share a bounded bucket; they cannot enqueue arbitrary work.
+        limited = False
+        for _ in range(35):
+            response = await http.post(url, json={"jsonrpc":"2.0","id":1,"method":"initialize",
+                "params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"rate","version":"1"}}},
+                headers={"Accept":"application/json, text/event-stream"})
+            if response.status_code == 429:
+                limited = True
+                break
+        assert limited, "Rate limit did not engage"
         credential.unlink()
         assert (await http.get(url)).status_code == 503
     print("PASS: official MCP SDK, synthetic archive, ACTION preview without execution, revoked credential")

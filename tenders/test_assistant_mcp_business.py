@@ -167,3 +167,24 @@ class MCPBusinessTests(TestCase):
         self.assertEqual(OrderPreferences.objects.get(user=self.actor).default_board_id, board.pk)
         transferred = confirm("action_orders_send_to_board", {"estimate_id": estimate.pk})
         self.assertTrue(WorkBoardCard.objects.filter(pk=transferred["card_id"], board=board).exists())
+
+    @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
+    def test_external_action_expiry_and_read_complexity_limits(self):
+        from .models import OwnerFeedbackEvent
+        args = {"operation_date": "2026-12-07", "account": "cash", "direction": "expense",
+                "amount": 100, "reason": "Synthetic expired proposal"}
+        proposal = self.bridge.call_tool("action_cash_transaction_create", args)
+        request_id = proposal["request_id"]
+        OwnerFeedbackEvent.objects.filter(pk=request_id).update(created_at=timezone.now()-timedelta(hours=1))
+        self.assertEqual(self.bridge.call_tool("action_status", {"request_id": request_id})["status"], "expired")
+        url = reverse("assistant_conversation_action_confirm", args=[self.conversation.pk, request_id])
+        self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 409)
+        self.assertEqual(CashTransaction.objects.count(), 0)
+        with self.assertRaises(AssistantToolError):
+            self.bridge.call_tool("read_cash_transactions", {"plan": {"fields": ["amount"] * 33}})
+        with self.assertRaises(AssistantToolError):
+            self.bridge.call_tool("read_cash_transactions", {"plan": {
+                "fields": ["amount"], "group_by": [{"field": "operation_date", "period": "day"}],
+                "filters": [{"field": "operation_date", "op": "gte", "value": "2026-01-01"},
+                            {"field": "operation_date", "op": "lte", "value": "2026-12-07"}],
+                "aggregates": [{"field": "amount", "op": "sum"}]}})

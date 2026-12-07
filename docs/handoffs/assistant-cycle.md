@@ -18,3 +18,5 @@ CODE_ONLY. Нет публичного HTTP MCP, ACTION, реального вн
 
 # M3 security/public pilot
 Подготовлены изолированный fixture service, TEST-only proxy/Compose profile и activation gate (CODE_ONLY). Рабочая TEST БД не открывается. Последний штатный TEST deploy 47773414343 failure двух проверок монитора ЕИС; не обходить, не менять PROD/Caddy. До публичного подключения нужны успешный TEST release содержащий proxy и отдельный secret PSADMIN_MCP_TEST_TOKEN, явный target SHA. Проверка CI ещё выполняется.
+
+CI 0db90db PASS: SQLite 43/1 SKIP, PostgreSQL 29, SDK through WSGI/Unix socket, coverage. Activation intentionally skipped (no target/credential). Latest TEST hotfix integrated; fix two monitor test environments, verify limits, rerun CI. No actual publication.

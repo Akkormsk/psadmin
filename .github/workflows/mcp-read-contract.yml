@@ -23,6 +23,7 @@ on:
       - 'tenders/management/commands/run_mcp_pilot.py'
       - 'scripts/test_mcp_public_pilot.py'
       - 'deploy/vds/compose.test.yml'
+      - 'tender_selection/test_eis_intake_rules.py'
       - '.github/workflows/mcp-read-contract.yml'
 permissions:
   contents: read
@@ -43,6 +44,11 @@ jobs:
       - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - name: MCP SDK, shared READ and real loopback HTTP tests
         run: python manage.py test tenders.test_assistant_mcp tenders.test_assistant_mcp_http tenders.test_assistant_external tenders.test_assistant_mcp_business tenders.test_assistant_confirmations tenders.test_assistant_read_sources --noinput -v 2
+      - name: Verify monitor regressions under TEST manual environment
+        env:
+          PSADMIN_MANUAL_SYNC_UI: '1'
+          TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+        run: python manage.py test tender_selection.test_eis_intake_rules.LiveMonitorStatusTests tender_selection.test_eis_intake_rules.UniversalMonitorTests --noinput -v 2
       - name: Exercise isolated fixture and actual TEST proxy over Unix socket
         run: |
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /mcp-socket
