@@ -13,6 +13,7 @@ services:
       TENDER_DISCOVERY_FEED_DIR: /var/lib/psadmin-discovery
       TIMEWEB_AI_V2_EXTRACTION_MODEL: anthropic/claude-haiku-5-5
       CALCULATION_V2_ROUTER_MODEL: anthropic/claude-haiku-5-5
+      CALCULATION_V2_SOURCE_MEMORY_ENABLED: "1"
       INCOMING_PROFILE_MODEL: anthropic/claude-haiku-5-5
     volumes:
       - discovery_feed:/var/lib/psadmin-discovery
@@ -59,6 +60,7 @@ services:
       PSADMIN_SHARED_INTAKE_QUOTA_DIR: /var/lib/psadmin-discovery
       TIMEWEB_AI_V2_EXTRACTION_MODEL: anthropic/claude-haiku-5-5
       CALCULATION_V2_ROUTER_MODEL: anthropic/claude-haiku-5-5
+      CALCULATION_V2_SOURCE_MEMORY_ENABLED: "1"
       INCOMING_PROFILE_MODEL: anthropic/claude-haiku-5-5
     command: ["python", "manage.py", "run_calculation_v2_job", "--watch"]
     volumes:
