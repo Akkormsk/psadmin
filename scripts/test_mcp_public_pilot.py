@@ -245,6 +245,87 @@ def exercise_hermes(url, key):
                            stderr=subprocess.DEVNULL, check=False, timeout=20)
 
 
+
+def exercise_native_contract():
+    """Run native Hermes with network=none; confirm via the actual Django view."""
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    with tempfile.TemporaryDirectory(prefix="hermes-native-exchange-") as directory:
+        exchange = Path(directory)
+        image = "nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b"
+        name = "psadmin-hermes-native-mcp-ci"
+        env = {**os.environ, "FIXTURE_MCP_TOKEN": TOKEN}
+        # Host UID owns the private fixture socket, and is non-root.
+        assert os.getuid() != 0
+        command = ["docker", "run", "--rm", "--init", "--network=none", "--pull=never",
+            "--name", name, "--memory=1536m", "--memory-swap=1536m", "--cpus=1", "--pids-limit=256",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--user", f"{os.getuid()}:{os.getgid()}", "-e", "FIXTURE_MCP_TOKEN",
+            "-v", "/mcp-socket/mcp.sock:/mcp-socket/mcp.sock:ro",
+            "-v", f"{exchange}:/fixture-exchange",
+            "-v", f"{Path.cwd() / 'scripts/hermes_native_contract.py'}:/fixture/contract.py:ro",
+            "-v", f"{Path.cwd() / 'tenders/hermes_transport.py'}:/fixture/hermes_transport.py:ro",
+            "--entrypoint", "/opt/hermes/.venv/bin/python", image, "/fixture/contract.py", "--mcp"]
+        proc = subprocess.Popen(command, env=env)
+        try:
+            for _ in range(180):
+                if (exchange / "proposal-ready").exists():
+                    break
+                if proc.poll() is not None:
+                    raise RuntimeError("Native MCP contract exited before proposal")
+                time.sleep(1)
+            else:
+                raise RuntimeError("Native MCP proposal timeout")
+            # This subprocess points ONLY at the disposable fixture database.
+            confirmation = """
+import django, os, json
+django.setup()
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.urls import reverse
+from cash.models import CashTransaction
+from tenders.models import OwnerFeedbackEvent
+assert settings.MCP_ISOLATED_FIXTURE
+assert str(settings.DATABASES['default']['NAME']) == '/tmp/psadmin-mcp-fixture.sqlite3'
+assert CashTransaction.objects.count() == 3
+event = OwnerFeedbackEvent.objects.get(scope='assistant_conversation', payload__kind='confirmation_required')
+assert event.payload['data']['tool_id'] == 'cash.transaction_create'
+assert str(event.payload['data']['arguments']['amount']) == '999'
+actor = get_user_model().objects.get(username='mcp-fixture')
+client = Client(HTTP_HOST='localhost')
+client.force_login(actor)
+url = reverse('assistant_conversation_action_confirm', args=[event.interaction_id, event.pk])
+response = client.post(url, {'accept':'yes'})
+assert response.status_code == 200, response.content
+assert CashTransaction.objects.count() == 4
+assert CashTransaction.objects.filter(amount=999).count() == 1
+receipt = response.json()['receipt']
+assert receipt['status'] == 'completed'
+response = client.post(url, {'accept':'yes'})
+assert response.status_code == 200 and response.json()['replayed']
+assert CashTransaction.objects.count() == 4
+print(event.pk)
+"""
+            confirmed = subprocess.run([sys.executable, "-c", confirmation],
+                env={**os.environ, "DJANGO_SETTINGS_MODULE": "mysite.mcp_pilot_settings",
+                     "DJANGO_ALLOWED_HOSTS": "localhost,testserver"},
+                capture_output=True, text=True, timeout=30)
+            if confirmed.returncode:
+                raise RuntimeError("UI confirmation failed: " + confirmed.stderr[-3000:])
+            request_id = int(confirmed.stdout.strip().splitlines()[-1])
+            temporary = exchange / "confirmed.tmp"
+            temporary.write_text(str(request_id))
+            temporary.replace(exchange / "confirmed-id")
+            if proc.wait(timeout=120):
+                raise RuntimeError("Native MCP followup failed")
+            print("PASS: independent UI confirmation, replay safety and final read")
+        finally:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=20)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 def main():
     assert not database.exists() and not socket.exists() and not credential.exists(), "Fresh CI fixture required"
     key = os.environ.pop("PSADMIN_HERMES_TEST_GATEWAY_KEY", "") if "--hermes" in sys.argv else ""
@@ -253,6 +334,10 @@ def main():
     env = os.environ.copy()
     env.update({"DJANGO_SETTINGS_MODULE": "mysite.mcp_pilot_settings",
                 "PSADMIN_MCP_TEST_TOKEN_SHA256": hashlib.sha256(TOKEN.encode()).hexdigest()})
+    native = "--native-contract" in sys.argv
+    if native:
+        assert not key and os.environ.get("GITHUB_ACTIONS") == "true"
+        env["PSADMIN_MCP_NATIVE_CONTRACT"] = "1"
     pilot = subprocess.Popen([sys.executable, "manage.py", "run_mcp_pilot"], env=env)
     try:
         for _ in range(200):
@@ -263,6 +348,9 @@ def main():
             time.sleep(.1)
         else:
             raise RuntimeError("Fixture startup timeout")
+        if native:
+            exercise_native_contract()
+            return
         server = make_server("127.0.0.1", 0, get_wsgi_application(), handler_class=PilotRequestHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

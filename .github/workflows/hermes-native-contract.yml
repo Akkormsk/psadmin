@@ -5,6 +5,11 @@ on:
     paths:
       - '.github/workflows/hermes-native-contract.yml'
       - 'scripts/hermes_native_contract.py'
+      - 'scripts/test_mcp_public_pilot.py'
+      - 'tenders/management/commands/run_mcp_pilot.py'
+      - 'tenders/assistant_mcp.py'
+      - 'tenders/assistant_action_requests.py'
+      - 'tenders/assistant_ui.py'
       - 'tenders/hermes_transport.py'
       - 'tenders/test_hermes_transport.py'
 permissions:
@@ -12,11 +17,14 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Native transport unit contract
         run: python3 -m unittest tenders.test_hermes_transport -v
       - name: Pinned Hermes image
@@ -33,3 +41,15 @@ jobs:
             --entrypoint /opt/hermes/.venv/bin/python \
             nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b \
             /fixture/contract.py
+
+      - name: Install PSADMIN synthetic fixture dependencies
+        env:
+          DJANGO_SECRET_KEY: ci-only
+        run: python3 -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: Real Gateway plus real MCP and owner confirmation (no network)
+        env:
+          DJANGO_SECRET_KEY: ci-only
+          DB_ENGINE: sqlite
+        run: |
+          sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /mcp-socket
+          PYTHONPATH="$PWD" python3 scripts/test_mcp_public_pilot.py --native-contract

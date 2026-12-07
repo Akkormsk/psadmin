@@ -56,8 +56,14 @@ class Command(BaseCommand):
         conversation = OwnerInteraction.objects.create(status="open", question="Synthetic MCP pilot",
             context={"kind": "assistant_conversation", "owner_id": actor.pk})
         # ACTION is proposal-only. No Django web process or apply route uses this database.
+        allowed = None
+        if os.environ.get("PSADMIN_MCP_NATIVE_CONTRACT") == "1":
+            if os.environ.get("GITHUB_ACTIONS") != "true":
+                raise CommandError("Native contract grants are CI-only")
+            allowed = ("read_cash_transactions", "read_tender_selection_tender_history",
+                       "action_cash_transaction_create", "action_status")
         bridge = MCPReadBridge(actor_id=actor.pk, scopes={}, all_resources=True,
-                               conversation_id=conversation.pk, actions=True)
+                               conversation_id=conversation.pk, actions=True, allowed_tools=allowed)
         app = build_mcp_http_app(bridge, credential_file=credential,
                                  allowed_hosts=["test.admin.psodin.ru"], max_request_bytes=32768)
         import uvicorn
