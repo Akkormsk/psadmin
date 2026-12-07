@@ -36,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -43,6 +44,19 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - name: Verify retired label already fails on original TEST
+        run: |
+          git show 72f7f536493d55fa393cfcede965cdb1c760b95a:tenders/calculation_v2_pipeline.py > tenders/calculation_v2_pipeline.py
+          git show 72f7f536493d55fa393cfcede965cdb1c760b95a:tender_selection/notification.py > tender_selection/notification.py
+          git show 72f7f536493d55fa393cfcede965cdb1c760b95a:tenders/test_document_components.py > tenders/test_document_components.py
+          trap 'git restore -- tenders/calculation_v2_pipeline.py tender_selection/notification.py tenders/test_document_components.py' EXIT
+          set +e
+          python manage.py test tenders.test_document_components.DocumentComponentAcceptanceTests.test_quantities_are_computed_and_components_keep_their_own_parent --noinput -v 2 > "$RUNNER_TEMP/original-label.log" 2>&1
+          status=$?
+          set -e
+          grep -F 'FAIL: test_quantities_are_computed_and_components_keep_their_own_parent' "$RUNNER_TEMP/original-label.log"
+          grep -F "Couldn't find 'товар в составе Состав 1'" "$RUNNER_TEMP/original-label.log" | cut -c 1-240
+          test "$status" -eq 1
       - name: Verify canonical identities and Update
         run: |
           python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
