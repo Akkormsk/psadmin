@@ -2447,7 +2447,7 @@ def _staged_document_analysis(job, enricher):
     verified_parent_ids = {good['source_id'] for good in goods if good['kind'] != 'unclear'}
     verified_parent_ids -= {good['source_id'] for good in goods if good['key'] in blocked_keys or good['kind'] == 'unclear'}
     verified_parent_ids -= blocked_parents
-    _save_intake_proposals(job, result, incomplete=bool(gaps), verified_parent_ids=verified_parent_ids)
+    _save_intake_proposals(job, result, incomplete=any(gap.get('stage') != 'risk' for gap in gaps), verified_parent_ids=verified_parent_ids)
     if stages['structure'].get('outcome') == 'source_only' and not result['created']:
         result['state'] = 'structure_incomplete'
     job.diagnostics.update(enrichment_state=result['state'], staged_input_fingerprint=fingerprint,

@@ -265,6 +265,7 @@ def _status_for(tender, job, question_count: int, has_enriched_items: bool, pend
         "stage": refresh.get("stage", ""), "full_refresh": bool(refresh), "published_revision": (job.diagnostics or {}).get("published_revision", 0) if job else 0,
         "retryable": bool(active and now - job.updated_at > intake_heartbeat_timeout())}
     labels = {'notification': 'Извещение', 'documents': 'Документы', 'risk': 'Риски', 'structure': 'Состав', 'national_regime': '1875', 'tz': 'ТЗ', 'routing': 'Маршруты'}
+    from tender_selection.models import Tender
     if tender.law != 'fz44' or tender.source != Tender.EIS:
         labels.pop('risk')
     ledger = (job.diagnostics or {}).get('stages', {}) if job else {}
