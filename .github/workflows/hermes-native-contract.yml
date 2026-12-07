@@ -1,0 +1,35 @@
+name: Hermes native session contract
+on:
+  push:
+    branches: [feature/hermes-implementation]
+    paths:
+      - '.github/workflows/hermes-native-contract.yml'
+      - 'scripts/hermes_native_contract.py'
+      - 'tenders/hermes_transport.py'
+      - 'tenders/test_hermes_transport.py'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native transport unit contract
+        run: python3 -m unittest tenders.test_hermes_transport -v
+      - name: Pinned Hermes image
+        run: docker pull nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+      - name: Real Hermes native sessions with synthetic loopback provider
+        run: |
+          set -euo pipefail
+          docker run --rm --init --network=none --pull=never \
+            --memory=1536m --memory-swap=1536m --cpus=1 --pids-limit=256 \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            -v /opt/data \
+            -v "$PWD/scripts/hermes_native_contract.py:/fixture/contract.py:ro" \
+            -v "$PWD/tenders/hermes_transport.py:/fixture/hermes_transport.py:ro" \
+            --entrypoint /opt/hermes/.venv/bin/python \
+            nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b \
+            /fixture/contract.py
