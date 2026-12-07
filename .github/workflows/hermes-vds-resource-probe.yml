@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.event.head_commit.message == 'Read authorized conversation 387 numeric diagnostics'
+    if: github.event.head_commit.message == 'Investigate exact greeting overhead and skill detour in conversation 387'
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
