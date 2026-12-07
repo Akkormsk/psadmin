@@ -69,9 +69,12 @@ def inspect_card_routes(tender):
         return match.func(request(path, data), *match.args, **match.kwargs)
     with patch('tender_selection.views.notification_for', side_effect=AssertionError('Read-only snapshot fetched notification')), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Read-only card called model')):
         response = read(reverse('tender_selection:detail', args=[tender.pk]), {'analysis_snapshot': '1', 'full_card': '1'})
-        links = html.fromstring(response.content).xpath('//*[@data-source-route]')
-        ids = [int(node.get('data-route-source')) for node in links]
-        statuses = [read(node.get('data-source-route')).status_code for node in links]
+        tree = html.fromstring(response.content)
+        # Routes are embedded in the working product card, not fetched by
+        # the retired data-source-route link.
+        products = tree.xpath('//*[@data-product-key and starts-with(@data-product-key, "source-")][.//*[@data-product-route-context]]')
+        ids = [int(node.get('data-product-key').removeprefix('source-')) for node in products]
+        statuses = [read(reverse('tender_selection:item_route', args=[tender.pk, source_id])).status_code for source_id in ids]
     from tenders.models import TenderComputeJob
     from tenders.calculation_v2_pipeline import source_route_snapshots
     job = TenderComputeJob.objects.filter(tender=tender, version__startswith='v2').order_by('-pk').first()

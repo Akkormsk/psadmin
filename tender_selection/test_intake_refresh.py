@@ -229,6 +229,13 @@ class IntakeRefreshTests(TestCase):
             self.assertEqual(tender_id, self.tender.pk)
             job = self.create_job()
             self.run_job(job)
+            # This command test uses a mocked legacy extractor, not a staged
+            # gateway response. Supply the successful stage receipt explicitly.
+            # The actual staged executor is covered by SourceRetrievalTests.
+            self.assertIn(job.diagnostics.get('enrichment_state'), {'no_change', 'needs_review', 'no_data'})
+            for stage in ('documents', 'structure', 'national_regime', 'tz'):
+                job.diagnostics.setdefault('stages', {}).setdefault(stage, {'state': 'complete', 'cost_rub': '0'})
+            job.save(update_fields=['diagnostics'])
             return {'job_id': job.pk, 'started': True}
         output = io.StringIO()
         with patch('tender_selection.services.refresh_document_analysis', side_effect=run_selected) as refresh:
@@ -286,7 +293,7 @@ class IntakeRefreshTests(TestCase):
         from .services import notification_for
         before = self.tender.notification_raw
         with patch('tender_selection.services.gosplan.fetch_notification', return_value={'source': {}}):
-            self.assertIsNone(notification_for(self.tender, force=True))
+            self.assertEqual(notification_for(self.tender, force=True), before)
         self.tender.refresh_from_db()
         self.assertEqual(self.tender.notification_raw, before)
         self.assertIn('неполные', self.tender.notification_error)
@@ -304,7 +311,8 @@ class IntakeRefreshTests(TestCase):
         self.router.route.side_effect = lambda **kwargs: [RouteDecision(item.pk, (self.stage.pk,), Decimal('.5'), {}, True, 'Укажите цвет изделия.', 'missing_information', ('Цвет',)) for item in kwargs['items']]
         self.run_job(self.create_job())
         response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]), {'analysis_snapshot': '1', 'workspace': '1'})
-        self.assertContains(response, 'Маршрут · допущение')
+        self.assertContains(response, 'data-product-route-context')
+        self.assertContains(response, 'Укажите цвет изделия.')
         self.assertEqual(source_route_for(self.user, self.tender.pk, self.source.pk)['state'], 'ready')
 
     def test_full_card_snapshot_is_read_only_and_does_not_call_ai(self):
@@ -313,7 +321,8 @@ class IntakeRefreshTests(TestCase):
             response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]), {'analysis_snapshot': '1', 'full_card': '1', 'workspace': '1'})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-card-refresh="notification"')
-        self.assertContains(response, 'data-source-route=')
+        self.assertContains(response, f'id="product-source-{self.source.pk}"')
+        self.assertContains(response, 'data-route-steps')
         self.assertTrue(all(q['sql'].lstrip().upper().startswith('SELECT') for q in queries))
         gateway.assert_not_called()
 
@@ -528,6 +537,7 @@ class LargeIntakeStageTests(TestCase):
 
 class AcceptedRevisionCacheTests(TestCase):
     def test_cached_accepted_ids_follow_only_unambiguous_supersession(self):
+        from tenders.calculation_v2_pipeline import accepted_document_source_aliases
         from tenders.models import TenderSourceItem
         from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, ingest_source_items
         from tenders.test_calculation_v2_pipeline import notification, raw_item
@@ -543,14 +553,14 @@ class AcceptedRevisionCacheTests(TestCase):
         engine = GatewayDocumentEnricher()
         engine.stage_sources = {a.pk: a, b.pk: b}
         engine.accepted_sources = {current.pk: current, other.pk: other}
-        engine.accepted_lineage = engine._accepted_lineage(tender)
+        engine.accepted_source_aliases = accepted_document_source_aliases(tender, engine.accepted_sources)
         row = {'source_id': a.pk, 'kind': 'finished', 'goods': [{'accepted_source_item_id': old.pk}]}
         self.assertEqual(engine.rebase_cached_structure(row, accepted_only=True)['goods'][0]['accepted_source_item_id'], current.pk)
         self.assertEqual(row['goods'][0]['accepted_source_item_id'], old.pk)
         self.assertIsNone(engine.rebase_cached_structure({**row, 'source_id': b.pk}))
         second = item('ambiguous', a, True, old)
         engine.accepted_sources[second.pk] = second
-        engine.accepted_lineage = engine._accepted_lineage(tender)
+        engine.accepted_source_aliases = accepted_document_source_aliases(tender, engine.accepted_sources)
         self.assertIsNone(engine.rebase_cached_structure(row))
 
     def test_pricing_columns_are_not_specification_requirements(self):

@@ -580,7 +580,7 @@ class TenderEstimate(models.Model):
         if incomplete:
             return True
         from .input_freshness import estimate_input_status
-        return estimate_input_status(self)['state'] == 'stale'
+        return estimate_input_status(self, financial_only=True)['financial_state'] != 'current'
 
 
 class TenderLine(models.Model):

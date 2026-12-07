@@ -2157,6 +2157,7 @@ def _staged_document_analysis(job, enricher):
         job.diagnostics.update(document_analysis_reused=previous.pk, staged_input_fingerprint=fingerprint, intake_contract=enricher.STAGED_CONTRACT,
             document_input_fingerprint=_document_input_fingerprint(job.tender), enrichment_state=previous.diagnostics['enrichment_state'], structure_requires_review=previous.diagnostics.get("structure_requires_review", []))
         _publish_intake(job)
+        _refresh_shared_risk(job, enricher)
         return {'created': [], 'state': previous.diagnostics['enrichment_state'], 'diagnostics': []}
 
     from django.conf import settings

@@ -258,18 +258,19 @@ def refresh_risk_from_conditions(job, enricher):
         unavailable("Общий разбор документов не завершён.")
         return
     excerpts = condition_excerpts(tender, job if "tender_conditions" in job.diagnostics else None)
-    if not reading_complete and "tender_conditions" not in job.diagnostics:
+    if not reading_complete and ("tender_conditions" not in job.diagnostics or not excerpts):
         unavailable("Общий разбор документов не завершён.")
         return
     card = parse_notification(tender.notification_raw or {})
     key = signature(["shared-risk-v3", excerpts, _card_summary(card), coverage, reading_complete])
     previous = tender.risk_assessment or {}
     expected = _risk_input_fingerprint(tender)
-    if previous.get("conditions_key") == key and not previous.get("degraded"):
+    if previous.get("conditions_key") == key and not previous.get("degraded") and previous.get("risk_facts", {}).get("documents_sufficient") is True:
         data = dict(previous)
         data.pop("stale", None)
         if previous.get("stale") or tender.risk_error:
             if not _save_risk_result(tender, data, tender.risk_assessment_docs, expected_inputs=expected):
+                unavailable("Условия изменились во время общего обновления.")
                 return
         stages["risk"] = {"state": "complete", "reused": True, "cost_rub": "0", "conditions_key": key}
         return
@@ -283,6 +284,8 @@ def refresh_risk_from_conditions(job, enricher):
             continue
         facts, basis = {}, {}
         for field, record in inline.items():
+            if excerpt.get("scope") == "item" and field != "samples":
+                continue
             value = _fact_value(field, record.get("value"))
             if value is not None:
                 facts[field] = value
@@ -290,10 +293,9 @@ def refresh_risk_from_conditions(job, enricher):
                                  "quote": record["quote"]}]
         collected.append((facts, basis))
     metrics = {"state": "complete", "cost_rub": "0", "first_pass": True}
-    if missing:
-        if job.diagnostics.get("awaiting_budget") or job.diagnostics.get("billing_uncertain"):
-            unavailable("Уточнение сохранённых условий пока недоступно.")
-            return
+    rows = []
+    interpretation_pending = bool(missing and (job.diagnostics.get("awaiting_budget") or job.diagnostics.get("billing_uncertain")))
+    if missing and not interpretation_pending:
         enricher._use_context("Условия из единого сохранённого разбора закупки.", [])
         enricher.context_fragment_ids = []
         rows, metrics = enricher.ask_stage(job, "risk", _INSTRUCTION,
@@ -314,7 +316,10 @@ def refresh_risk_from_conditions(job, enricher):
         facts["samples"] = "none"
         data["sample_requirements"] = "В полностью проверенных материалах требование к образцам не обнаружено."
         data["risk_absence"] = {"samples": "not_found_in_checked_documents"}
-    sufficient = coverage if reading.get("storage") == "documents" else reading_complete
+    sufficient = (coverage if reading.get("storage") == "documents" else reading_complete) and not interpretation_pending
+    if not sufficient and previous.get("conditions_key") and not previous.get("stale") and previous.get("risk_facts", {}).get("documents_sufficient") is True:
+        unavailable("Новая проверка условий ещё не завершена; прежняя оценка сохранена.")
+        return
     facts["documents_sufficient"] = sufficient
     if sufficient:
         data.pop("preliminary", None)
@@ -333,3 +338,5 @@ def refresh_risk_from_conditions(job, enricher):
         return
     stages["risk"] = {**metrics, "state": "complete" if sufficient else "partial", "conditions_key": key,
                       "coverage_complete": coverage}
+    if not sufficient:
+        unavailable("Уточнение сохранённых условий пока недоступно." if interpretation_pending else "Проверка условий завершена не полностью.")
