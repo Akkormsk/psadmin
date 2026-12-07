@@ -338,6 +338,46 @@ class SourceRetrievalTests(TestCase):
             self.assertEqual(repeat.diagnostics.get('tender_conditions'), job.diagnostics.get('tender_conditions'))
             self.assertTrue(repeat.diagnostics['source_reading']['complete'])
 
+    @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
+    def test_contract_risk_is_published_before_structure_and_reused_without_model(self):
+        from tender_selection.services import _staged_document_analysis
+        from .services import TenderAIError
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw = {'source': {'attachmentsInfo': {'attachmentInfo': [
+            {'url': self.documents[0]['url'], 'fileName': 'Проект контракта'}]}}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        clause = 'Срок исполнения договора — 5 календарных дней.'
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(html=f'<p>{clause}</p>')
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        engine = GatewayDocumentEnricher(max_cost_rub=10)
+        saw_structure = []
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            if 'blocks' in task:
+                return {'items': [{'id': block['id'], 'scope': 'global', 'source_ids': [],
+                    'purposes': ['conditions', 'structure', 'tz'], 'facts': [{'quote': block['text']}],
+                    'risk_values': {'execution_days': {'value': 5, 'quote': clause}}} for block in task['blocks']]}, {}
+            if 'requested_source_ids' in task:
+                saw_structure.append(True)
+                self.tender.refresh_from_db()
+                self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
+                self.assertEqual(self.tender.risk_assessment['risk_level'], 'high')
+                self.assertEqual(job.diagnostics['stages']['risk']['state'], 'complete')
+                self.assertFalse(self.tender.risk_error)
+                raise TenderAIError('Controlled structure failure after risk publication')
+            return {'items': []}, {}
+        with patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=answer):
+            _staged_document_analysis(job, engine)
+        self.assertTrue(saw_structure)
+        self.tender.refresh_from_db()
+        self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
+        self.assertEqual(job.diagnostics['stages']['risk']['state'], 'complete')
+        from tender_selection.risk_assessment import refresh_risk_from_conditions
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Risk repeat must be offline')):
+            refresh_risk_from_conditions(job, engine)
+        self.assertTrue(job.diagnostics['stages']['risk']['reused'])
+        self.assertEqual(job.diagnostics['stages']['risk']['cost_rub'], '0')
+
     def test_item_fingerprint_survives_repartition_and_changes_with_its_source(self):
         engine = self.engine()
         memory = SourceMemory([{'id': 'a', 'doc_id': 1, 'version': 'v', 'location': '1', 'text': 'Цвет синий'}],

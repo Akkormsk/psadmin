@@ -65,6 +65,17 @@ jobs:
           verify(open('deploy/vds/compose.yml').read())
           print('Candidate enables shared reading for both PROD analysis executors')
           PY
+      - name: Verify original MAIN legacy test failures separately
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/prod-baseline" 50a63234cd319336893a3463ace90812648c82b6
+          cd "$RUNNER_TEMP/prod-baseline"
+          set +e
+          python manage.py test tender_selection.test_intake_refresh.IntakeRefreshTests.test_operator_acceptance_uses_normal_update_and_a_cache_only_repeat tender_selection.test_intake_refresh.IntakeRefreshTests.test_full_card_snapshot_is_read_only_and_does_not_call_ai tender_selection.test_intake_refresh.IntakeRefreshTests.test_incomplete_notification_response_does_not_replace_saved_full_data tender_selection.test_intake_refresh.IntakeRefreshTests.test_route_question_remains_visible_after_commercial_projection_is_created tender_selection.test_intake_refresh.IntakeRefreshTests.test_saved_route_read_uses_same_service_and_never_runs_model --noinput -v 2 > "$RUNNER_TEMP/legacy-baseline.log" 2>&1
+          rc=$?
+          set -e
+          grep -E '^(FAIL|ERROR): test_|^Ran [0-9]+ tests|^FAILED' "$RUNNER_TEMP/legacy-baseline.log"
+          test "$rc" -eq 1
+          test "$(grep -Ec '^(FAIL|ERROR): test_' "$RUNNER_TEMP/legacy-baseline.log")" -eq 5
       - name: Verify shared evidence, risk calculation and cached repeat
         run: |
           python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests tender_selection.test_risk_policy tenders.test_input_dependencies tenders.test_source_memory tenders.test_requirement_values tender_selection.test_intake_refresh --noinput -v 2
