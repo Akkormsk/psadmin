@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.event.head_commit.message == 'Verify installed Hermes native Anthropic transport configuration'
+    if: github.event.head_commit.message == 'Read exact native cache policy implementation and config lookup'
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
@@ -32,19 +32,16 @@ jobs:
           docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
           import pathlib,re
           root=pathlib.Path("/opt/hermes")
-          for p in (root/"providers").rglob("*.py"):
-              if p.name not in {"custom.py","base.py","anthropic.py","registry.py","__init__.py"}:continue
-              lines=p.read_text().splitlines()
-              ix={j for i,l in enumerate(lines) if re.search(r'prompt_cache|anthropic_messages|def .*custom',l) for j in range(max(0,i-3),min(len(lines),i+4))}
+          p=root/"agent"/"agent_runtime_helpers.py"
+          ls=p.read_text().splitlines()
+          print("CACHE_POLICY")
+          for j in range(1280,min(1398,len(ls))): print(f"{j+1}: {ls[j]}")
+          for p in (root/"agent").rglob("*.py"):
+              if p.name not in {"prompt_caching.py","provider_capabilities.py","model_metadata.py","prompt_cache_routes.py"}:continue
+              ls=p.read_text().splitlines()
+              ix={j for i,l in enumerate(ls) if re.search(r'def .*capabilit|def .*cache.*plan|prompt_caching.*capabilit|def .*marker',l) for j in range(max(0,i-2),min(len(ls),i+6))}
               if ix:
                   print("SOURCE",str(p.relative_to(root)))
-                  for j in sorted(ix)[:100]:print(f"{j+1}: {lines[j]}")
-          for p in [root/"run_agent.py",root/"agent"/"agent_runtime_helpers.py",root/"agent"/"transports"/"anthropic.py",root/"hermes_cli"/"runtime_provider.py"]:
-              if not p.exists():continue
-              lines=p.read_text().splitlines()
-              ix={j for i,l in enumerate(lines) if re.search(r'def _anthropic_prompt_cache_policy|api_mode.*anthropic_messages|def .*anthropic.*client|base_url.*anthropic|Anthropic\(',l) for j in range(max(0,i-3),min(len(lines),i+20))}
-              if ix:
-                  print("SOURCE",str(p.relative_to(root)))
-                  for j in sorted(ix)[:150]:print(f"{j+1}: {lines[j]}")
+                  for j in sorted(ix)[:85]:print(f"{j+1}: {ls[j]}")
           PY
           REMOTE
