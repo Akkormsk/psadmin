@@ -49,3 +49,9 @@ class RiskPolicyTests(SimpleTestCase):
         self.assertEqual(classify_risk({**facts, "samples": "unknown"})["risk_level"], "unknown")
         self.assertEqual(classify_risk({**facts, "contract_security_percent": 20},
                          levels={"_thresholds": {"contract_low_max": 21}})["risk_level"], "low")
+
+    def test_notice_security_remains_known_before_document_reading(self):
+        result = classify_risk({"application_security_percent": "1", "contract_security_percent": "5"})
+        self.assertEqual(result["risk_categories"]["security"], "low")
+        self.assertEqual(result["risk_categories"]["samples"], "unknown")
+        self.assertEqual(result["risk_level"], "unknown")

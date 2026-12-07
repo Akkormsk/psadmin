@@ -80,6 +80,24 @@ def is_item_enrichment(item):
     return item.source_type == "document_enrichment" or (item.metadata or {}).get("relationship") == "enrich"
 
 
+def source_revisions(item):
+    """Evidence versions of exactly one product. Never cross a set membership edge."""
+    pending, result = [item], {}
+    tender_id = item.tender_id if item is not None else None
+    while pending:
+        row = pending.pop()
+        if row is None or row.pk in result:
+            continue
+        if row.tender_id != tender_id:
+            raise ValueError('Редакция источника принадлежит другому тендеру.')
+        result[row.pk] = row
+        if row.supersedes_id:
+            pending.append(row.supersedes)
+        if is_item_enrichment(row) and row.parent_id:
+            pending.append(row.parent)
+    return result
+
+
 def notification_origin(item, *, same_item=False):
     seen = set()
     while item is not None and item.pk not in seen:
@@ -175,7 +193,9 @@ def merge_item_requirements(baseline, additions, *, provenance=None):
 
     merged = deepcopy(baseline) if isinstance(baseline, dict) else {}
     merged.pop("reconciled", None); merged.pop("compiled_reconciliation", None)
-    facts, seen = [], set()
+    from .requirement_values import fact_identity, fact_attribute, _unit_aliases
+    aliases = _unit_aliases()
+    facts, seen = [], {}
     for requirements, default_source in ((baseline, "notification"), (additions, "document")):
         for raw in rows(requirements):
             if not isinstance(raw, dict):
@@ -184,16 +204,26 @@ def merge_item_requirements(baseline, additions, *, provenance=None):
             value = raw.get("value") if raw.get("value") not in (None, "") else raw.get("characteristicValue")
             if not name or value in (None, "", [], {}):
                 continue
-            key = (" ".join(name.casefold().split()), " ".join((str(value) if isinstance(value, (str, int, float)) else json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)).casefold().split()))
-            if key in seen:
-                continue
             fact = {**deepcopy(raw), "name": name, "value": value, "source": (raw.get("source") or "notification") if default_source == "notification" else "document"}
             if default_source == "document" and provenance:
                 fact["provenance"] = deepcopy(provenance)
+            key = fact_identity(fact, aliases=aliases)
+            if key in seen:
+                # Keep the literal first value, plus independently supplied evidence.
+                prior = seen[key]
+                if prior.get('value') != fact.get('value') or prior.get('provenance') != fact.get('provenance'):
+                    def originals(entry):
+                        return entry.get('source_facts') or [{k: deepcopy(v) for k, v in entry.items() if k != 'source_facts'}]
+                    original = originals(prior)
+                    for candidate in originals(fact):
+                        if candidate not in original:
+                            original.append(candidate)
+                    prior['source_facts'] = original
+                continue
             for prior in facts:
-                if " ".join(prior["name"].casefold().split()) == key[0]:
+                if fact_attribute(prior, aliases=aliases) == key[:2]:
                     prior["conflict"] = fact["conflict"] = True
-            facts.append(fact); seen.add(key)
+            facts.append(fact); seen[key] = fact
     merged["characteristics"] = facts
     return merged
 
@@ -332,21 +362,24 @@ def reconcile_item_requirements(baseline, proposal, *, provenance=None):
             retained.setdefault('source', 'notification')
             retained.setdefault('source_facts', [deepcopy(fact)])
             output.append(retained)
+    from .requirement_values import fact_identity, fact_attribute, _unit_aliases
+    aliases = _unit_aliases()
     unique, values = {}, {}
     for fact in output:
-        attribute = (" ".join(str(fact["name"]).casefold().split()), fact.get("scope", "product"))
+        semantic = fact_identity(fact, aliases=aliases)
+        attribute = fact_attribute(fact, aliases=aliases)
         if result.get('additive_sources'):
-            attribute += (json.dumps(fact.get('value'), ensure_ascii=False, sort_keys=True, default=str),)
+            attribute = semantic
         if attribute not in unique:
             unique[attribute] = fact
-            values[attribute] = [fact["value"]]
+            values[attribute] = {semantic: fact["value"]}
             continue
         prior = unique[attribute]
-        prior["source_facts"].extend(fact["source_facts"])
+        prior["source_facts"].extend(entry for entry in fact["source_facts"] if entry not in prior["source_facts"])
         prior["source"] = origin(prior["source_facts"])
-        if fact["value"] not in values[attribute]:
-            values[attribute].append(fact["value"])
-            prior["value"] = "; ".join(str(value) for value in values[attribute])
+        if semantic not in values[attribute]:
+            values[attribute][semantic] = fact["value"]
+            prior["value"] = "; ".join(str(value) for value in values[attribute].values())
             prior["conflict"] = True
         prior["conflict"] = prior.get("conflict", False) or fact.get("conflict", False)
     result.update(characteristics=list(unique.values()), omitted_facts=omitted, compiled_reconciliation=True)
@@ -405,12 +438,10 @@ def document_proposal_changes(item):
         elif not metadata.get('is_new_product'):
             return {'error': 'Не удалось связать предложение с ранее принятым товаром. Повторите «Обновить».',
                     'structural': True, 'rows': [], 'removed': [], 'name': False, 'quantity': False, 'unit': False}
+    from .requirement_values import fact_identity, _unit_aliases
+    aliases = _unit_aliases()
     def identity(row):
-        import json
-        value = row.get("value")
-        if not isinstance(value, (str, int, float, bool, type(None))):
-            value = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-        return normalize(row.get("name")), normalize(value), row.get("scope", "product")
+        return fact_identity(row, aliases=aliases)
     try:
         before = effective_item_requirements(parent, strict=True).get("characteristics", [])
         after = effective_item_requirements(item, strict=True).get("characteristics", [])

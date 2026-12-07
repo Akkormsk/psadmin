@@ -225,21 +225,58 @@ class IntakeRefreshTests(TestCase):
         import json
         from decimal import Decimal
         from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from django.test import override_settings
+        from .models import DocumentPreview, Tender
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
+        url = 'https://zakupki.gov.ru/synthetic-command-contract'
+        clause = 'Изделие. Срок исполнения договора — 5 календарных дней.'
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw['source']['attachmentsInfo']['attachmentInfo'] = [{'url': url, 'fileName': 'Договор'}]
+        self.tender.notification_raw['source']['purchaseResponsibleInfo'] = {'responsibleOrgInfo': {'fullName': 'Заказчик'}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        DocumentPreview.objects.create(url=url, kind='docx', html=f'<p>{clause}</p>')
+        engines = []
         def run_selected(user, tender_id):
             self.assertEqual(tender_id, self.tender.pk)
             job = self.create_job()
-            self.run_job(job)
+            engine = GatewayDocumentEnricher(max_cost_rub=10)
+            engines.append(engine)
+            _run_document_analysis(job.pk, enricher=engine, router=self.router)
             return {'job_id': job.pk, 'started': True}
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            if 'blocks' in task:
+                return {'items': [{'id': block['id'], 'scope': 'global', 'source_ids': [],
+                    'purposes': ['conditions', 'structure', 'tz'],
+                    'facts': [{'quote': block['text']}],
+                    'risk_values': {'execution_days': {'value': 5, 'quote': '5 календарных дней'}}}
+                    for block in task['blocks']]}, {}
+            if 'requested_source_ids' in task:
+                block = next(iter(engines[-1].source_memory.blocks.values()))
+                return {'items': [{'source_id': pk, 'kind': 'finished', 'name': 'Изделие',
+                    'reason': 'Один готовый товар', 'evidence': [{'fragment_id': block['id'], 'quote': block['text']}],
+                    'goods': [{'name': 'Изделие', 'unit': 'шт', 'quantity_per_parent': 1}]}
+                    for pk in task['requested_source_ids']]}, {}
+            return {'items': [{'key': good['key'], 'characteristics': []} for good in task.get('goods', [])]}, {}
         output = io.StringIO()
-        with patch('tender_selection.services.refresh_document_analysis', side_effect=run_selected) as refresh:
-            call_command('prepare_tender_documents', tender_number=self.tender.purchase_number,
-                max_cost_rub=Decimal('14'), apply=True, full_refresh=True, stdout=output)
+        with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True, CALCULATION_V2_PREPARATION_ENABLED=False,
+            CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 1000000, 'max_output_tokens': 32000}}), patch('tender_selection.services.refresh_document_analysis', side_effect=run_selected) as refresh, patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw), patch('tender_selection.services.documents_html'), patch('tender_selection.services.extras_for'), patch('tender_selection.services._refresh_intake_profile', return_value='review'), patch('tenders.services._ai_gateway_json', side_effect=answer):
+            try:
+                call_command('prepare_tender_documents', tender_number=self.tender.purchase_number,
+                    max_cost_rub=Decimal('14'), apply=True, full_refresh=True, stdout=output)
+            except CommandError as exc:
+                self.fail(f'{exc}: {output.getvalue()}')
         reports = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(refresh.call_count, 2)
         self.assertEqual([report['cache_repeat'] for report in reports], [False, True])
         self.assertTrue(reports[1]['document_reused'])
         self.assertEqual(reports[1]['routes'][str(self.source.pk)]['state'], 'ready')
         self.assertEqual(self.router.route.call_count, 1)
+        self.assertTrue(all(report['steps']['risk']['state'] == 'complete' for report in reports))
+        self.tender.refresh_from_db()
+        self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
+        self.assertFalse(self.tender.risk_error)
 
     def test_routing_job_blocks_duplicate_click_and_progress_is_read_only(self):
         job = self.create_job(); job.status = 'routing'; job.diagnostics['refresh'] = {'stage': 'routing', 'label': 'Строим маршруты…'}; job.save()
@@ -286,7 +323,7 @@ class IntakeRefreshTests(TestCase):
         from .services import notification_for
         before = self.tender.notification_raw
         with patch('tender_selection.services.gosplan.fetch_notification', return_value={'source': {}}):
-            self.assertIsNone(notification_for(self.tender, force=True))
+            self.assertEqual(notification_for(self.tender, force=True), before)
         self.tender.refresh_from_db()
         self.assertEqual(self.tender.notification_raw, before)
         self.assertIn('неполные', self.tender.notification_error)
@@ -304,7 +341,8 @@ class IntakeRefreshTests(TestCase):
         self.router.route.side_effect = lambda **kwargs: [RouteDecision(item.pk, (self.stage.pk,), Decimal('.5'), {}, True, 'Укажите цвет изделия.', 'missing_information', ('Цвет',)) for item in kwargs['items']]
         self.run_job(self.create_job())
         response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]), {'analysis_snapshot': '1', 'workspace': '1'})
-        self.assertContains(response, 'Маршрут · допущение')
+        self.assertContains(response, 'data-product-route-context')
+        self.assertContains(response, 'Укажите цвет изделия.')
         self.assertEqual(source_route_for(self.user, self.tender.pk, self.source.pk)['state'], 'ready')
 
     def test_full_card_snapshot_is_read_only_and_does_not_call_ai(self):
@@ -313,7 +351,8 @@ class IntakeRefreshTests(TestCase):
             response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]), {'analysis_snapshot': '1', 'full_card': '1', 'workspace': '1'})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-card-refresh="notification"')
-        self.assertContains(response, 'data-source-route=')
+        self.assertContains(response, f'id="product-source-{self.source.pk}"')
+        self.assertContains(response, 'data-route-steps')
         self.assertTrue(all(q['sql'].lstrip().upper().startswith('SELECT') for q in queries))
         gateway.assert_not_called()
 
@@ -524,3 +563,40 @@ class LargeIntakeStageTests(TestCase):
             return value
         self.assertEqual({key: expand(packed[key]) for key in original}, original)
         self.assertLess(len(encoded), len(json.dumps(original, ensure_ascii=False)) / 2)
+
+
+class AcceptedRevisionCacheTests(TestCase):
+    def test_cached_accepted_ids_follow_only_unambiguous_supersession(self):
+        from tenders.calculation_v2_pipeline import accepted_document_source_aliases
+        from tenders.models import TenderSourceItem
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, ingest_source_items
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from .models import Tender
+        tender = Tender.objects.create(purchase_number='lineage-cache', notification_raw=notification([raw_item('Набор', '1'), raw_item('Другой набор', '1')]))
+        a, b = ingest_source_items(tender)
+        def item(key, parent, active, older=None):
+            return TenderSourceItem.objects.create(tender=tender, parent=parent, supersedes=older, source_key=key,
+                source_type='document_extraction', original_text='Короб', quantity=1, unit='шт', is_active=active)
+        old = item('old', a, False)
+        current = item('new', a, True, old)
+        other = item('other', b, True)
+        engine = GatewayDocumentEnricher()
+        engine.stage_sources = {a.pk: a, b.pk: b}
+        engine.accepted_sources = {current.pk: current, other.pk: other}
+        engine.accepted_source_aliases = accepted_document_source_aliases(tender, engine.accepted_sources)
+        row = {'source_id': a.pk, 'kind': 'finished', 'goods': [{'accepted_source_item_id': old.pk}]}
+        self.assertEqual(engine.rebase_cached_structure(row, accepted_only=True)['goods'][0]['accepted_source_item_id'], current.pk)
+        self.assertEqual(row['goods'][0]['accepted_source_item_id'], old.pk)
+        self.assertIsNone(engine.rebase_cached_structure({**row, 'source_id': b.pk}))
+        second = item('ambiguous', a, True, old)
+        engine.accepted_sources[second.pk] = second
+        engine.accepted_source_aliases = accepted_document_source_aliases(tender, engine.accepted_sources)
+        self.assertIsNone(engine.rebase_cached_structure(row))
+
+    def test_pricing_columns_are_not_specification_requirements(self):
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
+        engine = GatewayDocumentEnricher()
+        self.assertTrue(engine.commercial_specification_field('Цена за единицу, руб.'))
+        self.assertTrue(engine.commercial_specification_field('Стоимость позиции, руб.'))
+        self.assertFalse(engine.commercial_specification_field('Материал'))
+        self.assertFalse(engine.commercial_specification_field('Толщина, мм'))

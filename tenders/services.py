@@ -1743,15 +1743,14 @@ def _gap_is_covered(gap, requirements):
 
 def _collapse_requirements(rows, *, aliases=None):
     """Collapse only equivalent facts in the same scope; preserve distinct constraints."""
-    from .requirement_values import equivalent, unit_from_label
+    from .requirement_values import fact_identity
     result = []
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
         match = next((prior for prior in result
-            if _normalized_item_name(prior.get("label")) == _normalized_item_name(row.get("label"))
-            and prior.get("scope") == row.get("scope") and prior.get("source_type") == row.get("source_type")
-            and equivalent(prior.get("value"), row.get("value"), unit=unit_from_label(row.get("label")), aliases=aliases)), None)
+            if prior.get("source_type") == row.get("source_type")
+            and fact_identity(prior, aliases=aliases) == fact_identity(row, aliases=aliases)), None)
         if match is None:
             result.append(row)
         elif len(_cell_text(row.get("value"))) > len(_cell_text(match.get("value"))):

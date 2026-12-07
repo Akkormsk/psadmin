@@ -196,14 +196,14 @@ class DocumentEvidence:
 
     def save_conditions(self, *, complete=True):
         memory = self.memory
-        if not memory.snapshot()['complete'] or memory.pending_assignments():
+        if complete and (not memory.snapshot()['complete'] or memory.pending_assignments()):
             raise ValueError('Чтение или привязка документов не завершены; общие условия не заменены.')
         refs = self.publish()['records']
         conditions = {purpose: [] for purpose in ('delivery', 'conditions')}
         for purpose in conditions:
-            for block in memory.context(set(), purpose):
+            for block in memory.context({row['source_id'] for row in memory.inventory}, purpose):
                 ref = refs[memory.key(block['fragment_id'], memory.page_keys[0])]
-                conditions[purpose].append({key: ref[key] for key in ('document_id', 'fragment_id')})
+                conditions[purpose].append({key: ref[key] for key in ('document_id', 'fragment_id', 'binding_key') if key in ref})
         # Completed work on an earlier document remains historical, never current.
         with transaction.atomic(using=self.using):
             tender = Tender.objects.using(self.using).select_for_update().get(pk=self.job.tender_id)
@@ -222,10 +222,11 @@ class DocumentEvidence:
         return conditions
 
 
-def condition_context(tender, job=None, *, current=True, include_risk=False):
+def condition_context(tender, job=None, *, current=True, include_risk=False, prefer_job=False):
     """Resolve references for the existing card; old archive snapshots stay readable."""
-    conditions = tender.conditions if current and tender.conditions else (
-        job.diagnostics.get('tender_conditions', tender.conditions) if job else tender.conditions)
+    conditions = (job.diagnostics.get('tender_conditions') if job and prefer_job and 'tender_conditions' in job.diagnostics
+                  else tender.conditions if current and tender.conditions else
+                  job.diagnostics.get('tender_conditions', tender.conditions) if job else tender.conditions)
     conditions = conditions or {}
     refs = [ref for rows in conditions.values() if isinstance(rows, list) for ref in rows]
     ids = {ref['document_id'] for ref in refs if isinstance(ref, dict) and 'document_id' in ref}
@@ -258,8 +259,10 @@ def condition_context(tender, job=None, *, current=True, include_risk=False):
                           for key in fragment.get('fact_keys', []) if key in facts]}
             if include_risk:
                 matching = [row for row in link.assignments if row.get('fragment_id') == ref.get('fragment_id')]
-                binding = max(matching, key=lambda row: row.get('last_job_id', 0), default={})
-                if binding.get('scope') == 'global' and isinstance(binding.get('risk_values'), dict):
+                exact = [row for row in matching if row.get('binding_key') == ref.get('binding_key')] if ref.get('binding_key') else matching
+                binding = max(exact, key=lambda row: row.get('last_job_id', 0), default={})
+                entry['scope'] = binding.get('scope', 'global')
+                if binding.get('scope') in {'global', 'item'} and isinstance(binding.get('risk_values'), dict):
                     entry['risk_values'] = binding['risk_values']
             result[purpose].append(entry)
     return result

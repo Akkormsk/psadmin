@@ -60,6 +60,8 @@ new() { (cd "$new_dir"; docker compose --env-file .env -f compose.yml --profile 
 old() { (cd "$old_dir"; docker compose --env-file .env -f compose.yml --profile direct-discovery "$@"); }
 offline() { new run --rm -T --no-deps -e TENDER_DISCOVERY_BACKGROUND_ENABLED=0 -e TENDER_AUTOPULL_WEB_ENABLED=0 -e MODULBANK_AUTOSYNC_ENABLED=0 -e OASIS_AUTOSYNC_ENABLED=0 -e EIS_NETPROBE_ON_START=0 -v "$private:/proof" web "$@"; }
 new config --quiet
+# Verify risk evidence reading in the exact candidate before stopping PROD.
+offline python -c 'import os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings"); from django.conf import settings; assert settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED; print("PROD shared document reading enabled")' 
 crontab -l > "$private/cron.before"
 python3 - "$private/cron.before" "$private/cron.after" "$old_dir" "$new_dir" <<'PY'
 import sys
@@ -140,6 +142,7 @@ crontab "$private/cron.after"
 cron_changed=1
 new up -d --no-deps --no-build --force-recreate --wait web
 test "$(docker exec psadmin-web-1 cat /app/.release-sha)" = "$sha"
+docker exec psadmin-web-1 python -c 'import os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings"); from django.conf import settings; assert settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED; print("Verified live PROD shared document reading")'
 new up -d --no-deps --no-build --force-recreate source-collector
 test "$(docker exec psadmin-source-collector-1 cat /app/.release-sha)" = "$sha"
 test "$(docker inspect -f '{{.State.Running}}' psadmin-source-collector-1)" = true

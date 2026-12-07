@@ -225,9 +225,11 @@ def risk_projection(tender, assessment=None, card=None):
     if data.get("stale"):
         categories = dict.fromkeys(categories, "unknown")
         factors = [{**factor, "level": "unknown"} for factor in factors]
-    elif data.get("preliminary") or data.get("degraded") or str(facts.get("documents_sufficient")).lower() != "true":
-        categories = {key: ("unknown" if value == "low" else value) for key, value in categories.items()}
+    # Confirmed notice facts and confirmed excerpts remain known even when
+    # another category cannot be assessed. The overall verdict stays provisional.
     severity = maximum_risk(categories.values())
+    if severity == "low" and (data.get("preliminary") or data.get("degraded") or str(facts.get("documents_sufficient")).lower() != "true"):
+        severity = "unknown"
     statuses = {item["regime"]["status"] for item in items}
     facts["national_regime"] = "blocked" if "ban" in statuses else "confirmation_required" if "restriction" in statuses else "unknown" if not statuses or "unknown" in statuses else "advantage" if "advantage" in statuses else "none"
     facts["national_regime_items"] = items

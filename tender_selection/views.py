@@ -213,7 +213,7 @@ def _found_tender_card(tender):
     этой стадии её ещё не считали (расчёт запускается при открытии карточки
     на стадии «Проверка»), нечего показывать раньше времени."""
     reviewed = tender.review != Tender.UNREVIEWED
-    status_key = "error" if tender.risk_error else "assessed" if tender.risk_checked_at else "new"
+    status_key = "error" if tender.risk_error and not tender.risk_assessment else "assessed" if tender.risk_checked_at else "new"
     badges = [_risk_badge(tender)] if reviewed else []
     now = timezone.now()
     is_soon = bool(tender.collecting_finished_at and now <= tender.collecting_finished_at <= now + timedelta(days=1))
