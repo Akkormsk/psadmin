@@ -354,6 +354,7 @@ class ProductEditingTests(TestCase):
                   'nmck_unit': str(line.nmck_unit), 'group_key': '', 'group_name': '',
                   'requirements': {'production': refreshed}}
         save_route_prices(self.user, self.tender.estimates.get(), {'lines_json': json.dumps([posted])})
+        self.assertEqual(self.tender.estimates.get().lines.get().pk, original_line_id)
         effective = self.tender.estimates.get().lines.get().requirements['production']
         self.assertEqual([cost['amount_total'] for cost in effective['costs']], ['1500.00', '3000'])
 
@@ -598,3 +599,63 @@ class ProductEditingTests(TestCase):
         self.assertEqual(sorted(len(group['items']) for group in groups), [3, 3, 5])
         self.assertEqual(sum(group['finance']['nmck_total'] for group in groups), Decimal('1536668'))
         self.assertEqual(response.context['product_finance_totals']['purchase_total'], Decimal('791950'))
+
+    def test_product_edit_and_route_refresh_preserve_existing_line_ids_and_other_prices(self):
+        from .models import ProcessDefinition, ComponentOperationStep
+        from .product_editing import reconcile_working_route_prices
+        state = product_editor(self.tender)
+        state['items'][0].update(mode='route', nmck='100')
+        state['items'].append(dict(key='new-other', name='Другой товар', quantity='10', unit='шт',
+            mode='manual', cost_entry='total', total='20', nmck='50', components=[]))
+        self.save(state)
+        estimate = self.tender.estimates.get()
+        other = estimate.lines.exclude(commercial_item=self.good).get()
+        before = (other.pk, other.material_unit, other.nmck_unit, other.requirements)
+        plan = self.good.route_plans.create(component=self.good.components.get(status='active'))
+        stage = ComponentOperationStep.objects.create(route_plan=plan,
+            process=ProcessDefinition.objects.create(name='Изготовление'), position=1)
+        production = {'stage': 'training_dialogue', 'route': {'processes': [{'id': stage.pk, 'name': 'Изготовление'}]},
+                      'costs': [{'step_id': stage.pk, 'amount_total': '1000'}],
+                      'totals': {'material_unit': '10', 'application_unit': '0', 'logistics_unit': '0'}}
+        from .product_editing import save_route_prices
+        import json
+        ids = set(estimate.lines.values_list('pk', flat=True))
+        posted = [{'id': line.pk, 'name': line.name, 'quantity': str(line.quantity),
+                   'nmck_unit': str(line.nmck_unit), 'group_key': line.group_key, 'group_name': line.group_name,
+                   'requirements': {'production': production} if line.commercial_item_id == self.good.pk else line.requirements}
+                  for line in estimate.lines.all()]
+        save_route_prices(self.user, estimate, {'lines_json': json.dumps(posted)})
+        self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
+        other.refresh_from_db()
+        self.assertEqual((other.pk, other.material_unit, other.nmck_unit, other.requirements), before)
+        reconcile_working_route_prices(plan, plan.component, [])
+        self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
+        other.refresh_from_db()
+        self.assertEqual((other.pk, other.material_unit, other.nmck_unit, other.requirements), before)
+        state = product_editor(self.tender)
+        state['items'][0]['name'] = 'Уточнённый товар'
+        save_products(self.user, self.tender.pk, state, route_only=True)
+        self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
+        other.refresh_from_db()
+        self.assertEqual(other.material_unit, before[1])
+
+    def test_price_save_repairs_missing_source_group_in_place(self):
+        # Reuse the actual three-set fixture and deliberately reproduce the
+        # damaged PROD bindings before its manual-stage POST loop.
+        self.test_legacy_three_sets_manual_stage_update_preserves_estimate_and_reopens()
+        from .product_editing import _update_existing_route_cost
+        estimate = self.tender.estimates.get()
+        ids = set(estimate.lines.values_list('pk', flat=True))
+        for line in estimate.lines.all():
+            line.requirements.pop('source_group', None)
+            line.requirements['card_edit']['nmck_known'] = False
+            line.group_key = line.group_name = ''
+            line.save(update_fields=['requirements', 'group_key', 'group_name'])
+        self.good.refresh_from_db()
+        update = self.good.provenance['card_edit']['route_price']
+        _update_existing_route_cost(self.user, self.tender, self.good, self.good, update)
+        estimate.refresh_from_db()
+        self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
+        self.assertEqual(Decimal(estimate.summary_snapshot['nmck_total']), Decimal('1536668'))
+        self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('791950'))
+        self.assertEqual(len(estimate.summary_snapshot['groups']), 3)

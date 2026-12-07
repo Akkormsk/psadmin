@@ -357,8 +357,8 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
                 raise ValueError('Подтвердите изменение количества из извещения.')
             if old.get('source_locked') and row.get('nmck', '') != old.get('nmck', '') and row.get('key') not in confirmed_nmck:
                 raise ValueError('Подтвердите изменение НМЦК из извещения.')
-            # Legacy manual values remain in provenance/history, but never drive a new version.
-            row.update(mode='route', cost_entry=old.get('cost_entry', 'parts'))
+            # Editing the composition never changes the cost mode of another product.
+            row.update(mode=old.get('mode', 'route'), cost_entry=old.get('cost_entry', 'parts'))
             for field in (*COST_FIELDS, 'total'):
                 row[field] = old.get(field, '')
             children = {child['key']: child for child in old.get('components', [])}
@@ -485,15 +485,30 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
         estimate = previous
         estimate.name = tender.title[:300]
         estimate.tender_number = tender.purchase_number
-        estimate.supersedes = None
-        estimate.lines.all().delete()
-        estimate.save(update_fields=['name', 'tender_number', 'supersedes', 'updated_at'])
+        estimate.save(update_fields=['name', 'tender_number', 'updated_at'])
     else:
         settings = TenderSettings.objects.first() or TenderSettings()
         estimate = TenderEstimate.objects.create(tender=tender, owner=user,
             name=tender.title[:300], tender_number=tender.purchase_number,
             reduction_percent=settings.default_reduction_percent,
             russia_delivery=0, vat_rate_snapshot=settings.vat_rate)
+    retained = set()
+    def write_line(old, **fields):
+        # Only explicitly changed composition may remove a known subject.
+        # Prices and reordering never change an existing row's identity.
+        fields['sort_order'] = len(retained)
+        if old is None:
+            line = TenderLine.objects.create(estimate=estimate, **fields)
+        else:
+            if old.pk in retained:
+                raise ValueError('Неоднозначная связь товара со строкой расчёта.')
+            for field, value in fields.items():
+                setattr(old, field, value)
+            old.save(update_fields=list(fields))
+            line = old
+        retained.add(line.pk)
+        return line
+
     lines = []
     from tender_selection.notification import parse_notification
     notice_items = parse_notification(tender.notification_raw or {}).get('items', [])
@@ -525,9 +540,9 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
                     card_edit={'basis': input_basis(good), 'mode': edit['mode'], 'known': known,
                                'nmck_known': nmck is not None and good.quantity is not None,
                                'route_known': bool(component_route.get('known'))})
-                TenderLine.objects.create(estimate=estimate, component=component, name=component.name,
+                write_line(old, commercial_item=None, component=component, name=component.name,
                     quantity=component.effective_quantity or 0, nmck_unit=0,
-                    requirements=requirements, sort_order=estimate.lines.count(),
+                    requirements=requirements,
                     group_key=f'source-{source_id}', group_name=good.display_name,
                     product_url=old.product_url if old else '', comment=old.comment if old else '',
                     **{field + '_unit': value or 0 for field, value in values.items()})
@@ -555,11 +570,19 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             group_key = ((old_line.group_key if old_line and old_line.group_name == row.get('group') else 'group-' + signature(row['group'])[:32])
                          if row.get('group') else '')
             group_name = row.get('group', '')
-        line = TenderLine.objects.create(estimate=estimate, commercial_item=good, name=good.display_name,
-            quantity=good.quantity or 0, nmck_unit=nmck or 0, requirements=requirements, sort_order=estimate.lines.count(),
+        line = write_line(old_line, commercial_item=good, component=None, name=good.display_name,
+            quantity=good.quantity or 0, nmck_unit=nmck or 0, requirements=requirements,
             product_url=old_line.product_url if old_line else '', comment=old_line.comment if old_line else '',
             group_key=group_key, group_name=group_name,
             **{field + '_unit': value or 0 for field, value in values.items()})
+    obsolete = [line for line in old_lines if line.pk not in retained]
+    if any(not line.commercial_item_id and not line.component_id for line in obsolete):
+        raise ValueError('Есть старые строки без однозначной связи с товарами. Расчёт не изменён.')
+    if route_updates and obsolete:
+        raise ValueError('Обновление цен не должно удалять строки расчёта.')
+    # Only a deliberate product/composition edit can remove its own old rows.
+    if obsolete:
+        estimate.lines.filter(pk__in=[line.pk for line in obsolete]).delete()
     for line in estimate.lines.all():
         lines.append({'name': line.name, 'quantity': line.quantity, 'nmck_unit': line.nmck_unit,
                       'group_key': line.group_key, 'group_name': line.group_name, 'requirements': line.requirements,
@@ -620,25 +643,29 @@ def apply_working_products(tender, items, routes):
                          'production_route': routes.get(component.source_item_id), 'finance_key': f'component-{component.pk}'}
                 item['components_detail'].append(child)
         group_name = good.provenance['card_edit'].get('group', '')
-        if group_name:
+        if group_name and (not source_group or group_name != source_group['name']):
             item.update(group_key='edit-' + signature(group_name)[:32], parent_display_name=group_name,
                         original_item={'name': group_name}, parent_group_edit=True)
         result.append(item)
     return result
 
 
+@transaction.atomic
 def save_route_prices(user, estimate, data):
     """Existing route controls may update route results, never manual or product inputs."""
     import json
     from .input_freshness import estimate_input_status
-    latest = estimate.tender.estimates.order_by('-updated_at', '-pk').first()
+    if not user.is_superuser:
+        raise PermissionDenied
+    tender = Tender.objects.select_for_update().get(pk=estimate.tender_id)
+    latest = tender.estimates.select_for_update().order_by('-updated_at', '-pk').first()
     if latest.pk != estimate.pk or estimate_input_status(estimate)['financial_state'] != 'current':
         raise ValueError('Расчёт изменился. Откройте карточку заново.')
     posted = json.loads(data.get('lines_json', '[]'))
     stored = {line.pk: line for line in estimate.lines.all()}
     if not isinstance(posted, list) or len(posted) != len(stored) or {row.get('id') for row in posted} != set(stored):
         raise ValueError('Редактируйте перечень во вкладке «Товары».')
-    updates = {}
+    updates = []
     for row in posted:
         line = stored[row['id']]
         if row.get('group_key', '') != line.group_key or row.get('group_name', '') != line.group_name:
@@ -657,15 +684,18 @@ def save_route_prices(user, estimate, data):
         calculated = {'name': line.name, 'quantity': line.quantity, 'requirements': {'production': production},
                       **{field + '_unit': value or Decimal('0') for field, value in values.items()}}
         complete = all(value is not None for value in values.values()) and _cost_complete(calculated)
-        key = f'component-{line.component_id}' if line.component_id else f'good-{line.commercial_item_id}'
         automatic = {'values': {field: str(value) if value is not None else None for field, value in values.items()},
                      'known': complete, 'requirements': {'production': deepcopy(production)}}
         subject = line.component if line.component_id else line.commercial_item
-        updates[key] = _merge_automatic_route_price(subject, automatic, line.quantity)
-    if not updates:
-        return estimate
-    save_products(user, estimate.tender_id, product_editor(estimate.tender), route_updates=updates, route_only=True)
-    return estimate.tender.estimates.order_by('-updated_at', '-pk').first()
+        if subject is None:
+            raise ValueError('У строки расчёта нет связи с товаром.')
+        good = subject.commercial_item if line.component_id else subject
+        updates.append((good, subject, _merge_automatic_route_price(subject, automatic, line.quantity)))
+    for good, subject, update in updates:
+        if not _update_existing_route_cost(user, tender, good, subject, update, allow_manual=True):
+            raise ValueError('Не удалось обновить цену без изменения состава. Расчёт не изменён.')
+    estimate.refresh_from_db()
+    return estimate
 
 
 def working_route_sources(tender, sources):
@@ -830,7 +860,37 @@ def _merge_automatic_route_price(subject, automatic, quantity):
     return {**automatic, 'price_history': list(stored.get('price_history') or [])}
 
 
-def _update_existing_route_cost(user, tender, good, subject, update):
+def _restore_source_group_bindings(tender, lines):
+    """Recover document-backed set membership, never guess or redistribute prices."""
+    for line in lines:
+        if not line.commercial_item_id or line.component_id:
+            continue
+        sources = list(line.commercial_item.source_items.all())
+        if len(sources) != 1:
+            continue
+        group = _source_group_context(tender, sources[0])
+        if not group or line.group_key:
+            continue
+        edit = (line.commercial_item.provenance or {}).get('card_edit') or {}
+        if edit.get('group') not in (None, '', group['name']) or line.nmck_unit != 0:
+            continue
+        line.group_key = f"source-{group['key']}"
+        line.group_name = group['name']
+        line.requirements = {**line.requirements, 'source_item_id': sources[0].pk,
+                             'source_group': group['quote']}
+        line.save(update_fields=['group_key', 'group_name', 'requirements'])
+    from .services import calculation_group_quotes
+    quotes = calculation_group_quotes([{'group_key': line.group_key, 'quantity': line.quantity,
+                                        'requirements': line.requirements} for line in lines])
+    for line in lines:
+        if line.group_key in quotes:
+            edit = (line.requirements or {}).get('card_edit')
+            if isinstance(edit, dict) and not edit.get('nmck_known'):
+                edit['nmck_known'] = True
+                line.save(update_fields=['requirements'])
+
+
+def _update_existing_route_cost(user, tender, good, subject, update, *, allow_manual=False):
     """Price-only fast path: keep existing line identities and input snapshots."""
     if tender.status == Tender.DISMISSED:
         raise ValueError('Сначала верните тендер из архива.')
@@ -852,11 +912,15 @@ def _update_existing_route_cost(user, tender, good, subject, update):
     provenance = deepcopy(subject.provenance or {})
     subject_edit = provenance.get('card_edit') or {}
     quantity = good.quantity if simple else subject.effective_quantity
-    if (edit.get('mode') not in (None, 'route') or subject_edit.get('mode') not in (None, 'route')
-            or edit.get('basis') not in (None, basis) or quantity != line.quantity):
+    if quantity != line.quantity or (line.requirements.get('source_unit') and
+            line.requirements['source_unit'].strip().casefold() != subject.unit.strip().casefold()):
         return None
+    if not allow_manual and (edit.get('mode') == 'manual' or subject_edit.get('mode') == 'manual'):
+        return None
+    _restore_source_group_bindings(tender, lines)
     update = _remember_price_batch({**update, 'basis': basis if simple else component_basis(subject)}, quantity, subject.unit)
-    subject_edit['route_price'] = update
+    subject_edit.update(route_price=update, mode='route')
+    subject_edit.setdefault('nmck', '' if line.group_key else str(line.nmck_unit))
     provenance['card_edit'] = subject_edit
     subject.provenance = provenance
     subject.save(update_fields=['provenance'])
@@ -868,7 +932,7 @@ def _update_existing_route_cost(user, tender, good, subject, update):
         requirements.pop('production', None)
     line_edit = deepcopy(requirements.get('card_edit') or {})
     line_edit.update(
-        mode=line_edit.get('mode') or 'route',
+        mode='route',
         known=bool(update.get('known') and good.quantity is not None
                    and (simple or subject.parent_id is None)),
         route_known=bool(update.get('known')))
@@ -1024,7 +1088,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     from django.core.serializers.json import DjangoJSONEncoder
     import json
     update = json.loads(json.dumps(update, cls=DjangoJSONEncoder))
-    fast = _update_existing_route_cost(user, tender, good, subject, update)
+    fast = _update_existing_route_cost(user, tender, good, subject, update, allow_manual=True)
     if fast:
         return fast
     if tender.estimates.exists():
@@ -1050,6 +1114,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     }
 
 
+@transaction.atomic
 def reconcile_working_route_prices(plan, component, removed):
     """Keep existing step identities and update saved prices after a route rebuild."""
     from .models import TenderEstimate
@@ -1087,10 +1152,15 @@ def reconcile_working_route_prices(plan, component, removed):
         history.append({'action': 'route_removed_steps', 'previous': lost, 'at': timezone.now().isoformat()})
     manual = _manual_price_state(stored, plan, subject, quantity)
     update = _apply_manual_step_prices(automatic, manual, steps, quantity, history) if manual.get('costs') else {**automatic, 'price_history': history}
+    tender = Tender.objects.select_for_update().get(pk=good.tender_id)
+    estimate = tender.estimates.select_for_update().order_by('-updated_at', '-pk').first()
+    if estimate and estimate.status != TenderEstimate.Status.FINALIZED and estimate.owner_id and estimate.owner.is_superuser:
+        matches = estimate.lines.filter(commercial_item=good, component__isnull=True) if subject == good else estimate.lines.filter(component=component)
+        if matches.exists() and (subject.provenance.get('card_edit') or {}).get('mode') != 'manual':
+            if not _update_existing_route_cost(estimate.owner, tender, good, subject, update):
+                raise ValueError('Не удалось обновить цену маршрута без изменения расчёта.')
+            return
+    # No price-bearing line or whole-product manual cost: refresh the route
+    # itself, without touching the other financial rows.
     subject.provenance['card_edit']['route_price'] = _remember_price_batch(update, quantity, subject.unit)
     subject.save(update_fields=['provenance'])
-    # Reuse the existing estimate writer, never create another calculation.
-    estimate = good.tender.estimates.order_by('-updated_at', '-pk').first()
-    if estimate and estimate.status != TenderEstimate.Status.FINALIZED and estimate.owner_id and estimate.owner.is_superuser:
-        key = f'good-{good.pk}' if subject == good else f'component-{component.pk}'
-        save_products(estimate.owner, good.tender_id, product_editor(good.tender), route_updates={key: update}, route_only=True)
