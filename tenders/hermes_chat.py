@@ -76,9 +76,11 @@ def _usage(reply, expected_model):
                         Decimal(out) * Decimal(str(rate[1]))) / Decimal(1000000))
     return {**reported, "model": model,
             "model_source": "runtime" if served else "configured",
-            "tool_calls": reply.tool_calls,
+            "visible_function_calls": reply.tool_calls,
+            "tool_calls": None,
             "ordinary_tariff_estimate_rub": estimate,
             "actual_rub": None, "usage_source": "hermes_response",
+            "estimate_excludes_auxiliary": True,
             "billing_status": "unreconciled"}
 
 
@@ -89,7 +91,7 @@ def dialogue_usage(messages):
     if not rows:
         return None
     totals = {}
-    for field in (*USAGE_FIELDS, "tool_calls"):
+    for field in (*USAGE_FIELDS, "tool_calls", "mcp_duration_ms", "mcp_result_bytes"):
         values = [_number(r.get(field)) for r in rows]
         totals[field] = sum(values) if all(v is not None for v in values) else None
     estimates = [r.get("ordinary_tariff_estimate_rub") for r in rows]
@@ -99,6 +101,14 @@ def dialogue_usage(messages):
                   known_estimate_rub=str(sum(known)) if known else None,
                   actual_rub=None, billing_status="unreconciled")
     return totals
+
+
+def _mcp_metrics(state):
+    """Numeric tool receipts only; no sensitive arguments or result content."""
+    calls = state.get("mcp_calls", [])
+    return {"mcp_calls": calls, "tool_calls": len(calls),
+            "mcp_duration_ms": sum(c["duration_ms"] for c in calls),
+            "mcp_result_bytes": sum(c["result_bytes"] for c in calls)}
 
 
 def _locked_conversation(conversation, user):
@@ -167,7 +177,8 @@ def respond_native(conversation, user, text, context, attachments):
                     str(exc) if isinstance(exc, HermesError) else "Ошибка Hermes; результат неизвестен.",
                     data={"hermes_usage": {"billing_status": "unknown", "request_id": request_id,
                         "started_at": started_at, "finished_at": timezone.now().isoformat(),
-                        "duration_ms": round((time.monotonic()-start)*1000)}})
+                        "duration_ms": round((time.monotonic()-start)*1000),
+                        **_mcp_metrics(state)}})
         return serialize_messages(item)
     telemetry = _usage(answer, expected_model)
     telemetry.update(request_id=request_id, started_at=started_at,
@@ -178,6 +189,7 @@ def respond_native(conversation, user, text, context, attachments):
         if item.context.get(RUN_KEY, {}).get("request_id") != request_id:
             raise HermesError("Идентификатор запуска изменился; результат требует сверки.")
         item.context[CURSOR_KEY] = answer.response_id
+        telemetry.update(_mcp_metrics(item.context[RUN_KEY]))
         item.context.pop(RUN_KEY, None)
         item.save(update_fields=["context"])
         _add_message(item, None, "assistant", answer.text, data={"hermes_usage": telemetry})

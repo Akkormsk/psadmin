@@ -4,12 +4,15 @@ The dedicated Hermes process shares only TEST web's network namespace. No
 public route, extra Django worker, database credentials or apply tool.
 """
 import hmac
+import json
+import time
 import os
 import re
 from threading import BoundedSemaphore
 
 from asgiref.sync import async_to_sync
 from django.http import HttpResponse
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.utils import timezone
 
@@ -31,7 +34,7 @@ def _actor_id():
 
 
 def _grant(actor_id):
-    from tenders.assistant_mcp import MCPReadBridge
+    from tenders.assistant_mcp import MCPReadBridge, model_read_payload, HERMES_READ_RESULT_BYTES
     from tenders.assistant_tools import (AssistantToolError, available_resources,
                                          published_business_actions, tool_name)
     from tenders.models import OwnerInteraction
@@ -66,7 +69,29 @@ def _grant(actor_id):
             # model cannot choose its own actor, conversation or tool grant.
             self.conversation_id = item.pk
             self.allowed_tools = self._allowed(actor)
-            return super().call_tool(name, arguments)
+            before = time.monotonic()
+            result = None
+            status = "rejected"
+            try:
+                # Savepoint rolls back an exception from business execution
+                # without preventing a numeric diagnostic receipt.
+                with transaction.atomic():
+                    result = super().call_tool(name, arguments)
+                status = "ok"
+                return result
+            finally:
+                payload = model_read_payload(result) if name.startswith("read_") else result
+                size = len(json.dumps(payload, cls=DjangoJSONEncoder, ensure_ascii=False,
+                                      separators=(",", ":")).encode("utf-8")) if result is not None else 0
+                if name.startswith("read_") and size > HERMES_READ_RESULT_BYTES:
+                    status = "read_result_budget"
+                item.refresh_from_db(fields=["context"])
+                state = item.context["hermes_turn"]
+                calls = state.setdefault("mcp_calls", [])
+                if len(calls) < 100:
+                    calls.append({"name": name, "duration_ms": round((time.monotonic()-before)*1000),
+                                  "result_bytes": size, "status": status})
+                item.save(update_fields=["context"])
 
     return RunBoundBridge(actor_id=actor_id, scopes={}, all_resources=True,
                           conversation_id=0, actions=True)
@@ -75,9 +100,9 @@ def _grant(actor_id):
 async def _dispatch(actor_id, method, body, headers):
     import httpx2
     from mcp.server.transport_security import TransportSecuritySettings
-    from tenders.assistant_mcp import build_mcp_read_server
+    from tenders.assistant_mcp import build_mcp_read_server, HERMES_READ_RESULT_BYTES
 
-    app = build_mcp_read_server(_grant(actor_id)).streamable_http_app(
+    app = build_mcp_read_server(_grant(actor_id), read_result_limit=HERMES_READ_RESULT_BYTES).streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
         max_request_body_size=32768, transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True, allowed_hosts=[_HOST], allowed_origins=[]))

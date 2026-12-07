@@ -19,6 +19,23 @@ wait_healthy() {
   return 1
 }
 
+disable_test_hermes() {
+  # Do not leave the new web worker pointing to a stopped Gateway during deployment.
+  python3 - <<'PY'
+from pathlib import Path
+import os
+p = Path("/home/deploy/psadmin-test.env")
+lines = p.read_text().splitlines()
+if any(line.startswith("PSADMIN_HERMES_") for line in lines):
+    tmp = p.with_suffix(".hermes-release-tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as out:
+        out.write("\n".join(line for line in lines if not line.startswith("PSADMIN_HERMES_")) + "\n")
+    tmp.replace(p)
+    p.chmod(0o600)
+PY
+}
+
 stop_automatic_workers() {
   local service id ids
   for service in test-discovery-mirror test-discovery-collector test-intake-worker; do
@@ -35,6 +52,7 @@ case "${1:-}" in
   up)
     # Stop only the dedicated TEST Hermes before its shared network namespace changes.
     if docker container inspect psadmin-test-hermes >/dev/null 2>&1; then docker rm -f psadmin-test-hermes >/dev/null; fi
+    disable_test_hermes
     twin --profile mcp-pilot stop mcp-pilot
     stop_automatic_workers
     twin build test-web
@@ -46,6 +64,7 @@ case "${1:-}" in
     ;;
   refresh-db)
     if docker container inspect psadmin-test-hermes >/dev/null 2>&1; then docker rm -f psadmin-test-hermes >/dev/null; fi
+    disable_test_hermes
     twin --profile mcp-pilot stop mcp-pilot
     stop_automatic_workers
     twin stop test-web
