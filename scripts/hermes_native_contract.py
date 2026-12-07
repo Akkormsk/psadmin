@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
@@ -86,8 +87,7 @@ def get(path, key=KEY):
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 18081), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    home = Path("/opt/data")
-    home.mkdir(exist_ok=True)
+    home = Path(tempfile.mkdtemp(prefix="hermes-native-"))
     base = "http://127.0.0.1:18081/v1"
     config = {
         "model": {"provider": "custom:fixture", "default": MODEL},
