@@ -142,6 +142,7 @@ register_tool(AssistantTool(
     "Точно повторяет кнопку «В работу»: переводит входящий тендер на оценку и запускает штатную фоновую оценку рисков. Не даёт произвольно менять технический статус.",
     {'tender_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tender_selection.Tender', 'label': ['purchase_number', 'title']}}}, False, True, True, _start_evaluation,
     source="tender_selection.services.update_tender_review",
+    model_effect="Может запустить предметную фоновую оценку рисков.",
 ))
 register_tool(AssistantTool(
     "tender.documents_list", "Показать документы тендера",
@@ -190,6 +191,7 @@ register_tool(AssistantTool(
     {'tender_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tender_selection.Tender', 'label': ['purchase_number', 'title']}}, 'interaction_id': {'type': 'integer', 'required': True, 'label': 'Запрос уточнения', 'reference': {'model': 'tenders.OwnerInteraction', 'label': ['question']}}, 'answer': {'type': 'string', 'required': True, 'label': 'Ответ'}},
     False, True, True, _answer_owner_question,
     source="tender_selection.services.answer_tender_owner_question",
+    model_effect="Может запустить фоновый пересчёт маршрута с расходом ИИ.",
 ))
 register_tool(AssistantTool(
     "tender.document_proposals", "Принять или отклонить состав из документации",
@@ -209,6 +211,7 @@ register_tool(AssistantTool(
     False, True, True,
     lambda user, payload: _tender_action(refresh_document_analysis, user, payload, "tender_id"),
     source="tender_selection.services.refresh_document_analysis",
+    model_effect="Запускает специализированный фоновый анализ документов и маршрутов с отдельным бюджетом ИИ.",
 ))
 
 register_tool(AssistantTool(
@@ -228,6 +231,7 @@ register_tool(AssistantTool(
     False, True, True,
     lambda user, payload: _tender_action(import_tender_by_number, user, payload, "purchase_number"),
     source="tender_selection.services.import_tender_by_number",
+    model_effect="Новая карточка может попасть в штатную очередь предметного анализа.",
 ))
 
 register_tool(AssistantTool(

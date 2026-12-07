@@ -16,7 +16,7 @@ from .assistant_read import MAX_ROWS, ReadPlanError, compact_read_fields, input_
 MAX_MCP_RESULT_BYTES = 512 * 1024
 READ_PLAN_LIMITS = {"fields": 32, "filters": 16, "aggregates": 12, "group_by": 3, "order_by": 8}
 from .assistant_tools import (
-    AssistantToolError, available_resources, execute_tool, _function_definition,
+    AssistantToolError, available_resources, execute_tool, tool_name,
     public_json_schema, published_business_actions, required_input_names,
 )
 
@@ -73,7 +73,7 @@ class MCPReadBridge:
                 schema["properties"]["plan"]["properties"]["fields"] = {
                     "type": "array", "minItems": 1, "maxItems": READ_PLAN_LIMITS["fields"],
                     "items": {"type": "string"}, "description": properties["fields"]["description"]}
-                name, _ = _function_definition("read:" + resource["id"], "", {})
+                name = tool_name("read:" + resource["id"])
                 if name in result:
                     raise AssistantToolError("MCP tool name collision")
                 result[name] = (resource, None, {"name": name, "description": resource["description"]
@@ -89,8 +89,8 @@ class MCPReadBridge:
             }
             fields = sorted({"id", *scope.fields})
             description = resource["description"] + " Разрешённые поля: " + ", ".join(fields)
-            name, definition = _function_definition("read:" + resource["id"], description, declaration)
-            schema = definition["function"]["parameters"]
+            name = tool_name("read:" + resource["id"])
+            schema = public_json_schema(declaration)
             plan_schema = schema["properties"]["plan"]
             plan_schema["required"] = ["fields"]
             plan_schema["properties"]["fields"] = {
@@ -107,10 +107,11 @@ class MCPReadBridge:
             return {}
         result = {}
         for tool in published_business_actions(actor):
-            name, _ = _function_definition("action:" + tool["id"], "", {})
+            name = tool_name("action:" + tool["id"])
             if name in result:
                 raise AssistantToolError("MCP tool name collision")
             result[name] = (tool, {"name": name, "description": tool["description"]
+                + (" После подтверждения: " + tool["model_effect"] if tool["model_effect"] else "")
                 + " Создаёт запрос подтверждения владельцем; не исполняет действие.",
                 "input_schema": public_json_schema(tool["input_schema"],
                     required=required_input_names(tool["id"]))})
@@ -258,7 +259,7 @@ def audit_mcp_catalogue(user):
     expected = {"describe_read", "action_status"}
     for identifier, kind in capabilities.items():
         prefix = identifier if kind == "read" else "action:" + identifier
-        name, _ = _function_definition(prefix, "", {})
+        name = tool_name(prefix)
         expected.add(name)
     bridge = MCPReadBridge(actor_id=None, scopes={}, all_resources=True,
                            conversation_id=0, actions=True)

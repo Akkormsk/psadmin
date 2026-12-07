@@ -21,7 +21,7 @@ CONFIRMATION_TTL = timedelta(minutes=30)
 
 
 def _contract(tool):
-    return _digest({key: tool[key] for key in ("id", "source", "input_schema", "read_only", "requires_confirmation")})
+    return _digest({key: tool[key] for key in ("id", "source", "input_schema", "read_only", "requires_confirmation", "model_effect")})
 
 
 def _expired(event):
@@ -100,15 +100,22 @@ def prepare_action(actor, conversation_id, identifier, arguments):
         if (not _expired(previous) and previous.payload.get("kind") == "confirmation_required" and data.get("origin") == MARKER
                 and data.get("tool_id") == identifier and data.get("arguments") == arguments
                 and data.get("reference_state") == state and data.get("contract") == contract):
-            return {"request_id": previous.pk, "status": "waiting_confirmation"}
+            result = {"request_id": previous.pk, "status": "waiting_confirmation"}
+            if tool["model_effect"]:
+                result["model_effect"] = tool["model_effect"]
+            return result
     event = OwnerFeedbackEvent.objects.create(
         interaction=conversation, raw_text="Подтвердите выполнение действия.",
         scope="assistant_conversation", payload={"role": "assistant", "kind": "confirmation_required", "data": {
             "origin": MARKER, "tool_id": identifier, "arguments": arguments,
             "reference_state": state, "contract": contract,
-            "action": {"name": tool["name"], "description": tool["description"],
+            "action": {"name": tool["name"], "description": tool["description"] + (
+                " После подтверждения: " + tool["model_effect"] if tool["model_effect"] else ""),
                        "arguments": confirmation_arguments(tool, arguments, include_empty=True)}}})
-    return {"request_id": event.pk, "status": "waiting_confirmation"}
+    result = {"request_id": event.pk, "status": "waiting_confirmation"}
+    if tool["model_effect"]:
+        result["model_effect"] = tool["model_effect"]
+    return result
 
 
 @transaction.atomic

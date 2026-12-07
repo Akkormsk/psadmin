@@ -51,6 +51,17 @@ class MCPBusinessTests(TestCase):
         with self.assertRaises(ValueError):
             build_mcp_http_app(self.bridge, credential_file="/nonexistent", allowed_hosts=["localhost"])
 
+    def test_native_mcp_does_not_depend_on_legacy_function_builder(self):
+        with patch("tenders.assistant_tools._function_definition", side_effect=AssertionError("legacy builder")):
+            catalogue = {item["name"]: item for item in self.bridge.list_tools()}
+            self.assertIn("read_cash_transactions", catalogue)
+            self.assertIn("action_cash_transaction_create", catalogue)
+            self.assertEqual(audit_mcp_catalogue(self.actor), ([], []))
+            self.assertIn("бюджет", catalogue["action_tender_analyze"]["description"])
+            self.assertNotIn("После подтверждения:", catalogue["action_cash_transaction_create"]["description"])
+            scoped = MCPReadBridge(actor_id=self.actor.pk, scopes={})
+            self.assertEqual(scoped.list_tools(), [])
+
     def test_normal_schema_preserves_optional_and_open_business_object(self):
         schema = public_json_schema({"required": "integer", "optional": "object?",
                                     "nested": {"type": "object", "properties": {"x": "string?"}}})

@@ -786,14 +786,18 @@ class AssistantToolRegistryTests(TestCase):
         payload = {"name": "Новый поставщик", "stage_ids": [self.stage.pk], "source_text": "Прайс на пошив"}
         with self.assertRaises(AssistantToolConfirmationRequired):
             execute_tool("provider.create", self.admin, payload)
-        with patch("tenders.services.extract_calculation_source", return_value={"content": "Прайс на пошив"}), \
-                patch("tenders.services.parse_counterparty_draft", return_value={"summary": "Прайс", "ambiguities": []}):
+        payload.update(knowledge_summary="Пошив по прайсу", ambiguities=["Срок не указан"])
+        with patch("tenders.services.parse_counterparty_draft", side_effect=AssertionError("unexpected nested model")), \
+                patch("tenders.services._ai_gateway_json", side_effect=AssertionError("unexpected nested model")):
             result = execute_tool("provider.create", self.admin, payload, confirmed=True)
 
         provider = Counterparty.objects.get(pk=result["counterparty_id"])
         self.assertEqual(provider.name, "Новый поставщик")
         self.assertTrue(provider.stage_links.filter(stage=self.stage).exists())
-        self.assertEqual(CounterpartyKnowledgeVersion.objects.get(pk=result["knowledge_version_id"]).status, CounterpartyKnowledgeVersion.STATUS_DRAFT)
+        version = CounterpartyKnowledgeVersion.objects.get(pk=result["knowledge_version_id"])
+        self.assertEqual(version.status, CounterpartyKnowledgeVersion.STATUS_DRAFT)
+        self.assertEqual(version.canonical_data["summary"], "Пошив по прайсу")
+        self.assertEqual(version.canonical_data["ambiguities"], ["Срок не указан"])
 
     def test_production_lesson_deactivation_uses_shared_service(self):
         from unittest.mock import patch
@@ -964,14 +968,13 @@ class AssistantToolRegistryTests(TestCase):
     def test_production_counterparty_draft_uses_the_shared_executor(self):
         from unittest.mock import patch
 
-        with patch("tenders.services.extract_calculation_source", return_value={
-            "source_type": "text", "url": "", "content": "Печать", "structured_data": {},
-        }), patch("tenders.services.parse_counterparty_draft", return_value={
-            "name": "Тестовый поставщик", "notes": "", "suggested_stage_names": [],
-        }):
-            result = execute_tool("provider.production_draft", self.admin, {"text": "Печать"}, confirmed=True)
+        with patch("tenders.services.parse_counterparty_draft", side_effect=AssertionError("unexpected nested model")), \
+                patch("tenders.services._ai_gateway_json", side_effect=AssertionError("unexpected nested model")):
+            result = execute_tool("provider.production_draft", self.admin,
+                {"text": "Печать", "name": "Тестовый поставщик", "stage_ids": [self.stage.pk]}, confirmed=True)
 
         self.assertEqual(result["name"], "Тестовый поставщик")
+        self.assertEqual(result["suggested_stage_names"], [self.stage.name])
         self.assertTrue(result["source_id"])
 
     def test_calculation_source_action_uses_the_shared_executor(self):
@@ -1051,13 +1054,23 @@ class AssistantToolRegistryTests(TestCase):
     def test_feedback_draft_is_reviewable_before_global_mutation(self):
         from unittest.mock import patch
         from .models import Proposal
-        args = {"text": "Обнови сведения о подрядчике"}
+        args = {"text": "Обнови сведения об этапе", "items": [{
+            "type": "update_stage", "summary": "Уточнение описания",
+            "raw": {"stage_id": self.stage.pk, "fields": {"description": "Новые сведения"}}}]}
         with self.assertRaises(AssistantToolConfirmationRequired):
             execute_tool("production.feedback_draft", self.admin, args)
-        with patch("tenders.services.parse_production_feedback", return_value=[]):
+        with patch("tenders.services.parse_production_feedback", side_effect=AssertionError("unexpected nested model")), \
+                patch("tenders.services._ai_gateway_json", side_effect=AssertionError("unexpected nested model")):
             result = execute_tool("production.feedback_draft", self.admin, args, confirmed=True)
-        self.assertEqual(result["items"], [])
-        self.assertFalse(Proposal.objects.exists())
+        self.assertEqual(len(result["items"]), 1)
+        proposal = Proposal.objects.get(pk=result["items"][0]["id"])
+        self.assertEqual(proposal.payload["stage_id"], self.stage.pk)
+        self.stage.refresh_from_db()
+        self.assertNotEqual(self.stage.description, "Новые сведения")
+        args["items"][0]["raw"]["stage_id"] = 999999
+        with self.assertRaises(Exception):
+            execute_tool("production.feedback_draft", self.admin, args, confirmed=True)
+        self.assertEqual(Proposal.objects.count(), 1)
 
     def test_tender_question_macro_records_answer_once(self):
         from tender_selection.models import Tender
