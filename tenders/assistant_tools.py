@@ -43,6 +43,7 @@ class AssistantTool:
     source: str = ""
     areas: tuple[str, ...] = ()
     model_effect: str = ""  # Explicit, separately budgeted specialist computation.
+    mcp_direct_read: bool = False  # Audited: no writes, no model or external side effects.
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,8 @@ def _discover_app_actions():
 
 
 def register_tool(tool: AssistantTool) -> AssistantTool:
+    if tool.mcp_direct_read and (not tool.read_only or tool.requires_confirmation or tool.model_effect):
+        raise ValueError("Direct MCP reads must be deterministic and read-only")
     if tool.identifier in _TOOLS:
         raise RuntimeError(f"Duplicate assistant tool: {tool.identifier}")
     _TOOLS[tool.identifier] = tool
@@ -92,7 +95,7 @@ def register_tool(tool: AssistantTool) -> AssistantTool:
 
 
 def publish_action(identifier, name, input_schema, *, read_only=False,
-                   requires_confirmation=True, requires_superuser=True, ui=None, areas=(), model_effect=""):
+                   requires_confirmation=True, requires_superuser=True, ui=None, areas=(), model_effect="", mcp_direct_read=False):
     """Declare a shared executor at its definition, without a separate catalogue entry.
 
     The executor is imported by its app's normal capability discovery; never scan
@@ -105,7 +108,7 @@ def publish_action(identifier, name, input_schema, *, read_only=False,
         register_tool(AssistantTool(identifier, name, description, deepcopy(input_schema),
                                     read_only, requires_confirmation, requires_superuser, executor,
                                     ui=ui, source=f"{executor.__module__}.{executor.__qualname__}",
-                                    areas=tuple(areas), model_effect=model_effect))
+                                    areas=tuple(areas), model_effect=model_effect, mcp_direct_read=mcp_direct_read))
         return executor
     return decorate
 
@@ -187,6 +190,7 @@ def available_tools(user) -> list[dict[str, Any]]:
             "source": tool.source or f"{tool.executor.__module__}.{tool.executor.__qualname__}",
             "areas": list(_tool_areas(tool)),
             "model_effect": tool.model_effect,
+            "mcp_direct_read": tool.mcp_direct_read,
         }
         for tool in _TOOLS.values()
     ]

@@ -4,6 +4,10 @@ on:
     branches: [feature/hermes-implementation]
     paths:
       - 'tenders/assistant_mcp.py'
+      - 'templates/base.html'
+      - 'calculator/actions.py'
+      - 'calculator/assistant_capabilities.py'
+      - 'tenders/assistant_conversations.py'
       - 'tenders/test_assistant_mcp.py'
       - 'tenders/test_assistant_mcp_business.py'
       - 'tenders/test_assistant_confirmations.py'

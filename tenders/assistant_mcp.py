@@ -113,7 +113,8 @@ class MCPReadBridge:
                 raise AssistantToolError("MCP tool name collision")
             result[name] = (tool, {"name": name, "description": tool["description"]
                 + (" После подтверждения: " + tool["model_effect"] if tool["model_effect"] else "")
-                + " Создаёт запрос подтверждения владельцем; не исполняет действие.",
+                + (" Выполняет чтение или расчёт без подтверждения и без записи." if tool["mcp_direct_read"]
+                   else " Создаёт запрос подтверждения владельцем; не исполняет действие."),
                 "input_schema": public_json_schema(tool["input_schema"],
                     required=required_input_names(tool["id"]))})
         return result
@@ -174,6 +175,8 @@ class MCPReadBridge:
                 from jsonschema import Draft202012Validator
                 if not Draft202012Validator(action[1]["input_schema"]).is_valid(arguments):
                     raise AssistantToolError("Invalid action parameters")
+                if action[0]["mcp_direct_read"]:
+                    return execute_tool(action[0]["id"], actor, arguments)
                 return prepare_action(actor, self.conversation_id, action[0]["id"], arguments)
         entry = self._tools(actor).get(name)
         if entry is None:

@@ -246,3 +246,39 @@ class MCPBusinessTests(TestCase):
                 "filters": [{"field": "operation_date", "op": "gte", "value": "2026-01-01"},
                             {"field": "operation_date", "op": "lte", "value": "2026-12-07"}],
                 "aggregates": [{"field": "amount", "op": "sum"}]}})
+
+    def test_verified_calculators_return_results_without_confirmation_or_writes(self):
+        from calculator.models import CalculatorSettings, Estimate
+        from orders.models import OrderEstimate
+        from .models import OwnerFeedbackEvent
+        CalculatorSettings.objects.all().delete()
+        result = self.bridge.call_tool("action_calculator_sheet_calculate", {"product_quantity": 100, "lines": []})
+        self.assertIn("summary", result)
+        self.assertFalse(CalculatorSettings.objects.exists())
+        self.assertFalse(Estimate.objects.exists())
+        payload = {"coefficient": "2", "vat": "5", "delivery": "10", "extra_expenses": "5", "lines": [
+            {"name": "Test", "quantity": "2", "unit_cost": "50", "sale_unit": None, "manual": False}]}
+        result = self.bridge.call_tool("action_orders_calculate", payload)
+        self.assertEqual(result["summary"]["sale_total"], "200.00")
+        self.assertFalse(OrderEstimate.objects.exists())
+        self.assertFalse(OwnerFeedbackEvent.objects.exists())
+
+    def test_final_text_does_not_supersede_confirmation_and_clear_preserves_receipt(self):
+        from .assistant_conversations import add_assistant_message, clear_conversations
+        from .models import OwnerFeedbackEvent
+        args = {"operation_date": "2026-12-07", "account": "cash", "direction": "expense",
+                "amount": 100, "reason": "synthetic"}
+        request = self.bridge.call_tool("action_cash_transaction_create", args)
+        add_assistant_message(self.conversation, "Подготовил предложение.")
+        self.assertEqual(self.bridge.call_tool("action_status", {"request_id": request["request_id"]})["status"],
+                         "waiting_confirmation")
+        self.assertEqual(self.bridge.call_tool("action_cash_transaction_create", args)["request_id"],
+                         request["request_id"])
+        url = reverse("assistant_conversation_action_confirm", args=[self.conversation.pk, request["request_id"]])
+        self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
+        self.assertEqual(clear_conversations(self.actor), 1)
+        self.conversation.refresh_from_db()
+        self.assertEqual(self.conversation.status, "archived")
+        self.assertTrue(OwnerFeedbackEvent.objects.filter(interaction=self.conversation,
+                        payload__kind="external_action_receipt").exists())
+        self.assertEqual(CashTransaction.objects.count(), 1)

@@ -149,7 +149,7 @@ register_tool(AssistantTool(
     "Показывает имена и ссылки на прикреплённые к выбранному тендеру документы. Перед разбором содержания сначала получи этот список.",
     {"tender_id": {"type": "integer", "description": "Идентификатор выбранного тендера"}},
     True, False, True, lambda user, payload: list_tender_documents(user, payload["tender_id"]),
-    source="tender_selection.services.list_tender_documents",
+    source="tender_selection.services.list_tender_documents", mcp_direct_read=True,
 ))
 register_tool(AssistantTool(
     "tender.document_preview", "Разобрать документ тендера",
@@ -240,7 +240,7 @@ register_tool(AssistantTool(
     {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}},
     True, False, False,
     lambda user, payload: _tender_action(tender_refresh_status_for, user, payload, "tender_id"),
-    source="tender_selection.services.tender_refresh_status_for",
+    source="tender_selection.services.tender_refresh_status_for", mcp_direct_read=True,
 ))
 
 register_tool(AssistantTool(
@@ -248,7 +248,7 @@ register_tool(AssistantTool(
     "Читает тот же маршрут, что выдвижное окно позиции: этапы, актуальность и требующие уточнения сведения. Не запускает ИИ и не создаёт расчёт.",
     {"tender_id": {"type": "integer", "required": True, "reference": {"model": "tender_selection.Tender", "label": ["purchase_number", "title"]}}, "source_item_id": {"type": "integer", "required": True, "label": "Товарная позиция", "reference": {"model": "tenders.TenderSourceItem", "label": ["original_text"]}}},
     True, False, True, lambda user, payload: _tender_action(source_route_for, user, payload, "tender_id", "source_item_id"),
-    source="tender_selection.services.source_route_for",
+    source="tender_selection.services.source_route_for", mcp_direct_read=True,
 ))
 
 
@@ -256,7 +256,7 @@ register_tool(AssistantTool(
     "tender.intake_readiness", "Готовность всех входящих",
     "Читает общий счётчик всех текущих входящих: завершённые этапы, подтверждение профиля, готовые маршруты и причины незавершённости. Ничего не запускает и не изменяет.",
     {}, True, False, True, lambda user, payload: intake_readiness_for(user),
-    source="tender_selection.services.intake_readiness_for",
+    source="tender_selection.services.intake_readiness_for", mcp_direct_read=True,
 ))
 
 

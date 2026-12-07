@@ -14,6 +14,7 @@ from xlrd.biffh import XLRDError
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
+from django.db import transaction
 
 from .assistant_agent import reply
 from .models import ConversationAttachment, OwnerFeedbackEvent, OwnerInteraction
@@ -131,13 +132,22 @@ def _conversations(user):
     return OwnerInteraction.objects.filter(context__kind=CONVERSATION_KIND, context__owner_id=user.pk, status="open").order_by("-created_at")
 
 
+@transaction.atomic
 def clear_conversations(user):
     conversations = OwnerInteraction.objects.filter(
         context__kind=CONVERSATION_KIND, context__owner_id=user.pk,
     )
-    # QuerySet.delete is atomic and cascades only to messages and attachments.
-    _total, deleted = conversations.delete()
-    return deleted.get(OwnerInteraction._meta.label, 0)
+    ids = list(conversations.select_for_update().values_list("pk", flat=True))
+    protected = set(OwnerFeedbackEvent.objects.filter(
+        interaction_id__in=ids, scope="assistant_conversation",
+        payload__kind="confirmation_required", payload__data__origin="external_mcp_action",
+    ).values_list("interaction_id", flat=True))
+    protected.update(OwnerFeedbackEvent.objects.filter(
+        interaction_id__in=ids, scope="assistant_conversation", payload__kind="external_action_receipt",
+    ).values_list("interaction_id", flat=True))
+    archived = conversations.filter(pk__in=protected, status="open").update(status="archived")
+    _total, deleted = conversations.filter(pk__in=ids).exclude(pk__in=protected).delete()
+    return archived + deleted.get(OwnerInteraction._meta.label, 0)
 
 
 def create_conversation(user, title="", context=None):

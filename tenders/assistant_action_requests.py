@@ -23,7 +23,7 @@ CONFIRMATION_TTL = timedelta(minutes=30)
 
 
 def _contract(tool):
-    return _digest({key: tool[key] for key in ("id", "source", "input_schema", "read_only", "requires_confirmation", "model_effect")})
+    return _digest({key: tool[key] for key in ("id", "source", "input_schema", "read_only", "requires_confirmation", "model_effect", "mcp_direct_read")})
 
 
 def _expired(event):
@@ -80,6 +80,11 @@ def _receipt(conversation, request_id):
                                                 payload__data__request_id=request_id).first()
 
 
+def _proposals(conversation):
+    return conversation.feedback_events.filter(scope="assistant_conversation",
+        payload__kind="confirmation_required", payload__data__origin=MARKER)
+
+
 def _request(conversation, request_id):
     event = conversation.feedback_events.filter(pk=request_id, scope="assistant_conversation",
                     payload__kind="confirmation_required", payload__data__origin=MARKER).first()
@@ -92,14 +97,16 @@ def _request(conversation, request_id):
 def prepare_action(actor, conversation_id, identifier, arguments):
     conversation = _conversation(actor, conversation_id)
     tool = _tool(actor, identifier)
+    if tool["mcp_direct_read"]:
+        raise AssistantToolError("Direct read does not require confirmation")
     arguments = _json(deepcopy(arguments))
     validate_tool_call(identifier, actor, arguments)
     state = _reference_state(tool, arguments)
     contract = _contract(tool)
-    previous = conversation.feedback_events.filter(scope="assistant_conversation").order_by("-pk").first()
+    previous = _proposals(conversation).order_by("-pk").first()
     if previous:
         data = previous.payload.get("data", {})
-        if (not _expired(previous) and previous.payload.get("kind") == "confirmation_required" and data.get("origin") == MARKER
+        if (not _expired(previous) and not _receipt(conversation, previous.pk)
                 and data.get("tool_id") == identifier and data.get("arguments") == arguments
                 and data.get("reference_state") == state and data.get("contract") == contract):
             result = {"request_id": previous.pk, "status": "waiting_confirmation"}
@@ -129,7 +136,7 @@ def action_status(actor, conversation_id, request_id):
         return receipt.payload["data"]
     if _expired(_request(conversation, request_id)):
         return {"request_id": request_id, "status": "expired"}
-    if conversation.feedback_events.filter(scope="assistant_conversation", pk__gt=request_id).exists():
+    if _proposals(conversation).filter(pk__gt=request_id).exists():
         return {"request_id": request_id, "status": "superseded"}
     return {"request_id": request_id, "status": "waiting_confirmation"}
 
@@ -143,7 +150,7 @@ def confirm_action(actor, conversation_id, request_id, *, accept):
         return receipt.payload["data"], True
     if _expired(event):
         raise AssistantToolError("Confirmation expired")
-    if conversation.feedback_events.filter(scope="assistant_conversation", pk__gt=request_id).exists():
+    if _proposals(conversation).filter(pk__gt=request_id).exists():
         raise AssistantToolError("Confirmation superseded")
     data = event.payload["data"]
     result = None
