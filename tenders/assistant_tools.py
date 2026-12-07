@@ -90,6 +90,25 @@ def register_tool(tool: AssistantTool) -> AssistantTool:
     return tool
 
 
+def publish_action(identifier, name, input_schema, *, read_only=False,
+                   requires_confirmation=True, requires_superuser=True, ui=None, areas=()):
+    """Declare a shared executor at its definition, without a separate catalogue entry.
+
+    The executor is imported by its app's normal capability discovery; never scan
+    and expose arbitrary Python callables. Existing app declarations also work.
+    """
+    def decorate(executor):
+        description = (executor.__doc__ or "").strip()
+        if not description or (not read_only and not requires_confirmation):
+            raise ValueError("A published business operation needs a description and safe confirmation")
+        register_tool(AssistantTool(identifier, name, description, deepcopy(input_schema),
+                                    read_only, requires_confirmation, requires_superuser, executor,
+                                    ui=ui, source=f"{executor.__module__}.{executor.__qualname__}",
+                                    areas=tuple(areas)))
+        return executor
+    return decorate
+
+
 def register_resource(resource: AssistantResource) -> AssistantResource:
     if resource.identifier in _RESOURCES:
         raise RuntimeError(f"Duplicate assistant resource: {resource.identifier}")

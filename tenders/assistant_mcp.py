@@ -109,7 +109,9 @@ class MCPReadBridge:
         return result
 
     def list_tools(self):
-        actor = self._actor()
+        return self._catalogue(self._actor())
+
+    def _catalogue(self, actor):
         reads = self._tools(actor)
         actions = self._action_tools(actor)
         result = [entry[2] for entry in reads.values()] + [entry[1] for entry in actions.values()]
@@ -214,3 +216,20 @@ def build_mcp_read_server(bridge):
             return CallToolResult(content=[TextContent(type="text", text="MCP request rejected")], is_error=True)
 
     return Server("PSADMIN", version="0.1.0", on_list_tools=list_tools, on_call_tool=call_tool)
+
+
+def audit_mcp_catalogue(user):
+    """Pure inventory audit: no user lookup, MCP SDK, network, or DB execution."""
+    from .assistant_tools import available_capability_map
+    capabilities = {capability["id"]: capability["kind"]
+                    for area in available_capability_map(user)
+                    for capability in area["capabilities"]}
+    expected = {"describe_read", "action_status"}
+    for identifier, kind in capabilities.items():
+        prefix = identifier if kind == "read" else "action:" + identifier
+        name, _ = _function_definition(prefix, "", {})
+        expected.add(name)
+    bridge = MCPReadBridge(actor_id=None, scopes={}, all_resources=True,
+                           conversation_id=0, actions=True)
+    actual = {tool["name"] for tool in bridge._catalogue(user)}
+    return sorted(expected - actual), sorted(actual - expected)

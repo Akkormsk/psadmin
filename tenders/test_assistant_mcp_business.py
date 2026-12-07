@@ -13,10 +13,10 @@ from django.utils import timezone
 from cash.models import CashTransaction
 from tender_selection.models import TenderHistory
 from .assistant_conversations import create_conversation
-from .assistant_mcp import MCPReadBridge, build_mcp_read_server
+from .assistant_mcp import MCPReadBridge, build_mcp_read_server, audit_mcp_catalogue
 from .assistant_mcp_http import build_mcp_http_app
 from .assistant_tools import (AssistantTool, AssistantResource, available_resources, published_business_actions,
-                              register_tool, register_resource, execute_tool, AssistantToolError, public_json_schema)
+                              register_tool, register_resource, execute_tool, AssistantToolError, public_json_schema, publish_action)
 from . import assistant_tools
 
 
@@ -34,14 +34,17 @@ class MCPBusinessTests(TestCase):
         expected = {"read_" + re.sub(r"[^A-Za-z0-9_-]", "_", item["id"]) for item in available_resources(self.actor)}
         expected |= {"action_" + re.sub(r"[^A-Za-z0-9_-]", "_", item["id"]) for item in published_business_actions(self.actor)}
         self.assertEqual(names(), expected | {"describe_read", "action_status"})
+        self.assertEqual(audit_mcp_catalogue(self.actor), ([], []))
         with patch.dict(assistant_tools._TOOLS), patch.dict(assistant_tools._RESOURCES):
-            register_tool(AssistantTool("cash.future_action", "Future action", "Synthetic new registry entry",
-                                        {"value": "string"}, False, True, True, lambda u,p: {},
-                                        areas=("cash",)))
+            @publish_action("cash.future_action", "Future action", {"value": "string"}, areas=("cash",))
+            def future_action(user, payload):
+                """Synthetic new operation declared at the shared executor."""
+                return {"value": payload["value"]}
             register_resource(AssistantResource("cash.future_resource", "Future resource", "Synthetic new resource",
                                                 "cash.CashTransaction", ("cash",)))
             self.assertIn("action_cash_future_action", names())
             self.assertIn("read_cash_future_resource", names())
+            self.assertEqual(audit_mcp_catalogue(self.actor), ([], []))
         self.assertNotIn("action_cash_future_action", names())
         self.assertNotIn("read_cash_future_resource", names())
         with self.assertRaises(ValueError):

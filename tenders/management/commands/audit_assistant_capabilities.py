@@ -36,6 +36,14 @@ class Command(BaseCommand):
         else:
             self.stdout.write(self.style.SUCCESS("Registry references: OK"))
         if options["coverage"]:
+            from tenders.assistant_mcp import audit_mcp_catalogue
+            missing, extra = audit_mcp_catalogue(user)
+            if missing or extra:
+                self.stderr.write(f"MCP catalogue mismatch: missing={missing}; extra={extra}")
+                if options["strict"]:
+                    raise CommandError("MCP does not match the shared capability registry")
+            else:
+                self.stdout.write(self.style.SUCCESS("MCP catalogue parity: OK"))
             coverage = audit_user_operation_coverage(user)
             if options.get("base_ref"):
                 changed_ids = {
