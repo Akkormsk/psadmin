@@ -57,36 +57,62 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
-      - name: Owner-approved TEST account deactivation and Hermes activation
-        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Activate Hermes TEST owner after approved account cleanup'
+      - name: Encrypted read-only dialogue performance diagnostic
+        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Inspect owner dialogue performance privately'
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          HERMES_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}
         run: |
           set -euo pipefail
-          test -n "$HERMES_KEY"
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cat > "$work/cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDGzCCAgOgAwIBAgIUUMtI/i0BopfNU1MEpFXA2utVqdIwDQYJKoZIhvcNAQEL
+          BQAwHTEbMBkGA1UEAwwSUFNBRE1JTi1EaWFnbm9zdGljMB4XDTI2MTIwNzE1NDk1
+          M1oXDTI2MTIwODE1NDk1M1owHTEbMBkGA1UEAwwSUFNBRE1JTi1EaWFnbm9zdGlj
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhMect+VWT2AyokF38DI/
+          g+hP7/iL+tolaGnUiea9wd2f64eqRht3BAMTEy7veWRVkTQGv/drWV16VFxulXnT
+          53kcD1W12Dl/2HJ0tj1VmZe/mjezMfh313osa4NKWaMz4ZLFKFGWdZ7p4OZ2z1SN
+          6EQBBVrqB3zLAHkPmUD3uocpK/3LTP5HA031fJbrXxdT2+3ZXFuEgUoh4SHGfsfC
+          uV/rU0rhbdcd+wX0LhlJUsXPO2UhRHHX4zEBEI310RXHh2HShWwJApOatU2nPGNV
+          /wTJRAt82eB1XS6cn52hdUeO2Lup7dKFlsRDg7X5vm2JTiKHO0DKM2qDStdACgQ5
+          KwIDAQABo1MwUTAdBgNVHQ4EFgQU6y5hYFyx1TZM7crmLp9KsUeERDEwHwYDVR0j
+          BBgwFoAU6y5hYFyx1TZM7crmLp9KsUeERDEwDwYDVR0TAQH/BAUwAwEB/zANBgkq
+          hkiG9w0BAQsFAAOCAQEAHV97C+v+S+c0eyEGDsUd0+4WP0ewZLfIK3M3NSsgM8Fn
+          xWIix+/VTg+g0dG/S7vMZDoZPzUlE0gPd8iax25W0C/MpPKRm6IGa2sz2gyKkyGS
+          Iq03Tlm8TRS1AIgVvi+aVRtUwY+xVAYD5oHl8/K64c7augdl2PlKTvB3UPYbyzcq
+          +hkvA7mI2yUj6Gd1BcMXin6g+DBgz3SByJK9N2dfRHtcSXz1XB/lymhoTjXDkdZm
+          gP+utzLOAGq9PqZUx2gWQv+N4gzQjZ7rnvKVSz2YQa50R0Qd9Mx3P4GF4Z
+          /wRoZEByo/zRiaZemvC9NUQQo8dWP8TZZR21Shm63Q==
+          -----END CERTIFICATE-----
+          CERT
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" 'test "$(sed -n "s/^sha=//p" /home/deploy/psadmin-test/.twin-version)" = 3f05ecda2653906687cb18d8c49cd82520387731 && docker exec -i psadmin-test-test-web-1 python manage.py shell --no-imports' <<'PY'
-          import os, json
+            "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports" > "$work/dialogue.json" 2>"$work/error" <<'PY'
+          import os,json
           from django.conf import settings
-          from django.contrib.auth import get_user_model
-          from django.db import transaction
-          assert os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1"
-          assert settings.DATABASES["default"]["HOST"] == "test-db"
-          User = get_user_model()
-          expected = {1: "Admin", 5: "verify-nav", 6: "codex-ui-test", 7: "codex-v2-visual"}
-          with transaction.atomic():
-              rows = list(User.objects.select_for_update().filter(is_superuser=True).order_by("pk"))
-              assert {u.pk: u.username for u in rows} == expected, "Administrator list changed; stop"
-              assert rows[0].is_active and rows[0].is_staff
-              changed = User.objects.filter(pk__in=[5,6,7], is_superuser=True, is_active=True).update(is_active=False)
-              assert list(User.objects.filter(is_superuser=True,is_active=True).values_list("pk",flat=True)) == [1]
-          print("TEST_ADMIN_CLEANUP="+json.dumps({"deactivated":changed,"active_owner_id":1,"records_preserved":True}))
+          from django.contrib.auth.models import AnonymousUser
+          from django.core import signing
+          from django.test import RequestFactory
+          from tenders.assistant_ui import conversation_export, _EXPORT_SALT
+          assert os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1"
+          assert settings.DATABASES["default"]["HOST"]=="test-db"
+          from tenders.models import OwnerInteraction
+          item=OwnerInteraction.objects.get(pk=383,context__kind="assistant_conversation",context__owner_id=1)
+          token=signing.dumps({"conversation_id":383,"owner_id":1},salt=_EXPORT_SALT)
+          req=RequestFactory().get("/tenders/assistant/conversations/383/export/",{"token":token})
+          req.user=AnonymousUser()
+          result=conversation_export(req,383)
+          assert result.status_code==200
+          data=json.loads(result.content)
+          # Preserve all measured metrics, brief question/answer excerpts and journal stage counts.
+          from collections import Counter
+          out={"engine":item.engine_key,"usage":data.get("usage"),"messages":[{"role":m["role"],"kind":m["kind"],"text":m["text"][:300 if m["role"]=="user" else 180],"usage":m.get("data",{}).get("hermes_usage")} for m in data["messages"]],"debug_stages":dict(Counter(x.get("stage","") for x in data.get("debug_journal",[])))}
+          print("DIALOGUE_JSON="+json.dumps(out,ensure_ascii=False,separators=(",",":")))
           PY
-          printf '%s' "$HERMES_KEY" | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && python3 activate_test_hermes.py 1"
+          grep '^DIALOGUE_JSON=' "$work/dialogue.json" | sed 's/^DIALOGUE_JSON=//' | gzip -c | openssl cms -encrypt -binary -aes256 -outform DER "$work/cert.pem" > "$work/result.cms"
+          printf 'PRIVATE_DIAGNOSTIC='; base64 -w0 "$work/result.cms"; printf '\n'
       - name: Read-only VDS status and cleanup verification
         if: always()
         env:
@@ -97,7 +123,6 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          docker exec -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports -c 'import os,json; from django.conf import settings; from django.contrib.auth import get_user_model; assert os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1" and settings.DATABASES["default"]["HOST"]=="test-db"; print("TEST_ADMIN_ACCOUNTS="+json.dumps(list(get_user_model().objects.filter(is_superuser=True).order_by("pk").values("id","username","is_active","is_staff")),ensure_ascii=False))'
           free -m
           df -h /home/deploy
           docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
