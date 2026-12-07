@@ -58,7 +58,7 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
       - name: Encrypted read-only dialogue performance diagnostic
-        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Inspect owner dialogue performance privately'
+        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Inspect owner dialogue with verified encryption'
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
         run: |
@@ -66,27 +66,8 @@ jobs:
           umask 077
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
-          cat > "$work/cert.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIDGzCCAgOgAwIBAgIUUMtI/i0BopfNU1MEpFXA2utVqdIwDQYJKoZIhvcNAQEL
-          BQAwHTEbMBkGA1UEAwwSUFNBRE1JTi1EaWFnbm9zdGljMB4XDTI2MTIwNzE1NDk1
-          M1oXDTI2MTIwODE1NDk1M1owHTEbMBkGA1UEAwwSUFNBRE1JTi1EaWFnbm9zdGlj
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhMect+VWT2AyokF38DI/
-          g+hP7/iL+tolaGnUiea9wd2f64eqRht3BAMTEy7veWRVkTQGv/drWV16VFxulXnT
-          53kcD1W12Dl/2HJ0tj1VmZe/mjezMfh313osa4NKWaMz4ZLFKFGWdZ7p4OZ2z1SN
-          6EQBBVrqB3zLAHkPmUD3uocpK/3LTP5HA031fJbrXxdT2+3ZXFuEgUoh4SHGfsfC
-          uV/rU0rhbdcd+wX0LhlJUsXPO2UhRHHX4zEBEI310RXHh2HShWwJApOatU2nPGNV
-          /wTJRAt82eB1XS6cn52hdUeO2Lup7dKFlsRDg7X5vm2JTiKHO0DKM2qDStdACgQ5
-          KwIDAQABo1MwUTAdBgNVHQ4EFgQU6y5hYFyx1TZM7crmLp9KsUeERDEwHwYDVR0j
-          BBgwFoAU6y5hYFyx1TZM7crmLp9KsUeERDEwDwYDVR0TAQH/BAUwAwEB/zANBgkq
-          hkiG9w0BAQsFAAOCAQEAHV97C+v+S+c0eyEGDsUd0+4WP0ewZLfIK3M3NSsgM8Fn
-          xWIix+/VTg+g0dG/S7vMZDoZPzUlE0gPd8iax25W0C/MpPKRm6IGa2sz2gyKkyGS
-          Iq03Tlm8TRS1AIgVvi+aVRtUwY+xVAYD5oHl8/K64c7augdl2PlKTvB3UPYbyzcq
-          +hkvA7mI2yUj6Gd1BcMXin6g+DBgz3SByJK9N2dfRHtcSXz1XB/lymhoTjXDkdZm
-          gP+utzLOAGq9PqZUx2gWQv+N4gzQjZ7rnvKVSz2YQa50R0Qd9Mx3P4GF4Z
-          /wRoZEByo/zRiaZemvC9NUQQo8dWP8TZZR21Shm63Q==
-          -----END CERTIFICATE-----
-          CERT
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURHekNDQWdPZ0F3SUJBZ0lVVU10SS9pMEJvcGZOVTFNRXBGWEEydXRWcWRJd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0hURWJNQmtHQTFVRUF3d1NVRk5CUkUxSlRpMUVhV0ZuYm05emRHbGpNQjRYRFRJMk1USXdOekUxTkRrMQpNMW9YRFRJMk1USXdPREUxTkRrMU0xb3dIVEViTUJrR0ExVUVBd3dTVUZOQlJFMUpUaTFFYVdGbmJtOXpkR2xqCk1JSUJJakFOQmdrcWhraUc5dzBCQVFFRkFBT0NBUThBTUlJQkNnS0NBUUVBaE1lY3QrVldUMkF5b2tGMzhESS8KZytoUDcvaUwrdG9sYUduVWllYTl3ZDJmNjRlcVJodDNCQU1URXk3dmVXUlZrVFFHdi9kcldWMTZWRnh1bFhuVAo1M2tjRDFXMTJEbC8ySEowdGoxVm1aZS9tamV6TWZoMzEzb3NhNE5LV2FNejRaTEZLRkdXZFo3cDRPWjJ6MVNOCjZFUUJCVnJxQjN6TEFIa1BtVUQzdW9jcEsvM0xUUDVIQTAzMWZKYnJYeGRUMiszWlhGdUVnVW9oNFNIR2ZzZkMKdVYvclUwcmhiZGNkK3dYMExobEpVc1hQTzJVaFJISFg0ekVCRUkzMTBSWEhoMkhTaFd3SkFwT2F0VTJuUEdOVgovd1RKUkF0ODJlQjFYUzZjbjUyaGRVZU8yTHVwN2RLRmxzUkRnN1g1dm0ySlRpS0hPMERLTTJxRFN0ZEFDZ1E1Ckt3SURBUUFCbzFNd1VUQWRCZ05WSFE0RUZnUVU2eTVoWUZ5eDFUWk03Y3JtTHA5S3NVZUVSREV3SHdZRFZSMGoKQkJnd0ZvQVU2eTVoWUZ5eDFUWk03Y3JtTHA5S3NVZUVSREV3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFOQmdrcQpoa2lHOXcwQkFRc0ZBQU9DQVFFQUhWOTdDK3YrUytjMGV5RUdEc1VkMCs0V1AwZXdaTGZJSzNNM05Tc2dNOEZuCnhXSWl4Ky9WVGcrZzBkRy9TN3ZNWkRvWlB6VWxFMGdQZDhpYXgyNVcwQy9NcFBLUm02SUdhMnN6Mmd5S2t5R1MKSXEwM1RsbThUUlMxQUlnVnZpK2FWUnRVd1kreFZBWUQ1b0hsOC9LNjRjN2F1Z2RsMlBsS1R2QjNVUFlieXpjcQoraGt2QTdtSTJ5VWo2R2QxQmNNWGluNmcrREJnejNTQnlKSzlOMmRmUkh0Y1NYejFYQi9seW1ob1RqWERrZFptCmdQK3V0ekxPQUdxOVBxWlV4MmdXUXYrTjRnelFqWjdybnZLVlN6MmhIWUN6MllRYTUwUjBRZDlNeDNQNEdGNFoKL3dSb1pFQnlvL3pSaWFaZW12QzlOVVFRbzhkV1A4VFpaUjIxU2htNjNRPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -d > "$work/cert.pem"
+          openssl x509 -in "$work/cert.pem" -noout -subject
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports" > "$work/dialogue.json" 2>"$work/error" <<'PY'
