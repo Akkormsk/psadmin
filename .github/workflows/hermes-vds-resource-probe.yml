@@ -57,6 +57,36 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
+      - name: Owner-approved TEST account deactivation and Hermes activation
+        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'ops: approved TEST admin cleanup and one Hermes activation'
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          HERMES_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$HERMES_KEY"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" 'test "$(sed -n "s/^sha=//p" /home/deploy/psadmin-test/.twin-version)" = 3f05ecda2653906687cb18d8c49cd82520387731 && docker exec -i psadmin-test-test-web-1 python manage.py shell --no-imports' <<'PY'
+          import os, json
+          from django.conf import settings
+          from django.contrib.auth import get_user_model
+          from django.db import transaction
+          assert os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1"
+          assert settings.DATABASES["default"]["HOST"] == "test-db"
+          User = get_user_model()
+          expected = {1: "Admin", 5: "verify-nav", 6: "codex-ui-test", 7: "codex-v2-visual"}
+          with transaction.atomic():
+              rows = list(User.objects.select_for_update().filter(is_superuser=True).order_by("pk"))
+              assert {u.pk: u.username for u in rows} == expected, "Administrator list changed; stop"
+              assert rows[0].is_active and rows[0].is_staff
+              changed = User.objects.filter(pk__in=[5,6,7], is_superuser=True, is_active=True).update(is_active=False)
+              assert list(User.objects.filter(is_superuser=True,is_active=True).values_list("pk",flat=True)) == [1]
+          print("TEST_ADMIN_CLEANUP="+json.dumps({"deactivated":changed,"active_owner_id":1,"records_preserved":True}))
+          PY
+          printf '%s' "$HERMES_KEY" | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && python3 activate_test_hermes.py 1"
       - name: Read-only VDS status and cleanup verification
         if: always()
         env:
