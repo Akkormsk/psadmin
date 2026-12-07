@@ -81,7 +81,7 @@ class CatalogPreparationEngine:
         total_cost = Decimal("0")
         model = os.getenv("TIMEWEB_AI_MODEL_NAME_FILTER", "gemini/gemini-3.1-flash-lite")
         for supplier, misses in pending:
-            if total_cost >= Decimal(str(settings.CALCULATION_V2_PREPARATION_MAX_AI_RUB)):
+            if settings.CALCULATION_V2_PREPARATION_MAX_AI_RUB is not None and total_cost >= Decimal(str(settings.CALCULATION_V2_PREPARATION_MAX_AI_RUB)):
                 diagnostics["budget_deferred"] = len(pending) - diagnostics["gemini_requests"]
                 break
             diagnostics["gemini_candidates"] += len(misses)

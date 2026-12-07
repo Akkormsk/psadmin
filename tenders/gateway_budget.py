@@ -340,7 +340,7 @@ def preflight(min_rub: float | None = None) -> None:
     """Останавливает подбор, если остаток ниже порога."""
     from .services import TenderAIError
 
-    threshold = float(os.getenv("CASCADE_MIN_BALANCE_RUB", "20")) if min_rub is None else min_rub
+    threshold = float(os.getenv("CASCADE_MIN_BALANCE_RUB", "0")) if min_rub is None else min_rub
     if threshold <= 0:
         return
     balance, _ = account_balance()
@@ -421,3 +421,23 @@ def uncertain_billing_after_error(usage, error):
         return False
     cause = error.__cause__
     return not (isinstance(cause, HTTPError) and 400 <= cause.code < 500)
+
+
+def optional_cost_limit(value):
+    """No configured cap means no monetary ceiling; zero explicitly disallows spend."""
+    from decimal import Decimal
+    if value is None or value == '':
+        return None
+    limit = Decimal(str(value))
+    if not limit.is_finite() or limit < 0:
+        raise ValueError('Некорректный явно заданный бюджет.')
+    return limit
+
+
+def remaining_cost_limit(limit, spent=0):
+    from decimal import Decimal
+    return None if limit is None else max(Decimal('0'), limit - Decimal(str(spent or 0)))
+
+
+def minimum_cost_limit(*limits):
+    return min((limit for limit in limits if limit is not None), default=None)

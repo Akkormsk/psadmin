@@ -435,4 +435,4 @@ class RequestLimits:
         from .gateway_budget import spend_rub
         cost = spend_rub({'prompt_tokens': input_tokens, 'completion_tokens': output_tokens}, self.model)
         return (output_tokens <= self.output_limit and input_tokens + output_tokens <= self.input_limit
-                and cost is not None and Decimal(str(cost)) * Decimal('1.25') <= self.remaining)
+                and (self.remaining is None or (cost is not None and Decimal(str(cost)) * Decimal('1.25') <= self.remaining)))

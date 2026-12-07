@@ -34,7 +34,7 @@ class IntakeWorkerTests(TestCase):
     def test_active_reservations_prevent_daily_budget_race(self):
         first = self.job()
         first = claim_budgeted_job(Decimal('15'))
-        self.assertEqual(first.diagnostics['auto_reservation_rub'], '10')
+        self.assertEqual(first.diagnostics['auto_reservation_rub'], '15')
         other = self.job()
         self.assertIsNone(claim_budgeted_job(Decimal('15')))
         first.status, first.total_cost = 'ready', Decimal('3')

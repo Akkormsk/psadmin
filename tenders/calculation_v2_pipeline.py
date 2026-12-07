@@ -221,7 +221,8 @@ class GatewayBatchRouter:
     def __init__(self, model=None, *, max_cost_rub=None):
         self.model = model or os.getenv("TIMEWEB_AI_V2_ROUTER_MODEL") or os.getenv("TIMEWEB_AI_ROUTE_MODEL") or os.getenv("TIMEWEB_AI_ASSISTANT_MODEL", "anthropic/claude-haiku-5-5")
         self.thinking = _intake_thinking(self.model, "ROUTE")
-        self.max_cost_rub = Decimal(str(max_cost_rub if max_cost_rub is not None else os.getenv("CALCULATION_V2_ROUTE_MAX_COST_RUB", "2")))
+        from .gateway_budget import optional_cost_limit
+        self.max_cost_rub = optional_cost_limit(max_cost_rub if max_cost_rub is not None else os.getenv("CALCULATION_V2_ROUTE_MAX_COST_RUB"))
         self.usage = {}
         self.cost_rub = 0.0
         self.diagnostics = {}
@@ -251,7 +252,7 @@ class GatewayBatchRouter:
             self.diagnostics = {'provider_call_happened': False, 'context_overflow': True}
             raise ValueError('Маршруты требуют меньшей порции позиций; запрос не отправлен.')
         reserve = spend_rub({"prompt_tokens": len((shared_context + prompt).encode("utf-8")) + 4096, "completion_tokens": output_tokens}, self.model)
-        if not self.max_cost_rub.is_finite() or self.max_cost_rub <= 0 or reserve is None or Decimal(str(reserve)) > self.max_cost_rub:
+        if self.max_cost_rub is not None and (self.max_cost_rub <= 0 or reserve is None or Decimal(str(reserve)) > self.max_cost_rub):
             self.diagnostics = {"provider_call_happened": False, "reserved_cost_rub": str(reserve) if reserve is not None else None, "validation_failed": True, "final_failure_reason": "Маршрут не запущен: превышен лимит стоимости или неизвестен тариф модели."}
             raise ValueError(self.diagnostics["final_failure_reason"])
         call_diagnostics = {
@@ -370,7 +371,8 @@ class GatewayDocumentEnricher:
         self.thinking = _intake_thinking(self.model, "DOCUMENT")
         if self.reasoning_effort not in {None, "low", "medium", "high"}:
             raise ValueError("Некорректная настройка глубины разбора документов")
-        self.max_cost_rub = Decimal(str(max_cost_rub)) if max_cost_rub is not None else None
+        from .gateway_budget import optional_cost_limit
+        self.max_cost_rub = optional_cost_limit(max_cost_rub)
         self.usage = {}
         self.cost_rub = 0.0
         self.diagnostics = {}
@@ -508,6 +510,10 @@ class GatewayDocumentEnricher:
         self.active_image_labels = image_indexes
         self.document_images = [images[index - 1] for index in image_indexes]
 
+    def remaining_budget(self):
+        from .gateway_budget import remaining_cost_limit
+        return remaining_cost_limit(self.max_cost_rub, self.cost_rub)
+
     def _memory_context(self, task, purpose=None):
         selected = task.get('requested_source_ids')
         if selected is None:
@@ -529,7 +535,7 @@ class GatewayDocumentEnricher:
                 if offset is None:
                     raise ValueError('Курсор списка источников не найден.')
                 entries = entries[offset:]
-            remaining = self.max_cost_rub - Decimal(str(self.cost_rub)) if self.max_cost_rub is not None else Decimal('10')
+            remaining = self.remaining_budget()
             limits = RequestLimits(self.model, remaining, 2048)
             overhead = len(json.dumps({'documents': blocks, 'catalog': catalog}, ensure_ascii=False).encode()) + len(json.dumps(task, default=str).encode()) + 8192
             manifest = next(plan_packets(entries, lambda page: limits.fits(overhead + len(json.dumps(page, ensure_ascii=False).encode()), 2048)), [])
@@ -632,7 +638,7 @@ class GatewayDocumentEnricher:
                 break
             # Prior reading usage measures its whole request, not this fixed short prefix.
             self._context_token_bound = None
-            remaining = self.max_cost_rub - Decimal(str(self.cost_rub)) if self.max_cost_rub is not None else Decimal('10')
+            remaining = self.remaining_budget()
             limits = RequestLimits(self.model, remaining, self.DOCUMENT_OUTPUT_TOKEN_LIMIT)
             def fits(batch):
                 estimated_output = output_bound(batch)
@@ -647,7 +653,8 @@ class GatewayDocumentEnricher:
             try:
                 batch = next(plan_packets(missing, fits))
             except ValueError:
-                job.diagnostics['awaiting_budget'] = True
+                if remaining is not None:
+                    job.diagnostics['awaiting_budget'] = True
                 publish()
                 raise
             self._use_context('Источники для однократного извлечения фактов.', list(dict.fromkeys(block['image_index'] for block in batch if block.get('image_index'))))
@@ -754,7 +761,7 @@ class GatewayDocumentEnricher:
         attempted = set()
         try:
             while pending := [block for block in memory.pending_assignments() if block['id'] not in attempted]:
-                remaining = (self.max_cost_rub if self.max_cost_rub is not None else Decimal('10')) - Decimal(str(self.cost_rub))
+                remaining = self.remaining_budget()
                 limits = RequestLimits(self.model, remaining, self.DOCUMENT_OUTPUT_TOKEN_LIMIT)
                 def output(batch):
                     return max(2048, token_bound([{'ids': [f'b{i}'], 'scope': 'item', 'source_ids': [1],
@@ -824,7 +831,7 @@ class GatewayDocumentEnricher:
 
     def plan_stage_tasks(self, instruction, task_for, requested, output_limit, purpose=None):
         from .source_memory import RequestLimits, plan_packets
-        remaining = self.max_cost_rub - Decimal(str(self.cost_rub)) if self.max_cost_rub is not None else Decimal('10')
+        remaining = self.remaining_budget()
         limits = RequestLimits(self.model, remaining, output_limit)
         def fits(batch):
             task = task_for(batch)
@@ -894,7 +901,7 @@ class GatewayDocumentEnricher:
 
     def _ask_source_windows(self, job, stage, instruction, task, output_tokens):
         from .source_memory import plan_packets, RequestLimits
-        limits = RequestLimits(self.model, self.max_cost_rub - Decimal(str(self.cost_rub)), output_tokens)
+        limits = RequestLimits(self.model, self.remaining_budget(), output_tokens)
         def ask_child(child, child_instruction, child_task):
             try:
                 rows, metrics = self.ask_stage(job, child, child_instruction, child_task, output_tokens=output_tokens)
@@ -1016,12 +1023,12 @@ class GatewayDocumentEnricher:
         context_bound = getattr(self, '_context_token_bound', None)
         input_bound = (context_bound + len(prompt.encode('utf-8')) + 4096) if context_bound else len((self.shared_context + prompt).encode('utf-8')) + 4096 + self._image_token_bound()
         requested_output_tokens = output_tokens
-        remaining = self.max_cost_rub - Decimal(str(self.cost_rub)) if self.max_cost_rub is not None else Decimal('10')
+        remaining = self.remaining_budget()
         def reservation(limit):
             amount = spend_rub({'prompt_tokens': input_bound, 'completion_tokens': limit}, self.model)
             return Decimal(str(amount)) * Decimal('1.25') if amount is not None else None
         reserved = reservation(output_tokens)
-        if reserved is not None and reserved > remaining:
+        if remaining is not None and reserved is not None and reserved > remaining:
             low, high = 0, output_tokens
             while low < high:
                 mid = (low + high + 1) // 2
@@ -1034,7 +1041,7 @@ class GatewayDocumentEnricher:
         import math
         minimum_output = min(requested_output_tokens, max(2048, math.ceil(item_count * densities.get(phase, 400) * 1.5)))
         reserve = spend_rub({'prompt_tokens': input_bound, 'completion_tokens': output_tokens}, self.model)
-        if output_tokens < minimum_output or reserve is None or Decimal(str(reserve)) * Decimal('1.25') > remaining:
+        if output_tokens < minimum_output or (remaining is not None and (reserve is None or Decimal(str(reserve)) * Decimal('1.25') > remaining)):
             job.diagnostics.setdefault('stages', {})[stage] = {'state': 'failed', 'provider_call_happened': False,
                 'input_token_bound': input_bound, 'remaining_budget_rub': str(remaining), 'reserved_cost_rub': str(reserve), 'minimum_output_tokens': minimum_output, 'affordable_output_tokens': output_tokens}
             job.diagnostics['awaiting_budget'] = True
@@ -1042,9 +1049,10 @@ class GatewayDocumentEnricher:
         if hasattr(self, 'source_memory'):
             from .source_memory import RequestLimits
             if not RequestLimits(self.model, remaining, output_tokens).fits(input_bound, output_tokens):
-                job.diagnostics.setdefault('stages', {})[stage] = {'state': 'waiting_budget', 'provider_call_happened': False}
-                job.diagnostics['awaiting_budget'] = True
-                raise ValueError('Контекст или бюджет задания исчерпан; прогресс сохранён.')
+                job.diagnostics.setdefault('stages', {})[stage] = {'state': 'waiting_budget' if remaining is not None else 'failed', 'provider_call_happened': False, 'context_overflow': True}
+                if remaining is not None:
+                    job.diagnostics['awaiting_budget'] = True
+                raise ValueError('Запрос не помещается в контекст модели или явно заданный бюджет; прогресс сохранён.')
         job.diagnostics.pop('awaiting_budget', None)
         started = time.monotonic()
         started_at = timezone.now().isoformat()
@@ -2733,7 +2741,8 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
                         target[key] = target.get(key, 0) + value
             middle = len(pending) // 2
             for batch in (pending[:middle], pending[middle:]):
-                child = GatewayBatchRouter(model=router.model, max_cost_rub=max(Decimal('0'), router.max_cost_rub - costs))
+                from .gateway_budget import remaining_cost_limit
+                child = GatewayBatchRouter(model=router.model, max_cost_rub=remaining_cost_limit(router.max_cost_rub, costs))
                 try:
                     fresh.extend(route_tender_batch(job, child, _items=batch, include_proposals=include_proposals))
                 finally:

@@ -80,22 +80,23 @@ def claim_budgeted_job(daily_budget):
     if not job:
         return None
     root = job.diagnostics.get('refresh_root_id') or job.pk
-    flow_limit = Decimal(str(job.diagnostics.get('refresh_flow_limit_rub', '30')))
-    available_flow = flow_limit - _spending(_flow_jobs(root))
-    cap = min(Decimal('10'), available_flow)
-    if cap <= 0:
+    from .gateway_budget import optional_cost_limit, remaining_cost_limit, minimum_cost_limit
+    flow_limit = optional_cost_limit(job.diagnostics.get('refresh_flow_limit_rub'))
+    available_flow = remaining_cost_limit(flow_limit, _spending(_flow_jobs(root)))
+    if available_flow is not None and available_flow <= 0:
         job.status, job.error = 'partial', {'class': 'BudgetLimit', 'message': 'Исчерпан лимит обновления; полученные данные сохранены.', 'retryable': False}
         job.completed_at = timezone.now()
         job.save(update_fields=['status','error','completed_at','updated_at'])
         return None
     today = str(timezone.localdate())
     available_day = daily_budget - _spending(TenderComputeJob.objects.filter(diagnostics__auto_budget_date=today))
-    if available_day < cap:
+    cap = minimum_cost_limit(available_flow, max(Decimal('0'), available_day))
+    if cap <= 0:
         return None
     claimed = claim_next_job(job_id=job.pk)
     if not claimed or claimed.pk != job.pk:
         raise RuntimeError('Intake claim changed under the budget lock')
-    claimed.diagnostics.update(refresh_root_id=root, refresh_flow_limit_rub=str(flow_limit),
+    claimed.diagnostics.update(refresh_root_id=root, refresh_flow_limit_rub=str(flow_limit) if flow_limit is not None else None,
         auto_budget_date=today, auto_reservation_rub=str(cap), max_total_cost_rub=str(cap),
         refresh_started_at=claimed.diagnostics.get('refresh_started_at') or claimed.created_at.isoformat())
     claimed.save(update_fields=['diagnostics','updated_at'])

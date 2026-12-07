@@ -2486,9 +2486,10 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
         job.error = {}
         job.save(update_fields=["started_at", "completed_at", "error"])
         warnings = []
-        total_cap = Decimal(str(job.diagnostics.get('max_total_cost_rub', os.getenv("CALCULATION_V2_INTAKE_MAX_COST_RUB", "10"))))
-        if total_cap is not None and (not total_cap.is_finite() or total_cap <= 0):
-            raise ValueError('Не задан положительный бюджет проверки.')
+        from tenders.gateway_budget import optional_cost_limit, remaining_cost_limit, minimum_cost_limit
+        total_cap = optional_cost_limit(job.diagnostics.get('max_total_cost_rub', os.getenv("CALCULATION_V2_INTAKE_MAX_COST_RUB")))
+        document_cap = optional_cost_limit(os.getenv("CALCULATION_V2_DOCUMENT_MANUAL_MAX_COST_RUB"))
+        route_cap_setting = optional_cost_limit(os.getenv("CALCULATION_V2_ROUTE_MAX_COST_RUB"))
         profile_cost = Decimal('0')
         routes_only = bool(job.diagnostics.get("routes_only"))
         items_only = os.getenv("PSADMIN_ITEM_COLLECTION_ONLY") == "1"
@@ -2513,18 +2514,16 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
         job.diagnostics.setdefault('stages', {})['notification'] = {'state': 'complete', 'cost_rub': '0'}
         _publish_intake(job)
         if not routes_only and not items_only:
-            disposition = _refresh_intake_profile(job, max_cost_rub=total_cap / 2)
+            disposition = _refresh_intake_profile(job, max_cost_rub=total_cap / 2 if total_cap is not None else None)
             profile_cost = Decimal(str(job.diagnostics.get('stages', {}).get('profile', {}).get('cost_rub', 0)))
             if disposition == 'not_fit' and job.trigger != 'manual_document_refresh':
                 job.status, job.error = 'ready', {}
                 job.diagnostics.update(profile_excluded=True, refresh={'stage': 'complete', 'label': 'Не по профилю', 'warnings': []})
                 return job
         if not routes_only and (enricher is None or isinstance(enricher, GatewayDocumentEnricher)):
-            budget = Decimal(os.getenv("CALCULATION_V2_DOCUMENT_MANUAL_MAX_COST_RUB", "10"))
-            if total_cap is not None:
-                route_reserve = Decimal('0') if items_only else min(GatewayBatchRouter().max_cost_rub, max(Decimal('0'), total_cap - profile_cost))
-                budget = min(budget, max(Decimal('0'), total_cap - profile_cost - route_reserve))
+            budget = minimum_cost_limit(document_cap, remaining_cost_limit(total_cap, profile_cost))
             enricher = enricher or GatewayDocumentEnricher(max_cost_rub=budget)
+            enricher.max_cost_rub = minimum_cost_limit(enricher.max_cost_rub, budget)
             from tenders.services import TenderAIError
             try:
                 result = _staged_document_analysis(job, enricher)
@@ -2545,9 +2544,7 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
                 job.diagnostics["document_analysis_reused"] = previous.pk
                 result["state"] = "no_change"
             else:
-                budget = Decimal(os.getenv("CALCULATION_V2_DOCUMENT_MANUAL_MAX_COST_RUB", "10"))
-                if not budget.is_finite() or budget <= 0:
-                    raise ValueError("Не задан положительный бюджет анализа")
+                budget = minimum_cost_limit(document_cap, remaining_cost_limit(total_cap, profile_cost))
                 enricher = enricher or GatewayDocumentEnricher(max_cost_rub=budget)
                 enricher.progress_callback = lambda: _refresh_phase(job, "tz", "Сверяем ТЗ с документами…")
                 result = enrich_suspicious_tender(job.tender, assess_quality(job.tender, sources), enricher)
@@ -2569,7 +2566,7 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
             job.diagnostics['refresh'] = {'stage': 'complete', 'label': 'Сведения о товарах собраны · требуется проверка'}
             return job
         if not routes_only and result.get('created') and not job.diagnostics.get('awaiting_budget') and not job.diagnostics.get('billing_uncertain'):
-            _refresh_intake_profile(job, stage='profile_after_tz', max_cost_rub=max(Decimal('0'), total_cap - profile_cost - Decimal(str(getattr(enricher, 'cost_rub', 0) or 0)) - GatewayBatchRouter().max_cost_rub))
+            _refresh_intake_profile(job, stage='profile_after_tz', max_cost_rub=remaining_cost_limit(total_cap, profile_cost + Decimal(str(getattr(enricher, 'cost_rub', 0) or 0))))
             profile_cost += Decimal(str(job.diagnostics.get('stages', {}).get('profile_after_tz', {}).get('cost_rub', 0)))
             from .profile_triage import profile_disposition
             if profile_disposition(job.tender) == 'not_fit' and job.tender.status == Tender.NEW and job.tender.review == Tender.UNREVIEWED and job.trigger != 'manual_document_refresh':
@@ -2580,11 +2577,11 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
         pending_proposals = any(document_proposal_changes(item) for item in
             TenderSourceItem.objects.filter(tender=job.tender, source_type="document_proposal", is_active=False).select_related("parent"))
         _refresh_phase(job, "routing", "Строим маршруты…", status="routing")
-        route_cap = max(Decimal('0'), total_cap - profile_cost - Decimal(str(getattr(enricher, 'cost_rub', 0) or 0)))
+        route_cap = minimum_cost_limit(route_cap_setting, remaining_cost_limit(total_cap, profile_cost + Decimal(str(getattr(enricher, 'cost_rub', 0) or 0))))
         if router is None:
             router = GatewayBatchRouter(max_cost_rub=route_cap)
         if isinstance(router, GatewayBatchRouter):
-            router.max_cost_rub = Decimal('0') if job.diagnostics.get('billing_uncertain') else min(router.max_cost_rub, route_cap)
+            router.max_cost_rub = Decimal('0') if job.diagnostics.get('billing_uncertain') else minimum_cost_limit(router.max_cost_rub, route_cap)
         routing_started = timezone.now()
         from tenders.services import TenderAIError
         routing_failed = False
@@ -2613,7 +2610,7 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
             _refresh_phase(job, "risk", "Оцениваем условия закупки…")
             from .risk_assessment import refresh_risk_from_conditions
             # Only the remaining common budget is available; routing has already run.
-            enricher.max_cost_rub = max(Decimal("0"), total_cap - profile_cost - Decimal(str(getattr(router, "cost_rub", 0) or 0)))
+            enricher.max_cost_rub = minimum_cost_limit(enricher.max_cost_rub, remaining_cost_limit(total_cap, profile_cost + Decimal(str(getattr(router, "cost_rub", 0) or 0))))
             try:
                 refresh_risk_from_conditions(job, enricher)
             except (ValueError, TenderAIError) as exc:
