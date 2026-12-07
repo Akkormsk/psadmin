@@ -282,3 +282,22 @@ class MCPBusinessTests(TestCase):
         self.assertTrue(OwnerFeedbackEvent.objects.filter(interaction=self.conversation,
                         payload__kind="external_action_receipt").exists())
         self.assertEqual(CashTransaction.objects.count(), 1)
+
+    def test_host_tool_grant_restricts_discovery_execution_and_metadata(self):
+        requested = ["read_cash_transactions", "describe_read"]
+        bridge = MCPReadBridge(actor_id=self.actor.pk, scopes={}, all_resources=True,
+            conversation_id=self.conversation.pk, actions=True, allowed_tools=requested)
+        requested.append("action_cash_transaction_create")
+        self.assertEqual({item["name"] for item in bridge.list_tools()},
+                         {"read_cash_transactions", "describe_read"})
+        self.assertEqual(bridge.call_tool("read_cash_transactions", {"plan": {"fields": ["amount"]}})["total_count"], 0)
+        with self.assertRaises(AssistantToolError):
+            bridge.call_tool("action_cash_transaction_create", {})
+        with self.assertRaises(AssistantToolError):
+            bridge.call_tool("describe_read", {"resource": "read_tender_selection_tender_history"})
+        with self.assertRaises(AssistantToolError):
+            bridge.call_tool("action_status", {"request_id": 1})
+        empty = MCPReadBridge(actor_id=self.actor.pk, scopes={}, all_resources=True, allowed_tools=[])
+        self.assertEqual(empty.list_tools(), [])
+        with self.assertRaises(AssistantToolError):
+            empty.call_tool("read_cash_transactions", {"plan": {"fields": ["amount"]}})

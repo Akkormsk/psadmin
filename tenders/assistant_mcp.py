@@ -29,13 +29,18 @@ class ReadScope:
 
 
 class MCPReadBridge:
-    def __init__(self, *, actor_id, scopes, all_resources=False, conversation_id=None, actions=False):
+    def __init__(self, *, actor_id, scopes, all_resources=False, conversation_id=None, actions=False,
+                 allowed_tools=None):
         if (all_resources and scopes) or (actions and (not all_resources or conversation_id is None)):
             raise AssistantToolError("MCP grant configuration invalid")
         self.actor_id = actor_id
         self.all_resources = all_resources is True
         self.conversation_id = conversation_id
         self.actions = actions is True
+        if allowed_tools is not None and (not isinstance(allowed_tools, (list, tuple, set, frozenset))
+                or any(not isinstance(name, str) or not name for name in allowed_tools)):
+            raise AssistantToolError("Invalid MCP tool grant")
+        self.allowed_tools = None if allowed_tools is None else frozenset(allowed_tools)
         self.scopes = {}
         for resource_id, scope in scopes.items():
             if (not isinstance(scope, ReadScope)
@@ -46,6 +51,9 @@ class MCPReadBridge:
                 raise AssistantToolError("Invalid MCP READ scope")
             self.scopes[resource_id] = ReadScope(tuple(scope.record_ids), tuple(scope.fields))
 
+    def _permitted(self, name):
+        return self.allowed_tools is None or name in self.allowed_tools
+
     def _actor(self):
         actor = get_user_model().objects.filter(pk=self.actor_id, is_active=True, is_superuser=True).first()
         if actor is None:
@@ -55,6 +63,8 @@ class MCPReadBridge:
     def _tools(self, actor):
         result = {}
         for resource in available_resources(actor):
+            if not self._permitted(tool_name("read:" + resource["id"])):
+                continue
             scope = self.scopes.get(resource["id"])
             if scope is None and not self.all_resources:
                 continue
@@ -109,6 +119,8 @@ class MCPReadBridge:
         result = {}
         for tool in published_business_actions(actor):
             name = tool_name("action:" + tool["id"])
+            if not self._permitted(name):
+                continue
             if name in result:
                 raise AssistantToolError("MCP tool name collision")
             result[name] = (tool, {"name": name, "description": tool["description"]
@@ -126,11 +138,11 @@ class MCPReadBridge:
         reads = self._tools(actor)
         actions = self._action_tools(actor)
         result = [entry[2] for entry in reads.values()] + [entry[1] for entry in actions.values()]
-        if self.all_resources:
+        if self.all_resources and reads and self._permitted("describe_read"):
             result.append({"name": "describe_read", "description": "Необязательная справка о типах полей, значениях справочников и полях конкретной связи READ. Обычное чтение не требует этого вызова.",
                            "input_schema": {"type": "object", "properties": {"resource": {"type": "string",
                                "enum": sorted(reads)}, "relation": {"type": "string", "description": "Имя разрешённой связи, если нужно раскрыть её поля"}}, "required": ["resource"], "additionalProperties": False}})
-        if self.actions:
+        if self.actions and self._permitted("action_status"):
             result.append({"name": "action_status", "description": "Статус и сохранённая квитанция своего запроса подтверждения.",
                            "input_schema": {"type": "object", "properties": {"request_id": {"type": "integer"}},
                                "required": ["request_id"], "additionalProperties": False}})
@@ -147,6 +159,8 @@ class MCPReadBridge:
 
     def _call_tool(self, name, arguments):
         actor = self._actor()
+        if not isinstance(name, str) or not self._permitted(name):
+            raise AssistantToolError("MCP tool unavailable")
         if name == "describe_read" and self.all_resources:
             if (not isinstance(arguments, dict) or set(arguments) - {"resource", "relation"}
                     or not isinstance(arguments.get("resource"), str)

@@ -121,6 +121,7 @@ def main():
                 pass
             time.sleep(1)
         stop(proc)
+        print(log.read_text(errors="replace")[-10000:].replace(KEY, "[fixture-key]"), flush=True)
         raise RuntimeError("Pinned gateway failed to start")
     def stop(proc):
         if proc.poll() is None:
