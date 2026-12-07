@@ -365,4 +365,6 @@ class MarketChartsSmokeTests(SimpleTestCase):
         self.assertIn('class="ts-route-edit-actions"', template)
         self.assertIn('training-route__step ts-route-edit-row', script)
         self.assertIn('renumber(form)', script)
+        self.assertIn("select.dataset.customized='true'", script)
+        self.assertIn('grid-template-columns:22px minmax(0,1fr) 30px', css)
         self.assertIn('flex:1 1 0;min-width:0;width:100%', css)

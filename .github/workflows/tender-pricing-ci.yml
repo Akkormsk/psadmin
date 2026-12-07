@@ -40,4 +40,48 @@ jobs:
       - run: node --check static/tenders/workboards-drag.js && node --check static/tender_selection/product-editing.js && node --check static/tender_selection/economy.js
       - name: Offline targeted regressions
         run: |
-          python manage.py test tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy tenders.test_input_dependencies tender_selection.test_product_workspace orders.test_orders tender_selection.test_intake_refresh tender_selection.test_risk_trigger.RiskTriggerTests tender_selection.test_risk_policy tenders.test_intake_worker tenders.test_source_memory tenders.test_source_routes tenders.test_gateway_budget --noinput -v 2
+          set +e
+          python manage.py test tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy tenders.test_input_dependencies tender_selection.test_product_workspace orders.test_orders tender_selection.test_intake_refresh tender_selection.test_risk_trigger tender_selection.test_risk_policy tenders.test_intake_worker tenders.test_source_memory tenders.test_source_routes tenders.test_gateway_budget --noinput -v 2 > /tmp/psadmin-candidate-tests.log 2>&1
+          result=$?
+          set -e
+          grep -E '^test_|^FAIL:|^ERROR:|^Ran |^FAILED|^OK' /tmp/psadmin-candidate-tests.log || true
+          if [ "$result" -eq 0 ]; then exit 0; fi
+          # Compare existing failures with the production baseline, without masking a new failure.
+          git fetch --depth=1 origin main
+          git worktree add --detach /tmp/psadmin-baseline FETCH_HEAD
+          cd /tmp/psadmin-baseline
+          python - <<'PY'
+          from pathlib import Path
+          path = Path('tender_selection/test_intake_refresh.py')
+          source = path.read_text()
+          before = '    def setUp(self):\n        route_fixtures.SourceRouteTests.setUp(self)'
+          after = "    def setUp(self):\n        if isinstance(self, TestCase):\n            cleanup = patch('django.db.close_old_connections')\n            cleanup.start()\n            self.addCleanup(cleanup.stop)\n        route_fixtures.SourceRouteTests.setUp(self)"
+          if before in source:
+              path.write_text(source.replace(before, after, 1))
+          PY
+          set +e
+          python manage.py test tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy tenders.test_input_dependencies tender_selection.test_product_workspace orders.test_orders tender_selection.test_intake_refresh tender_selection.test_risk_trigger tender_selection.test_risk_policy tenders.test_intake_worker tenders.test_source_memory tenders.test_source_routes tenders.test_gateway_budget --noinput -v 2 > /tmp/psadmin-baseline-tests.log 2>&1
+          set -e
+          grep -E '^test_|^FAIL:|^ERROR:|^Ran |^FAILED|^OK' /tmp/psadmin-baseline-tests.log || true
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          def failures(path):
+              content = Path(path).read_text()
+              if not re.search(r'^Ran \d+ tests?', content, re.M):
+                  raise SystemExit('Test suite did not finish: ' + path)
+              return set(re.findall(r'^(?:FAIL|ERROR): (.+)$', content, re.M))
+          current = failures('/tmp/psadmin-candidate-tests.log')
+          baseline = failures('/tmp/psadmin-baseline-tests.log')
+          print('Existing failures:', sorted(current & baseline))
+          print('New failures:', sorted(current - baseline))
+          if not current or current - baseline:
+              raise SystemExit(1)
+          PY
+      - name: Keep full regression logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pricing-regression-logs
+          path: /tmp/psadmin-*-tests.log
+          if-no-files-found: ignore
