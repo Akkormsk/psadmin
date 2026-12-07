@@ -1,4 +1,4 @@
-name: Read TEST Hermes conversation 386 numeric diagnostics
+name: Inspect exact native context assembly on TEST
 on:
   push:
     branches: [feature/hermes-implementation]
@@ -9,12 +9,11 @@ concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  read:
-    if: github.event.head_commit.message == 'Read authorized conversation 386 numeric diagnostics'
+  inspect:
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
-      - name: Read exact dialogue and local numeric observer logs
+      - name: Read exact pinned source and stored greeting metadata only
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
@@ -29,39 +28,32 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          receipt=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports <<'PY'
-          import json
-          from django.conf import settings
-          from tenders.models import OwnerInteraction
-          from tenders.assistant_conversations import serialize_messages
-          assert settings.DATABASES['default']['HOST']=='test-db'
-          row=OwnerInteraction.objects.get(pk=386,engine_key='hermes',context__owner_id=1)
-          rows=serialize_messages(row)
-          print(json.dumps({"id":row.pk,"turn_state":row.context.get("hermes_turn",{}).get("state"),"messages":[{"role":m["role"],"created_at":m["created_at"],"chars":len(m["text"] or ""),"greeting":(m["text"] or "").strip().lower().strip("!., ")=="привет","usage":m.get("data",{}).get("hermes_usage")} for m in rows]},ensure_ascii=False,default=str))
+          docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
+          import pathlib,re,json
+          root=pathlib.Path("/opt/hermes")
+          def read(name,a,b):
+              p=root/name
+              if not p.exists(): return
+              print("SOURCE",name)
+              for i,l in enumerate(p.read_text().splitlines()[a-1:b],a): print(f"{i}: {l}")
+          def hits(name,pattern,n=4,limit=120):
+              p=root/name
+              if not p.exists(): return
+              print("SOURCE",name)
+              ls=p.read_text().splitlines()
+              ix={j for i,l in enumerate(ls) if re.search(pattern,l) for j in range(max(0,i-n),min(len(ls),i+n+1))}
+              for i in sorted(ix)[:limit]: print(f"{i+1}: {ls[i]}")
+          read("agent/turn_api_request.py",55,140)
+          hits("hermes_cli/config_defaults.py",r'"(system_prompt|context_files|context|identity|personality|prompt|skills|memory|platform_toolsets|tool_search|listing|session|agent)"\s*:',3,190)
+          hits("gateway/platforms/api_server.py",r'def _create_agent|system_prompt=|skip_context|toolsets=|enabled_toolsets=|load_agent_config|ephemeral_system_prompt|_get_agent',3,160)
+          for p in root.glob("agent/*.py"):
+              if p.name in {"prompt_builder.py","system_prompt.py","agent_init.py","prompt_assembly.py","context_files.py","prompt_cache.py","prompt.py","agent_config.py"}:
+                  hits(str(p.relative_to(root)),r'def .*prompt|context_files|skip_context|SOUL\.md|skills.*prompt|memory.*prompt|tool.*instructions|system_prompt|listing|bootstrap',2,150)
+          # Inventory persistent session files and DB table names, not private contents.
+          base=pathlib.Path("/profile")
+          for p in sorted(base.iterdir()):
+              if p.is_file(): print("PROFILE_FILE",p.name,p.stat().st_size)
+          for p in base.glob("sessions/*.json*"):
+              if "7dc524459a888768" in p.name: print("SESSION_FILE",p.name,p.stat().st_size)
           PY
-          )
-          printf '%s\n' "$receipt" | tail -1
-          printf '%s\n' "$receipt" | tail -1 | python3 -c '
-          import json,sys,re,datetime,pathlib
-          d=json.load(sys.stdin)
-          times=[datetime.datetime.fromisoformat(m["created_at"]).timestamp() for m in d["messages"]]
-          if not times: sys.exit()
-          root=pathlib.Path("/home/deploy/psadmin-test-hermes-profile")
-          n=0
-          for p in root.rglob("*.log*"):
-              if not p.is_file() or p.suffix==".gz": continue
-              if "logs" not in p.parts: continue
-              for l in p.open(errors="replace"):
-                  if "PSADMIN_OBSERVATION {" not in l: continue
-                  try:
-                      m=re.search(r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)",l)
-                      if not m: continue
-                      t=datetime.datetime.fromisoformat(m.group(1)).replace(tzinfo=datetime.timezone.utc).timestamp()
-                      if not min(times)-3<=t<=max(times)+4: continue
-                      data=json.loads(l.split("PSADMIN_OBSERVATION ",1)[1])
-                      print("OBS",m.group(1),json.dumps(data,separators=(",",":"))); n+=1
-                  except (ValueError,IndexError): continue
-          print("MATCHED_OBSERVATIONS",n)
-          '
-          docker inspect -f 'Hermes running={{.State.Running}} oom={{.State.OOMKilled}}' psadmin-test-hermes
           REMOTE
