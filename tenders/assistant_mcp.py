@@ -15,6 +15,8 @@ from .assistant_read import MAX_ROWS, ReadPlanError, compact_read_fields, input_
 from .model_call_policy import ModelCallDenied, forbid_model_calls
 
 MAX_MCP_RESULT_BYTES = 512 * 1024
+# Private Hermes pilot only: bound expensive READ payloads; never truncate data silently.
+HERMES_READ_RESULT_BYTES = 64 * 1024
 READ_PLAN_LIMITS = {"fields": 32, "filters": 16, "aggregates": 12, "group_by": 3, "order_by": 8}
 from .assistant_tools import (
     AssistantToolError, available_resources, execute_tool, tool_name,
@@ -60,10 +62,11 @@ class MCPReadBridge:
             raise AssistantToolError("MCP READ access denied")
         return actor
 
-    def _tools(self, actor):
+    def _tools(self, actor, *, name_filter=None):
         result = {}
         for resource in available_resources(actor):
-            if not self._permitted(tool_name("read:" + resource["id"])):
+            name = tool_name("read:" + resource["id"])
+            if not self._permitted(name) or (name_filter is not None and name != name_filter):
                 continue
             scope = self.scopes.get(resource["id"])
             if scope is None and not self.all_resources:
@@ -113,13 +116,13 @@ class MCPReadBridge:
                                               "input_schema": schema})
         return result
 
-    def _action_tools(self, actor):
+    def _action_tools(self, actor, *, name_filter=None):
         if not self.actions:
             return {}
         result = {}
         for tool in published_business_actions(actor):
             name = tool_name("action:" + tool["id"])
-            if not self._permitted(name):
+            if not self._permitted(name) or (name_filter is not None and name != name_filter):
                 continue
             if name in result:
                 raise AssistantToolError("MCP tool name collision")
@@ -166,7 +169,7 @@ class MCPReadBridge:
                     or not isinstance(arguments.get("resource"), str)
                     or ("relation" in arguments and not isinstance(arguments["relation"], str))):
                 raise AssistantToolError("Invalid READ description request")
-            entry = self._tools(actor).get(arguments["resource"])
+            entry = self._tools(actor, name_filter=arguments["resource"]).get(arguments["resource"])
             if entry is None:
                 raise AssistantToolError("MCP resource unavailable")
             resource = entry[0]
@@ -184,7 +187,7 @@ class MCPReadBridge:
                 if not isinstance(arguments, dict) or set(arguments) != {"request_id"} or type(arguments["request_id"]) is not int:
                     raise AssistantToolError("Invalid action status request")
                 return action_status(actor, self.conversation_id, arguments["request_id"])
-            action = self._action_tools(actor).get(name)
+            action = self._action_tools(actor, name_filter=name).get(name)
             if action is not None:
                 from jsonschema import Draft202012Validator
                 if not Draft202012Validator(action[1]["input_schema"]).is_valid(arguments):
@@ -192,7 +195,7 @@ class MCPReadBridge:
                 if action[0]["mcp_direct_read"]:
                     return execute_tool(action[0]["id"], actor, arguments)
                 return prepare_action(actor, self.conversation_id, action[0]["id"], arguments)
-        entry = self._tools(actor).get(name)
+        entry = self._tools(actor, name_filter=name).get(name)
         if entry is None:
             raise AssistantToolError("MCP tool unavailable")
         resource, scope, _schema = entry
@@ -240,7 +243,16 @@ class MCPReadBridge:
         return execute_tool("read", actor, {"plan": plan})
 
 
-def build_mcp_read_server(bridge):
+def model_read_payload(result):
+    """Omit UI presentation only; preserve records, stable IDs, query and provenance."""
+    return {key: value for key, value in result.items() if key != "display"} if isinstance(result, dict) else result
+
+
+class MCPReadResultTooLarge(AssistantToolError):
+    """Safe to narrow and retry a read; no action has been committed."""
+
+
+def build_mcp_read_server(bridge, *, read_result_limit=None):
     """Official SDK adapter for READ and optional owner-confirmed ACTION proposals."""
     from mcp.server import Server
     from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
@@ -256,8 +268,11 @@ def build_mcp_read_server(bridge):
             if params.name.startswith("read_") and isinstance(result, dict):
                 # Display duplicates every record for the web UI; the agent uses raw values.
                 # Retain provenance, count, comparisons and aggregate scope.
-                result = {key: value for key, value in result.items() if key != "display"}
+                result = model_read_payload(result)
             encoded = json.dumps(result, cls=DjangoJSONEncoder, ensure_ascii=False, separators=(",", ":"))
+            if (read_result_limit is not None and params.name.startswith("read_")
+                    and len(encoded.encode("utf-8")) > read_result_limit):
+                raise MCPReadResultTooLarge("READ result exceeds the context budget")
             if len(encoded.encode("utf-8")) > MAX_MCP_RESULT_BYTES:
                 raise AssistantToolError("MCP result too large; request fewer fields or rows")
             data = json.loads(encoded)
@@ -268,7 +283,11 @@ def build_mcp_read_server(bridge):
             # may contain public field hints. Never echo unknown user values,
             # internal exception details, or fields outside a restricted grant.
             message = "MCP request rejected: check tool parameters and permitted scope."
-            if bridge.all_resources and isinstance(exc.__cause__, ReadPlanError):
+            if isinstance(exc, MCPReadResultTooLarge):
+                message = ("Результат чтения превышает бюджет контекста. Данные не усечены и не возвращены. "
+                           "Запросите меньше полей или строк, примените фильтры, суммы или группировку. "
+                           "Не выдавайте частичную выборку за полную.")
+            elif bridge.all_resources and isinstance(exc.__cause__, ReadPlanError):
                 message = str(exc.__cause__)[:1000]
             return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
 
