@@ -178,6 +178,15 @@ def conversation_action_confirm(request, conversation_id, event_id):
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
+        if data.get("origin") == "external_mcp_action":
+            from .assistant_action_requests import confirm_action
+            try:
+                receipt, replayed = confirm_action(request.user, conversation.pk, event_id,
+                                                    accept=request.POST.get("accept") == "yes")
+            except AssistantToolError as exc:
+                return JsonResponse({"detail": str(exc)}, status=409)
+            return JsonResponse({"messages": serialize_messages(conversation), "receipt": receipt,
+                                 "replayed": replayed})
         used = list(conversation.context.get("confirmed_action_events", []))
         run = conversation.context.get("agent_run", {})
         waiting = run.get("waiting_confirmation", {})

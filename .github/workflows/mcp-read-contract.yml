@@ -5,6 +5,12 @@ on:
     paths:
       - 'tenders/assistant_mcp.py'
       - 'tenders/test_assistant_mcp.py'
+      - 'tenders/test_assistant_mcp_business.py'
+      - 'tenders/assistant_action_requests.py'
+      - 'tenders/assistant_tools.py'
+      - 'tenders/assistant_read.py'
+      - 'tenders/assistant_ui.py'
+      - 'tender_selection/models.py'
       - 'tenders/assistant_mcp_http.py'
       - 'tenders/test_assistant_mcp_http.py'
       - 'requirements-mcp.txt'
@@ -27,4 +33,4 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - name: MCP SDK, shared READ and real loopback HTTP tests
-        run: python manage.py test tenders.test_assistant_mcp tenders.test_assistant_mcp_http tenders.test_assistant_external --noinput -v 2
+        run: python manage.py test tenders.test_assistant_mcp tenders.test_assistant_mcp_http tenders.test_assistant_external tenders.test_assistant_mcp_business tenders.test_assistant_confirmations tenders.test_assistant_read_sources --noinput -v 2

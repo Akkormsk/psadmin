@@ -1,0 +1,130 @@
+from datetime import timedelta, date
+from importlib.util import find_spec
+from unittest import skipUnless
+from unittest.mock import patch
+import re
+
+from asgiref.sync import async_to_sync
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from cash.models import CashTransaction
+from tender_selection.models import TenderHistory
+from .assistant_conversations import create_conversation
+from .assistant_mcp import MCPReadBridge, build_mcp_read_server
+from .assistant_mcp_http import build_mcp_http_app
+from .assistant_tools import (AssistantTool, AssistantResource, available_resources, published_business_actions,
+                              register_tool, register_resource, execute_tool, AssistantToolError, public_json_schema)
+from . import assistant_tools
+
+
+class MCPBusinessTests(TestCase):
+    def setUp(self):
+        self.actor = get_user_model().objects.create_superuser("mcp-business", "mcp@example.test", "fixture-password")
+        self.conversation = create_conversation(self.actor)
+        self.bridge = MCPReadBridge(actor_id=self.actor.pk, scopes={}, all_resources=True,
+                                    conversation_id=self.conversation.pk, actions=True)
+        self.client.force_login(self.actor)
+
+    def test_catalogue_matches_shared_registry_and_future_registration(self):
+        def names():
+            return {item["name"] for item in self.bridge.list_tools()}
+        expected = {"read_" + re.sub(r"[^A-Za-z0-9_-]", "_", item["id"]) for item in available_resources(self.actor)}
+        expected |= {"action_" + re.sub(r"[^A-Za-z0-9_-]", "_", item["id"]) for item in published_business_actions(self.actor)}
+        self.assertEqual(names(), expected | {"describe_read", "action_status"})
+        with patch.dict(assistant_tools._TOOLS), patch.dict(assistant_tools._RESOURCES):
+            register_tool(AssistantTool("cash.future_action", "Future action", "Synthetic new registry entry",
+                                        {"value": "string"}, False, True, True, lambda u,p: {},
+                                        areas=("cash",)))
+            register_resource(AssistantResource("cash.future_resource", "Future resource", "Synthetic new resource",
+                                                "cash.CashTransaction", ("cash",)))
+            self.assertIn("action_cash_future_action", names())
+            self.assertIn("read_cash_future_resource", names())
+        self.assertNotIn("action_cash_future_action", names())
+        self.assertNotIn("read_cash_future_resource", names())
+        with self.assertRaises(ValueError):
+            build_mcp_http_app(self.bridge, credential_file="/nonexistent", allowed_hosts=["localhost"])
+
+    def test_normal_schema_preserves_optional_and_open_business_object(self):
+        schema = public_json_schema({"required": "integer", "optional": "object?",
+                                    "nested": {"type": "object", "properties": {"x": "string?"}}})
+        self.assertEqual(schema["required"], ["required", "nested"])
+        self.assertEqual(schema["properties"]["nested"]["required"], [])
+        self.assertTrue(schema["properties"]["optional"]["anyOf"][0]["additionalProperties"])
+
+    @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
+    def test_all_published_schemas_are_valid_json_schema(self):
+        from jsonschema import Draft202012Validator
+        for tool in self.bridge.list_tools():
+            with self.subTest(tool=tool["name"]):
+                Draft202012Validator.check_schema(tool["input_schema"])
+
+    def test_read_archive_ranks_entire_filtered_set_not_first_fifty(self):
+        now = timezone.now()
+        rows = []
+        for i in range(62):
+            rows.append(TenderHistory(purchase_number=f"MCP-{i}", archived_at=now-timedelta(days=2),
+                        participation_snapshot={"complete": True, "profit": str(i * 100), "roi": str(i)}))
+        rows.extend([
+            TenderHistory(purchase_number="MCP-old", archived_at=now-timedelta(days=40),
+                          participation_snapshot={"complete": True, "profit": "99999"}),
+            TenderHistory(purchase_number="MCP-incomplete", archived_at=now-timedelta(days=2),
+                          participation_snapshot={"complete": False, "profit": "99999"}),
+            TenderHistory(purchase_number="MCP-unknown", archived_at=now-timedelta(days=2),
+                          participation_snapshot={"complete": True, "profit": None}),
+        ])
+        TenderHistory.objects.bulk_create(rows)
+        plan = {"fields": ["purchase_number", "planned_profit", "planned_roi"],
+                "filters": [{"field": "archived_at", "op": "gte", "value": (now-timedelta(days=30)).isoformat()},
+                            {"field": "planned_profit", "op": "isnull", "value": False}],
+                "order_by": "-planned_profit", "limit": 3,
+                "aggregates": [{"field": "planned_profit", "op": "sum"}]}
+        result = self.bridge.call_tool("read_tender_selection_tender_history", {"plan": plan})
+        self.assertEqual(result["total_count"], 62)
+        self.assertEqual([r["purchase_number"] for r in result["records"]], ["MCP-61", "MCP-60", "MCP-59"])
+        self.assertEqual(float(result["aggregates"]["sum_planned_profit"]), 189100)
+        shared = execute_tool("read", self.actor, {"plan": {**plan, "entity": "tender_selection.TenderHistory"}})
+        self.assertEqual(result, shared)
+        details = self.bridge.call_tool("describe_read", {"resource": "read_tender_selection_tender_history"})
+        self.assertIn("planned_profit", [field["name"] for field in details["metadata"]["fields"]])
+
+    @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
+    def test_external_action_preview_and_existing_web_confirmation(self):
+        from mcp import Client
+        args = {"operation_date": "2026-12-07", "account": "cash", "direction": "expense",
+                "amount": 200, "reason": "synthetic"}
+        async def exercise():
+            async with Client(build_mcp_read_server(self.bridge)) as client:
+                result = await client.call_tool("action_cash_transaction_create", args)
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual(result.structured_content["status"], "waiting_confirmation")
+                return result.structured_content["request_id"]
+        request_id = async_to_sync(exercise)()
+        self.assertEqual(CashTransaction.objects.count(), 0)
+        self.assertEqual(self.bridge.call_tool("action_cash_transaction_create", args)["request_id"], request_id)
+        with self.assertRaises(AssistantToolError):
+            self.bridge.call_tool("confirm_action", {"request_id": request_id})
+        url = reverse("assistant_conversation_action_confirm", args=[self.conversation.pk, request_id])
+        self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
+        self.assertEqual(CashTransaction.objects.count(), 1)
+        self.assertEqual(float(CashTransaction.objects.get().amount), 200)
+        self.assertTrue(self.client.post(url, {"accept": "yes"}).json()["replayed"])
+        self.assertEqual(CashTransaction.objects.count(), 1)
+        self.assertEqual(self.bridge.call_tool("action_status", {"request_id": request_id})["status"], "completed")
+
+    @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
+    def test_stale_and_foreign_confirmation_rejected(self):
+        row = CashTransaction.objects.create(operation_date=date(2026, 12, 7), account="cash",
+                    direction="expense", amount=100, reason="synthetic", created_by=self.actor)
+        request = self.bridge.call_tool("action_cash_transaction_delete", {"transaction_id": row.pk})
+        url = reverse("assistant_conversation_action_confirm", args=[self.conversation.pk, request["request_id"]])
+        other = get_user_model().objects.create_superuser("other-mcp", "other@example.test", "fixture-password")
+        self.client.force_login(other)
+        self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 404)
+        self.client.force_login(self.actor)
+        row.amount = 200
+        row.save(update_fields=["amount"])
+        self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 409)
+        self.assertTrue(CashTransaction.objects.filter(pk=row.pk).exists())

@@ -348,11 +348,15 @@ def _preview_items(declaration: Any, value: Any, payload=None, field=None) -> li
     return None
 
 
-def confirmation_arguments(tool: dict[str, Any], payload: dict[str, Any]) -> list[dict[str, Any]]:
+def confirmation_arguments(tool: dict[str, Any], payload: dict[str, Any], *, include_empty=False) -> list[dict[str, Any]]:
     """Present validated action arguments for a human confirmation card."""
     arguments = []
     for name, declaration in tool["input_schema"].items():
-        if name not in payload or payload[name] in (None, "", [], {}):
+        if name not in payload or (not include_empty and payload[name] in (None, "", [], {})):
+            continue
+        if include_empty and payload[name] in (None, "", [], {}):
+            arguments.append({"label": _preview_label(name, declaration, _preview_field(tool, name), payload),
+                              "value": "Пустое значение"})
             continue
         field = _preview_field(tool, name)
         items = _preview_items(declaration, payload[name], payload, field)
@@ -508,7 +512,7 @@ def _nullable(schema):
     return {"anyOf": [schema, {"type": "null"}]}
 
 
-def _openai_type(declared):
+def _openai_type(declared, *, strict=True):
     """Translate the registry contract recursively without inventing a second one."""
     optional = isinstance(declared, str) and declared.endswith("?")
     value = declared[:-1] if optional else declared
@@ -518,7 +522,7 @@ def _openai_type(declared):
         if "any_of" in value:
             variants, compatible = [], True
             for nested in value["any_of"]:
-                child, _optional, child_compatible = _openai_type(nested)
+                child, _optional, child_compatible = _openai_type(nested, strict=strict)
                 variants.append(child)
                 compatible = compatible and child_compatible
             schema = {"anyOf": variants}
@@ -528,25 +532,26 @@ def _openai_type(declared):
                 kind = "object"
                 value = {"type": kind, "properties": value, "required": True}
             if kind == "object" and "properties" not in value and "additional_properties" not in value:
-                schema, _ignored, compatible = _openai_type(kind)
+                schema, _ignored, compatible = _openai_type(kind, strict=strict)
             elif kind == "object":
                 properties, required, compatible = {}, [], True
                 for key, nested in value.get("properties", {}).items():
-                    child, child_optional, child_compatible = _openai_type(nested)
+                    child, child_optional, child_compatible = _openai_type(nested, strict=strict)
                     properties[key] = _nullable(child) if child_optional else child
-                    required.append(key)
+                    if strict or not child_optional:
+                        required.append(key)
                     compatible = compatible and child_compatible
                 schema = {"type": "object", "properties": properties, "required": required,
                           "additionalProperties": bool(value.get("additional_properties", False))}
                 compatible = compatible and not schema["additionalProperties"]
             elif kind == "array" and "item" in value:
-                child, _ignored, compatible = _openai_type(value["item"])
+                child, _ignored, compatible = _openai_type(value["item"], strict=strict)
                 schema = {"type": "array", "items": child}
             elif isinstance(kind, str) and kind.endswith("[]"):
-                child, _ignored, compatible = _openai_type(value.get("item", kind[:-2]))
+                child, _ignored, compatible = _openai_type(value.get("item", kind[:-2]), strict=strict)
                 schema = {"type": "array", "items": child}
             else:
-                schema, _ignored, compatible = _openai_type(kind or "object")
+                schema, _ignored, compatible = _openai_type(kind or "object", strict=strict)
         for key in ("description", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "enum"):
             if key in value:
                 schema[key] = value[key]
@@ -554,12 +559,15 @@ def _openai_type(declared):
     if not isinstance(value, str):
         return {"type": "string"}, optional, False
     if value.endswith("[]"):
-        child, _ignored, compatible = _openai_type(value[:-2])
+        child, _ignored, compatible = _openai_type(value[:-2], strict=strict)
         return {"type": "array", "items": child}, optional, compatible
     if "|" in value:
         variants, compatible = [], True
-        for part in value.split("|"):
-            child, _ignored, child_compatible = _openai_type(part)
+        parts = value.split("|")
+        if not strict and all(part not in {"integer", "number", "boolean", "string", "null", "object", "array"} and not part.endswith("[]") for part in parts):
+            return {"type": "string", "enum": parts}, optional, True
+        for part in parts:
+            child, _ignored, child_compatible = _openai_type(part, strict=strict)
             variants.append(child)
             compatible = compatible and child_compatible
         return {"anyOf": variants}, optional, compatible
@@ -567,8 +575,29 @@ def _openai_type(declared):
     if value in primitive:
         return {"type": value}, optional, True
     if value in {"object", "array"}:
-        return {"type": value, "additionalProperties": False} if value == "object" else {"type": value, "items": {}}, optional, False
+        return {"type": value, "additionalProperties": not strict} if value == "object" else {"type": value, "items": {}}, optional, False
     return {"type": "string"}, optional, True
+
+
+def public_json_schema(declarations, *, required=None):
+    """Ordinary JSON Schema from the same declarations as legacy Function Calling."""
+    properties, mandatory = {}, []
+    for name, declared in declarations.items():
+        schema, optional, _compatible = _openai_type(declared, strict=False)
+        properties[name] = _nullable(schema) if optional else schema
+        if not optional:
+            mandatory.append(name)
+    return {"type": "object", "properties": properties,
+            "required": mandatory if required is None else list(required),
+            "additionalProperties": False}
+
+
+def published_business_actions(user):
+    """A view of the existing registry, not a separate list of capabilities."""
+    identifiers = {capability["id"] for area in available_areas(user)
+                   for capability in available_capabilities(user, area["id"])
+                   if capability["kind"] == "action"}
+    return [tool for tool in available_tools(user) if tool["available"] and tool["id"] in identifiers]
 
 
 def _function_definition(identifier, description, input_schema):

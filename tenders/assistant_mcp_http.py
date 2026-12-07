@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 def build_mcp_http_app(bridge, *, credential_file, allowed_hosts,
                        max_request_bytes=16_384):
+    if bridge.all_resources or bridge.actions:
+        raise ValueError("Expanded MCP grants are not enabled for HTTP")
     from mcp.server.transport_security import TransportSecuritySettings
     from starlette.responses import Response
 

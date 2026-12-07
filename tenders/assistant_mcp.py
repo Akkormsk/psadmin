@@ -1,4 +1,4 @@
-"""Offline-first MCP READ bridge. No HTTP route, credentials or write tools.
+"""Registry-backed MCP bridge. Restricted READ by default; ACTION proposals opt-in.
 
 An authenticated host must supply its own actor and an explicit, immutable
 record/field scope. Tool arguments cannot grant or expand that scope.
@@ -11,9 +11,10 @@ from django.contrib.auth import get_user_model
 from django.core.serializers.json import DjangoJSONEncoder
 from asgiref.sync import sync_to_async
 
-from .assistant_read import MAX_ROWS, input_schema
+from .assistant_read import MAX_ROWS, describe_entity, input_schema
 from .assistant_tools import (
     AssistantToolError, available_resources, execute_tool, _function_definition,
+    public_json_schema, published_business_actions, required_input_names,
 )
 
 
@@ -24,8 +25,13 @@ class ReadScope:
 
 
 class MCPReadBridge:
-    def __init__(self, *, actor_id, scopes):
+    def __init__(self, *, actor_id, scopes, all_resources=False, conversation_id=None, actions=False):
+        if (all_resources and scopes) or (actions and (not all_resources or conversation_id is None)):
+            raise AssistantToolError("MCP grant configuration invalid")
         self.actor_id = actor_id
+        self.all_resources = all_resources is True
+        self.conversation_id = conversation_id
+        self.actions = actions is True
         self.scopes = {}
         for resource_id, scope in scopes.items():
             if (not isinstance(scope, ReadScope)
@@ -46,7 +52,25 @@ class MCPReadBridge:
         result = {}
         for resource in available_resources(actor):
             scope = self.scopes.get(resource["id"])
-            if scope is None:
+            if scope is None and not self.all_resources:
+                continue
+            if self.all_resources:
+                declaration = input_schema()
+                properties = declaration["plan"]["properties"]
+                properties.pop("entity", None)
+                properties["group_by"] = {"type": "array", "required": False, "item": {
+                    "any_of": ["string", {"type": "object", "properties": {
+                        "field": "string", "period": ["day", "week", "month", "quarter", "year"]}}]}}
+                schema = public_json_schema(declaration)
+                schema["properties"]["plan"]["required"] = ["fields"]
+                schema["properties"]["plan"]["properties"]["fields"] = {
+                    "type": "array", "minItems": 1, "items": {"type": "string"}}
+                name, _ = _function_definition("read:" + resource["id"], "", {})
+                if name in result:
+                    raise AssistantToolError("MCP tool name collision")
+                result[name] = (resource, None, {"name": name, "description": resource["description"]
+                    + " Для точных полей и операторов используй describe_read.",
+                    "input_schema": schema})
                 continue
             # Reuse the existing READ declaration/schema converter. Limit the
             # offline pilot to explicit fields, filters, sorting and aggregates.
@@ -70,11 +94,62 @@ class MCPReadBridge:
                                               "input_schema": schema})
         return result
 
+    def _action_tools(self, actor):
+        if not self.actions:
+            return {}
+        result = {}
+        for tool in published_business_actions(actor):
+            name, _ = _function_definition("action:" + tool["id"], "", {})
+            if name in result:
+                raise AssistantToolError("MCP tool name collision")
+            result[name] = (tool, {"name": name, "description": tool["description"]
+                + " Создаёт запрос подтверждения владельцем; не исполняет действие.",
+                "input_schema": public_json_schema(tool["input_schema"],
+                    required=required_input_names(tool["id"]))})
+        return result
+
     def list_tools(self):
-        return [entry[2] for entry in self._tools(self._actor()).values()]
+        actor = self._actor()
+        reads = self._tools(actor)
+        actions = self._action_tools(actor)
+        result = [entry[2] for entry in reads.values()] + [entry[1] for entry in actions.values()]
+        if self.all_resources:
+            result.append({"name": "describe_read", "description": "Точные поля, связи, представления и типы фильтров выбранного READ.",
+                           "input_schema": {"type": "object", "properties": {"resource": {"type": "string",
+                               "enum": sorted(reads)}}, "required": ["resource"], "additionalProperties": False}})
+        if self.actions:
+            result.append({"name": "action_status", "description": "Статус и сохранённая квитанция своего запроса подтверждения.",
+                           "input_schema": {"type": "object", "properties": {"request_id": {"type": "integer"}},
+                               "required": ["request_id"], "additionalProperties": False}})
+        if len({item["name"] for item in result}) != len(result):
+            raise AssistantToolError("MCP tool name collision")
+        return result
 
     def call_tool(self, name, arguments):
         actor = self._actor()
+        if name == "describe_read" and self.all_resources:
+            if not isinstance(arguments, dict) or set(arguments) != {"resource"} or not isinstance(arguments["resource"], str):
+                raise AssistantToolError("Invalid READ description request")
+            entry = self._tools(actor).get(arguments["resource"])
+            if entry is None:
+                raise AssistantToolError("MCP resource unavailable")
+            resource = entry[0]
+            declaration = input_schema(resource["entity"])
+            declaration["plan"]["properties"].pop("entity", None)
+            return {"resource": resource["id"], "metadata": describe_entity(resource["entity"]),
+                    "schema": public_json_schema(declaration)}
+        if self.actions:
+            from .assistant_action_requests import prepare_action, action_status
+            if name == "action_status":
+                if not isinstance(arguments, dict) or set(arguments) != {"request_id"} or type(arguments["request_id"]) is not int:
+                    raise AssistantToolError("Invalid action status request")
+                return action_status(actor, self.conversation_id, arguments["request_id"])
+            action = self._action_tools(actor).get(name)
+            if action is not None:
+                from jsonschema import Draft202012Validator
+                if not Draft202012Validator(action[1]["input_schema"]).is_valid(arguments):
+                    raise AssistantToolError("Invalid action parameters")
+                return prepare_action(actor, self.conversation_id, action[0]["id"], arguments)
         entry = self._tools(actor).get(name)
         if entry is None:
             raise AssistantToolError("MCP tool unavailable")
@@ -83,6 +158,11 @@ class MCPReadBridge:
                 or not isinstance(arguments["plan"], dict)):
             raise AssistantToolError("Invalid MCP READ arguments")
         plan = deepcopy(arguments["plan"])
+        if scope is None and self.all_resources:
+            if "entity" in plan or not isinstance(plan.get("fields"), list) or not plan["fields"]:
+                raise AssistantToolError("Explicit READ fields required")
+            plan["entity"] = resource["entity"]
+            return execute_tool("read", actor, {"plan": plan})
         if set(plan) - {"fields", "filters", "order_by", "limit", "aggregates", "group_by"}:
             raise AssistantToolError("MCP READ parameter not permitted")
         fields = {"id", *scope.fields}
@@ -115,7 +195,7 @@ class MCPReadBridge:
 
 
 def build_mcp_read_server(bridge):
-    """Official SDK adapter, intentionally not mounted on Django or a network."""
+    """Official SDK adapter for READ and optional owner-confirmed ACTION proposals."""
     from mcp.server import Server
     from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
@@ -131,6 +211,6 @@ def build_mcp_read_server(bridge):
             return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
                                   structured_content=data)
         except AssistantToolError:
-            return CallToolResult(content=[TextContent(type="text", text="MCP READ rejected")], is_error=True)
+            return CallToolResult(content=[TextContent(type="text", text="MCP request rejected")], is_error=True)
 
     return Server("PSADMIN", version="0.1.0", on_list_tools=list_tools, on_call_tool=call_tool)
