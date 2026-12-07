@@ -27,16 +27,27 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python -' <<'PY'
-          import ast, pathlib, re
+          import pathlib,re
           root=pathlib.Path("/opt/hermes")
-          candidates=["hermes_cli/config.py","hermes_cli/config_defaults.py","agent/context_compressor.py","agent/turn_context.py","agent/conversation_loop.py","tools/mcp_tool.py","tools/mcp_tools.py","tools/tool_search.py","gateway/platforms/api_server.py"]
-          patterns=re.compile(r'proactive_prune|threshold_tokens|tool_search|listing_max_tokens|threshold_pct|spillover|tool_output_max|structuredContent|structured_content|cache_read_tokens|cache_write_tokens|api_call_count|reasoning_effort|session_prompt_tokens|session_completion_tokens|context_compression|usage.*input_tokens|input_tokens.*usage|prompt_tokens.*usage|supports_parallel_tool_calls|prompt_cache|session_cached')
-          for name in candidates:
+          def show(name,a,b):
               p=root/name
-              if not p.is_file(): continue
+              if not p.is_file(): return
+              print("SOURCE",name,a,b)
+              for i,l in enumerate(p.read_text().splitlines()[a-1:b],a):
+                  print(str(i)+": "+l)
+          show("hermes_cli/config_defaults.py",560,625)
+          show("hermes_cli/config_defaults.py",1924,1980)
+          show("hermes_cli/config_defaults.py",690,780)
+          show("gateway/platforms/api_server.py",3540,3640)
+          for p in (root/"tools").rglob("*.py"):
+              if "mcp" not in str(p.relative_to(root)): continue
               lines=p.read_text().splitlines()
-              print("SOURCE",name)
-              inds=[i for i,l in enumerate(lines) if patterns.search(l)]
-              for i in inds[:100]:
-                  print(str(i+1)+": "+lines[i].strip()[:240])
+              for i,l in enumerate(lines):
+                  if re.search(r'structuredContent|structured_content|result\.content|supports_parallel_tool_calls|\.content\s*or',l):
+                      show(str(p.relative_to(root)),max(1,i-4),i+9)
+          for p in (root/"gateway/platforms").glob("api_server*.py"):
+              lines=p.read_text().splitlines()
+              for i,l in enumerate(lines):
+                  if re.search(r'session_prompt_tokens|session_completion_tokens|api_call_count|cache_read_tokens|cache_write_tokens|"usage": usage|"runtime":',l):
+                      show(str(p.relative_to(root)),max(1,i-3),i+8)
           PY
