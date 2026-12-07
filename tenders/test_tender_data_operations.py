@@ -155,13 +155,13 @@ class TenderDataOperationsTests(TestCase):
     def test_explicit_source_revision_keeps_working_subject_and_old_calculation(self):
         from tenders.test_calculation_v2_pipeline import notification, raw_item
         from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
-        self.tender.notification_raw = notification([raw_item('Буклет', '100', '18.12')])
+        self.tender.notification_raw = notification([{**raw_item('Буклет', '100', '18.12'), 'sid': 'position-a'}])
         self.tender.save(update_fields=['notification_raw'])
         estimate_id = push_to_estimate(self.tender, self.owner)
         line = TenderLine.objects.get(estimate_id=estimate_id)
         original_item = line.commercial_item_id
         original_component = line.commercial_item.components.get().pk
-        self.tender.notification_raw = notification([raw_item('Буклет', '200', '18.12')])
+        self.tender.notification_raw = notification([{**raw_item('Буклет', '200', '18.12'), 'sid': 'position-a'}])
         self.tender.save(update_fields=['notification_raw'])
         sources = ingest_source_items(self.tender)
         working = build_commercial_items(tender=self.tender, sources=sources)
@@ -171,3 +171,190 @@ class TenderDataOperationsTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(line.quantity, 100)
         self.assertEqual(line.commercial_item.quantity, 200)
+
+    def test_return_to_previous_notice_revision_keeps_working_ids(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+        from tenders.models import CalculationComponent, TenderCommercialItem
+
+        def apply_revision(quantity):
+            self.tender.notification_raw = notification([{**raw_item('Буклет', quantity, '18.12'), 'sid': 'position-a'}])
+            self.tender.save(update_fields=['notification_raw'])
+            sources = ingest_source_items(self.tender)
+            self.assertEqual(len(sources), 1)
+            working = build_commercial_items(tender=self.tender, sources=sources)
+            self.assertEqual(len(working), 1)
+            return sources[0], working[0]
+
+        original_source, original = apply_revision('100')
+        original_component_id = original.components.get().pk
+        estimate_id = push_to_estimate(self.tender, self.owner)
+        line = TenderLine.objects.get(estimate_id=estimate_id)
+        self.assertEqual(line.commercial_item_id, original.pk)
+        newer_source, newer = apply_revision('200')
+        self.assertNotEqual(newer_source.pk, original_source.pk)
+        self.assertEqual(newer_source.supersedes_id, original_source.pk)
+        self.assertEqual(newer.pk, original.pk)
+        self.assertEqual(newer.components.get().pk, original_component_id)
+
+        for quantity, expected_source_id in [('100', original_source.pk),
+                                              ('100', original_source.pk),
+                                              ('200', newer_source.pk)]:
+            source, item = apply_revision(quantity)
+            self.assertEqual(source.pk, expected_source_id)
+            self.assertEqual(item.pk, original.pk)
+            self.assertEqual(item.quantity, int(quantity))
+            self.assertEqual(item.components.get().pk, original_component_id)
+            self.assertEqual(item.components.get().source_item_id, expected_source_id)
+            self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 1)
+            self.assertEqual(CalculationComponent.objects.filter(commercial_item=item).count(), 1)
+            line.refresh_from_db()
+            self.assertEqual(line.commercial_item_id, original.pk)
+            self.assertEqual(line.quantity, 100)
+
+    def test_first_materialized_newer_revision_can_return_to_older_revision(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+
+        def ingest(quantity):
+            self.tender.notification_raw = notification([{**raw_item('Буклет', quantity, '18.12'), 'sid': 'position-a'}])
+            self.tender.save(update_fields=['notification_raw'])
+            return ingest_source_items(self.tender)
+
+        old_sources = ingest('100')
+        new_sources = ingest('200')
+        item = build_commercial_items(tender=self.tender, sources=new_sources)[0]
+        component_id = item.components.get().pk
+        reverted = ingest('100')
+        self.assertEqual(reverted[0].pk, old_sources[0].pk)
+        restored = build_commercial_items(tender=self.tender, sources=reverted)[0]
+        self.assertEqual(restored.pk, item.pk)
+        self.assertEqual(restored.components.get().pk, component_id)
+        self.assertEqual(restored.components.get().source_item_id, old_sources[0].pk)
+        self.assertEqual(self.tender.v2_commercial_items.count(), 1)
+
+    def test_reordered_notice_rows_without_stable_identity_do_not_reassign_working_ids(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+        from tenders.models import TenderCommercialItem, CalculationComponent
+
+        rows = [raw_item('Буклет', '100', '18.12'), raw_item('Листовка', '200', '18.12')]
+        self.tender.notification_raw = notification(rows)
+        self.tender.save(update_fields=['notification_raw'])
+        sources = ingest_source_items(self.tender)
+        goods = build_commercial_items(tender=self.tender, sources=sources)
+        snapshot = {good.pk: (good.display_name, good.quantity, good.components.get().pk,
+                             good.components.get().source_item_id) for good in goods}
+        evidence_ids = list(self.tender.v2_source_items.order_by('pk').values_list('pk', flat=True))
+        self.tender.notification_raw = notification(list(reversed(rows)))
+        self.tender.save(update_fields=['notification_raw'])
+
+        with self.assertRaisesRegex(ValueError, 'Неоднозначное соответствие позиций извещения'):
+            build_commercial_items(tender=self.tender, sources=ingest_source_items(self.tender))
+
+        self.assertEqual(list(self.tender.v2_source_items.order_by('pk').values_list('pk', flat=True)), evidence_ids)
+        self.assertEqual(set(self.tender.v2_source_items.filter(is_active=True).values_list('pk', flat=True)), set(evidence_ids))
+        self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 2)
+        self.assertEqual(CalculationComponent.objects.filter(commercial_item__tender=self.tender).count(), 2)
+        for good in TenderCommercialItem.objects.filter(tender=self.tender):
+            self.assertEqual((good.display_name, good.quantity, good.components.get().pk,
+                              good.components.get().source_item_id), snapshot[good.pk])
+
+    def test_new_identical_notice_row_does_not_replace_existing_working_item(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+
+        row = {**raw_item('Буклет', '100', '18.12'), 'sid': 'position-a'}
+        self.tender.notification_raw = notification([row])
+        self.tender.save(update_fields=['notification_raw'])
+        original = build_commercial_items(tender=self.tender, sources=ingest_source_items(self.tender))[0]
+        component_id = original.components.get().pk
+        self.tender.notification_raw = notification([row, {**row, 'sid': 'position-b'}])
+        self.tender.save(update_fields=['notification_raw'])
+        goods = build_commercial_items(tender=self.tender, sources=ingest_source_items(self.tender))
+        self.assertEqual(len(goods), 2)
+        self.assertEqual(goods[0].pk, original.pk)
+        self.assertEqual(goods[0].components.get().pk, component_id)
+        self.assertNotEqual(goods[1].pk, original.pk)
+
+    def test_stable_eis_identity_survives_reordering_and_all_property_changes(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+        from tenders.models import TenderCommercialItem, CalculationComponent
+        from tender_selection.notification import parse_notification
+
+        rows = [{**raw_item('Буклет', '100', '18.12'), 'sid': 'position-a'},
+                {**raw_item('Листовка', '200', '18.12'), 'sid': 'position-b'}]
+
+        def apply(rows):
+            self.tender.notification_raw = notification(rows)
+            self.tender.save(update_fields=['notification_raw'])
+            sources = ingest_source_items(self.tender)
+            goods = build_commercial_items(tender=self.tender, sources=sources)
+            return {row['sid']: (good, source)
+                    for row, source, good in zip(rows, sources, goods)}
+
+        first = apply(rows)
+        original = {sid: (good.pk, good.components.get().pk, good.source_key)
+                    for sid, (good, source) in first.items()}
+        revised_a = {**raw_item('Плакат', '350', '22.22'), 'sid': 'position-a',
+                     'OKEI': {'nationalCode': '778'}}
+        revised = [rows[1], revised_a]
+        for current_rows in (revised, revised, rows):
+            current = apply(current_rows)
+            self.assertEqual({sid: (good.pk, good.components.get().pk, good.source_key)
+                              for sid, (good, source) in current.items()}, original)
+            self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 2)
+            self.assertEqual(CalculationComponent.objects.filter(commercial_item__tender=self.tender).count(), 2)
+            self.assertEqual([current[row['sid']][1].metadata['notification_index'] for row in current_rows], [0, 1])
+            self.assertEqual([row['external_position_id'] for row in parse_notification(self.tender.notification_raw)['items']],
+                             [row['sid'] for row in current_rows])
+
+    def test_duplicate_eis_sid_is_rejected_without_mutation(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+
+        row = {**raw_item('Буклет', '100'), 'sid': 'position-a'}
+        self.tender.notification_raw = notification([row])
+        self.tender.save(update_fields=['notification_raw'])
+        source = ingest_source_items(self.tender)[0]
+        good = build_commercial_items(tender=self.tender, sources=[source])[0]
+        self.tender.notification_raw = notification([row, {**row, 'name': 'Листовка'}])
+        self.tender.save(update_fields=['notification_raw'])
+        with self.assertRaisesRegex(ValueError, 'Повторяющийся идентификатор'):
+            ingest_source_items(self.tender)
+        self.assertEqual(self.tender.v2_source_items.get().pk, source.pk)
+        self.assertEqual(self.tender.v2_commercial_items.get().pk, good.pk)
+
+    def test_changed_legacy_notice_without_identity_does_not_replace_working_item(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+
+        self.tender.notification_raw = notification([raw_item('Буклет', '100', '18.12')])
+        self.tender.save(update_fields=['notification_raw'])
+        source = ingest_source_items(self.tender)[0]
+        good = build_commercial_items(tender=self.tender, sources=[source])[0]
+        component_id = good.components.get().pk
+        self.tender.notification_raw = notification([raw_item('Плакат', '350', '22.22')])
+        self.tender.save(update_fields=['notification_raw'])
+        with self.assertRaisesRegex(ValueError, 'Неоднозначное соответствие'):
+            ingest_source_items(self.tender)
+        good.refresh_from_db()
+        self.assertEqual((good.display_name, good.quantity, good.components.get().pk), ('Буклет', 100, component_id))
+        self.assertEqual(self.tender.v2_source_items.get().pk, source.pk)
+        self.assertEqual(self.tender.v2_commercial_items.get().pk, good.pk)
+
+    def test_identical_legacy_addition_requires_resolution(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+        row = raw_item('Буклет', '100', '18.12')
+        self.tender.notification_raw = notification([row])
+        self.tender.save(update_fields=['notification_raw'])
+        source = ingest_source_items(self.tender)[0]
+        good = build_commercial_items(tender=self.tender, sources=[source])[0]
+        self.tender.notification_raw = notification([row, row])
+        self.tender.save(update_fields=['notification_raw'])
+        with self.assertRaisesRegex(ValueError, 'Неоднозначное соответствие'):
+            ingest_source_items(self.tender)
+        self.assertEqual(self.tender.v2_source_items.get().pk, source.pk)
+        self.assertEqual(self.tender.v2_commercial_items.get().pk, good.pk)

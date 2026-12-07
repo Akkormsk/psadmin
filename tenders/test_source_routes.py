@@ -247,3 +247,73 @@ class SourceRouteTests(TestCase):
         engine.plan_tender_preparation.side_effect = lambda job, steps: [object() for step in steps]
         with patch('tenders.preparation._preparation_engines', return_value=[engine]):
             self.assertEqual(planned_tasks(job), [])
+
+    def test_evidence_revision_does_not_recompute_unchanged_route(self):
+        from .models import TenderSourceItem, TenderCommercialItem, CalculationComponent
+        self.run_route()
+        plan = ComponentRoutePlan.objects.get()
+        step_id = plan.steps.get().pk
+        component_id = plan.component_id
+        good_id = plan.commercial_item_id
+        # Another recorded source revision, same actual route inputs.
+        revision = TenderSourceItem.objects.create(
+            tender=self.tender, source_key='equivalent-evidence-revision', source_type='notification',
+            supersedes=self.source, original_text=self.source.original_text,
+            quantity=self.source.quantity, unit=self.source.unit,
+            requirements=self.source.requirements, is_active=True,
+        )
+        self.source.is_active = False
+        self.source.save(update_fields=['is_active'])
+        self.run_route()
+        self.assertEqual(self.router.route.call_count, 1)
+        self.assertEqual(TenderCommercialItem.objects.get(tender=self.tender).pk, good_id)
+        component = CalculationComponent.objects.get(commercial_item_id=good_id)
+        self.assertEqual((component.pk, component.source_item_id), (component_id, revision.pk))
+        self.assertEqual(ComponentRoutePlan.objects.get().pk, plan.pk)
+        self.assertEqual(plan.steps.get().pk, step_id)
+        revision.requirements = {'characteristics': [{'name': 'Материал', 'value': 'Бумага'}]}
+        revision.save(update_fields=['requirements'])
+        self.run_route()
+        self.assertEqual(self.router.route.call_count, 2)
+        self.assertEqual(ComponentRoutePlan.objects.get().pk, plan.pk)
+        self.assertEqual(plan.steps.get().pk, step_id)
+
+    def test_owner_answer_and_interaction_keep_component_identity_after_evidence_revision(self):
+        from django.contrib.auth import get_user_model
+        from tender_selection.services import answer_tender_owner_question
+        from .calculation_v2_pipeline import source_route_snapshots
+        from .models import TenderSourceItem, OwnerFeedbackEvent
+        user = get_user_model().objects.create_superuser('revision-answer', password='test')
+        self.router.route.side_effect = lambda **kwargs: [
+            RouteDecision(item.pk, (self.stage.pk,), Decimal('.9'), {}, True, 'Рабочий вариант?',
+                          'execution_choice', (), ('Вариант А', 'Вариант Б'), 'Вариант А')
+            for item in kwargs['items']]
+        self.run_route()
+        interaction = OwnerInteraction.objects.get(status='suggested')
+        component_id = interaction.context['component_id']
+        answer_tender_owner_question(user, self.tender.pk, interaction.pk, 'Вариант Б')
+        self.run_route()
+        self.assertEqual(self.router.route.call_count, 2)
+        revision = TenderSourceItem.objects.create(
+            tender=self.tender, source_key='owner-answer-new-revision', source_type='notification',
+            supersedes=self.source, original_text=self.source.original_text, quantity=self.source.quantity,
+            unit=self.source.unit, requirements=self.source.requirements, is_active=True,
+        )
+        self.source.is_active = False
+        self.source.save(update_fields=['is_active'])
+        self.run_route()
+        self.assertEqual(self.router.route.call_count, 2)
+        self.assertEqual(OwnerInteraction.objects.get(status='resolved').pk, interaction.pk)
+        self.assertEqual(OwnerFeedbackEvent.objects.get().interaction_id, interaction.pk)
+        self.assertEqual(ComponentRoutePlan.objects.get().component_id, component_id)
+        self.assertEqual(source_route_snapshots(self.tender)[revision.pk]['interaction']['selected'], 'Вариант Б')
+        # A real change to routing inputs must request only the current component,
+        # retaining the previously saved working answer.
+        revision.requirements = {'characteristics': [{'name': 'Размер', 'value': 'А5'}]}
+        revision.save(update_fields=['requirements'])
+        self.run_route()
+        self.assertEqual(self.router.route.call_count, 3)
+        routed = self.router.route.call_args.kwargs['items']
+        self.assertEqual([item.pk for item in routed], [component_id])
+        self.assertEqual([answer['answer'] for answer in routed[0].requirements['owner_answers']], ['Вариант Б'])
+        self.assertEqual(OwnerInteraction.objects.get(status='resolved').pk, interaction.pk)
