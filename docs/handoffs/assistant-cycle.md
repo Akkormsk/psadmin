@@ -15,3 +15,6 @@ CODE_ONLY. Нет публичного HTTP MCP, ACTION, реального вн
 
 # M2
 Добавлены общий owner discovery READ/ACTION, независимый preview/receipt через существующую кнопку и SQL-рейтинг сохранённых архивных снимков. Проверки запущены; публичный адрес и боевой scope не открыты. VDS HTTPS предыдущего SHA: 4/4 PASS, 152.8 MiB observed, без OOM. После CI — проверить полноту схем/ссылок/побочных эффектов, затем отдельное согласование публикации защищённого TEST.
+
+# M3 security/public pilot
+Подготовлены изолированный fixture service, TEST-only proxy/Compose profile и activation gate (CODE_ONLY). Рабочая TEST БД не открывается. Последний штатный TEST deploy 47773414343 failure двух проверок монитора ЕИС; не обходить, не менять PROD/Caddy. До публичного подключения нужны успешный TEST release содержащий proxy и отдельный secret PSADMIN_MCP_TEST_TOKEN, явный target SHA. Проверка CI ещё выполняется.

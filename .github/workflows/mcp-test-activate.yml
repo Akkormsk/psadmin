@@ -1,0 +1,107 @@
+name: Activate isolated MCP TEST pilot
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Successfully deployed TEST revision, containing the MCP proxy"
+        required: true
+        type: string
+  push:
+    branches: [feature/hermes-implementation]
+    paths: [.github/workflows/mcp-test-activate.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: psadmin-test-vds-deploy
+  cancel-in-progress: false
+jobs:
+  activate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      TARGET_SHA: ${{ inputs.target_sha || vars.PSADMIN_MCP_TEST_DEPLOY_SHA }}
+      GH_TOKEN: ${{ github.token }}
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require explicit target and credential, and successful TEST release
+        id: gate
+        env:
+          PILOT_TOKEN: ${{ secrets.PSADMIN_MCP_TEST_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TARGET_SHA" || -z "$PILOT_TOKEN" ]]; then
+            echo 'BLOCKED: target SHA and dedicated secret required; no SSH or deployment'
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$PILOT_TOKEN" =~ ^[A-Za-z0-9_-]{43,128}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-test-vds.yml/runs?branch=test-server&head_sha=$TARGET_SHA&status=success&per_page=10" --jq '.workflow_runs | length' | grep -Ex '[1-9][0-9]*'
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.ready == 'true'
+        with:
+          python-version: '3.12'
+      - name: Prepare optional SDK on runner
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          git fetch origin "$TARGET_SHA"
+          git show "$TARGET_SHA:requirements-mcp.txt" > pilot-requirements.txt
+          mkdir deps
+          python -m pip install --no-cache-dir --target deps -r pilot-requirements.txt
+          tar -czf pilot-deps.tar.gz -C deps .
+      - name: SSH configuration
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Activate bounded isolated pilot only
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          PILOT_TOKEN: ${{ secrets.PSADMIN_MCP_TEST_TOKEN }}
+        run: |
+          set -euo pipefail
+          opts=(-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null)
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            curl -fsS --max-time 10 -o /dev/null "$url"
+          done
+          scp "${opts[@]}" pilot-deps.tar.gz "deploy@$SSH_HOST:/home/deploy/mcp-deps-$GITHUB_RUN_ID.tar.gz"
+          python -c 'import os,hashlib; print(hashlib.sha256(os.environ["PILOT_TOKEN"].encode()).hexdigest())' | ssh "${opts[@]}" "deploy@$SSH_HOST" "bash /home/deploy/psadmin-test/scripts/activate_mcp_pilot.sh '$TARGET_SHA' '$GITHUB_RUN_ID'"
+      - name: Verify external HTTPS and access gate
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          PILOT_TOKEN: ${{ secrets.PSADMIN_MCP_TEST_TOKEN }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          url="https://test.admin.psodin.ru/mcp"
+          def post(token):
+              headers={"Content-Type":"application/json","Accept":"application/json, text/event-stream"}
+              if token: headers["Authorization"]="Bearer "+token
+              req=urllib.request.Request(url, data=json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"verify","version":"1"}}}).encode(),headers=headers)
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as response:
+                      assert response.geturl()==url
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as exc:
+                  return exc.code, {}
+          assert post(None)[0]==401
+          status, body=post(os.environ["PILOT_TOKEN"])
+          assert status==200 and "result" in body
+          print("PASS: public TEST HTTPS, unauthorized denial, authenticated MCP initialize")
+          PY
+          curl -fsS --max-time 10 -o /dev/null https://admin.psodin.ru/
+      - name: Stop pilot on failed activation or verification
+        if: failure() && steps.gate.outputs.ready == 'true'
+        run: |
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST" 'cd /home/deploy/psadmin-test/deploy/vds && docker compose -f compose.test.yml --profile mcp-pilot stop mcp-pilot' || true

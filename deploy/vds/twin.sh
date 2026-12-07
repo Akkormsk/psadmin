@@ -33,6 +33,7 @@ stop_automatic_workers() {
 
 case "${1:-}" in
   up)
+    twin --profile mcp-pilot stop mcp-pilot
     stop_automatic_workers
     twin build test-web
     twin up -d test-db
@@ -42,6 +43,7 @@ case "${1:-}" in
     wait_healthy
     ;;
   refresh-db)
+    twin --profile mcp-pilot stop mcp-pilot
     stop_automatic_workers
     twin stop test-web
     twin up -d --wait test-db

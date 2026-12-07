@@ -673,6 +673,8 @@ def _fill_empty_periods(records, groups, aggregate_specs, filters):
     existing = {_period_start(_as_date(row.get(group["name"])), group["period"]): row for row in records if _as_date(row.get(group["name"]))}
     result, current = [], start
     while current <= end:
+        if len(result) >= MAX_ROWS:
+            raise ReadPlanError("Слишком много периодов; сузьте диапазон или выберите более крупный период")
         row = existing.get(current)
         if row is None:
             row = {
@@ -680,6 +682,8 @@ def _fill_empty_periods(records, groups, aggregate_specs, filters):
                 **{key: 0 if operation in {"count", "sum"} else None for key, operation, _descriptor in aggregate_specs},
             }
         result.append(row)
+        if current == end:
+            break
         current = _next_period(current, group["period"])
     return result
 
@@ -833,7 +837,9 @@ def execute(user, plan):
             for group in groups if (expression := _group_expression(group)) is not None
         }
         group_lookups = [item["lookup"] for item in groups]
-        rows = list(qs.annotate(**group_annotations).values(*group_lookups).annotate(**annotations).order_by(*group_lookups)[:MAX_ROWS])
+        rows = list(qs.annotate(**group_annotations).values(*group_lookups).annotate(**annotations).order_by(*group_lookups)[:MAX_ROWS + 1])
+        if len(rows) > MAX_ROWS:
+            raise ReadPlanError("Слишком много групп; сузьте выборку или укрупните группировку")
         records = [
             {
                 **{item["name"]: _output_value(row.get(item["lookup"]), item["descriptor"]) for item in groups},

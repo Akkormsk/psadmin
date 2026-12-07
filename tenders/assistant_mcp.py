@@ -12,6 +12,9 @@ from django.core.serializers.json import DjangoJSONEncoder
 from asgiref.sync import sync_to_async
 
 from .assistant_read import MAX_ROWS, describe_entity, input_schema
+
+MAX_MCP_RESULT_BYTES = 512 * 1024
+READ_PLAN_LIMITS = {"fields": 32, "filters": 16, "aggregates": 12, "group_by": 3, "order_by": 8}
 from .assistant_tools import (
     AssistantToolError, available_resources, execute_tool, _function_definition,
     public_json_schema, published_business_actions, required_input_names,
@@ -160,6 +163,10 @@ class MCPReadBridge:
                 or not isinstance(arguments["plan"], dict)):
             raise AssistantToolError("Invalid MCP READ arguments")
         plan = deepcopy(arguments["plan"])
+        for key, maximum in READ_PLAN_LIMITS.items():
+            value = plan.get(key)
+            if isinstance(value, list) and len(value) > maximum:
+                raise AssistantToolError("MCP READ plan exceeds complexity limit")
         if scope is None and self.all_resources:
             if "entity" in plan or not isinstance(plan.get("fields"), list) or not plan["fields"]:
                 raise AssistantToolError("Explicit READ fields required")
@@ -209,8 +216,11 @@ def build_mcp_read_server(bridge):
         try:
             result = await sync_to_async(bridge.call_tool, thread_sensitive=True)(
                 params.name, params.arguments or {})
-            data = json.loads(json.dumps(result, cls=DjangoJSONEncoder, ensure_ascii=False))
-            return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+            encoded = json.dumps(result, cls=DjangoJSONEncoder, ensure_ascii=False)
+            if len(encoded.encode("utf-8")) > MAX_MCP_RESULT_BYTES:
+                raise AssistantToolError("MCP result too large; request fewer fields or rows")
+            data = json.loads(encoded)
+            return CallToolResult(content=[TextContent(type="text", text=encoded)],
                                   structured_content=data)
         except AssistantToolError:
             return CallToolResult(content=[TextContent(type="text", text="MCP request rejected")], is_error=True)

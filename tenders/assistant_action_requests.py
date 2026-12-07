@@ -5,6 +5,8 @@ MCP may prepare and inspect a request, never confirm one. No model loop.
 from copy import deepcopy
 import hashlib
 import json
+from datetime import timedelta
+from django.utils import timezone
 
 from django.db import transaction
 
@@ -15,6 +17,15 @@ from .assistant_tools import (
 from .models import OwnerFeedbackEvent, OwnerInteraction
 
 MARKER = "external_mcp_action"
+CONFIRMATION_TTL = timedelta(minutes=30)
+
+
+def _contract(tool):
+    return _digest({key: tool[key] for key in ("id", "source", "input_schema", "read_only", "requires_confirmation")})
+
+
+def _expired(event):
+    return event.created_at + CONFIRMATION_TTL <= timezone.now()
 
 
 def _json(value):
@@ -82,11 +93,11 @@ def prepare_action(actor, conversation_id, identifier, arguments):
     arguments = _json(deepcopy(arguments))
     validate_tool_call(identifier, actor, arguments)
     state = _reference_state(tool, arguments)
-    contract = _digest(tool["input_schema"])
+    contract = _contract(tool)
     previous = conversation.feedback_events.filter(scope="assistant_conversation").order_by("-pk").first()
     if previous:
         data = previous.payload.get("data", {})
-        if (previous.payload.get("kind") == "confirmation_required" and data.get("origin") == MARKER
+        if (not _expired(previous) and previous.payload.get("kind") == "confirmation_required" and data.get("origin") == MARKER
                 and data.get("tool_id") == identifier and data.get("arguments") == arguments
                 and data.get("reference_state") == state and data.get("contract") == contract):
             return {"request_id": previous.pk, "status": "waiting_confirmation"}
@@ -107,6 +118,8 @@ def action_status(actor, conversation_id, request_id):
     receipt = _receipt(conversation, request_id)
     if receipt:
         return receipt.payload["data"]
+    if _expired(_request(conversation, request_id)):
+        return {"request_id": request_id, "status": "expired"}
     if conversation.feedback_events.filter(scope="assistant_conversation", pk__gt=request_id).exists():
         return {"request_id": request_id, "status": "superseded"}
     return {"request_id": request_id, "status": "waiting_confirmation"}
@@ -119,13 +132,15 @@ def confirm_action(actor, conversation_id, request_id, *, accept):
     receipt = _receipt(conversation, request_id)
     if receipt:
         return receipt.payload["data"], True
+    if _expired(event):
+        raise AssistantToolError("Confirmation expired")
     if conversation.feedback_events.filter(scope="assistant_conversation", pk__gt=request_id).exists():
         raise AssistantToolError("Confirmation superseded")
     data = event.payload["data"]
     result = None
     if accept:
         tool = _tool(actor, data["tool_id"])
-        if _digest(tool["input_schema"]) != data["contract"]:
+        if _contract(tool) != data["contract"]:
             raise AssistantToolError("Action contract changed")
         validate_tool_call(tool["id"], actor, data["arguments"])
         if _reference_state(tool, data["arguments"]) != data["reference_state"]:
