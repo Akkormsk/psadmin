@@ -365,7 +365,7 @@ class TenderDataOperationsTests(TestCase):
         from tenders.tender_data import notification_source_fingerprint
         from tenders.models import TenderCommercialItem, CalculationComponent
         row = raw_item('Буклет', '100', '18.12', [
-            {'characteristicName': 'Материал', 'characteristicValue': 'Бумага'}])
+            {'name': 'Материал', 'values': {'value': {'qualityDescription': 'Бумага'}}}])
         self.tender.notification_raw = notification([row])
         self.tender.save(update_fields=['notification_raw'])
         source = ingest_source_items(self.tender)[0]
