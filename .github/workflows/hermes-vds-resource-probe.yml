@@ -1,4 +1,4 @@
-name: Activate deployed TEST Hermes
+name: Read TEST Hermes conversation 386 numeric diagnostics
 on:
   push:
     branches: [feature/hermes-implementation]
@@ -9,46 +9,59 @@ concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  activate:
-    if: github.event.head_commit.message == 'Activate verified TEST Hermes only' && github.run_attempt == 1
+  read:
+    if: github.event.head_commit.message == 'Read authorized conversation 386 numeric diagnostics'
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - name: Activate verified deployed release without rebuilding
+      - name: Read exact dialogue and local numeric observer logs
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          HERMES_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}
-          OWNER_ID: ${{ vars.PSADMIN_HERMES_PILOT_OWNER_ID }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-          [[ -z "$OWNER_ID" || "$OWNER_ID" =~ ^[0-9]+$ ]]
-          test -n "$HERMES_KEY"
-          ssh_cmd=(ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null "deploy@$SSH_HOST")
-          "${ssh_cmd[@]}" 'bash -s' <<'REMOTE'
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          cd /home/deploy/psadmin-test
-          test "$(sed -n 's/^sha=//p' .twin-version)" = '5c738189a344c40f10ee2e55659bc4d227d1c510'
-          docker exec psadmin-test-test-web-1 python -c 'from pathlib import Path; assert "sha=5c738189a344c40f10ee2e55659bc4d227d1c510" in Path("/app/.twin-version").read_text().splitlines(); print("Verified deployed TEST SHA")'
-          test "$(docker inspect -f '{{.State.Health.Status}}' psadmin-test-test-web-1)" = healthy
-          if docker container inspect psadmin-test-hermes >/dev/null 2>&1; then
-            echo 'Existing Hermes container: activation refused to avoid replacing live runtime'
-            exit 1
-          fi
-          free -m
+          receipt=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports <<'PY'
+          import json
+          from django.conf import settings
+          from tenders.models import OwnerInteraction
+          from tenders.assistant_conversations import serialize_messages
+          assert settings.DATABASES['default']['HOST']=='test-db'
+          row=OwnerInteraction.objects.get(pk=386,engine_key='hermes',context__owner_id=1)
+          rows=serialize_messages(row)
+          print(json.dumps({"id":row.pk,"turn_state":row.context.get("hermes_turn",{}).get("state"),"messages":[{"role":m["role"],"created_at":m["created_at"],"chars":len(m["text"] or ""),"greeting":(m["text"] or "").strip().lower().strip("!., ")=="привет","usage":m.get("data",{}).get("hermes_usage")} for m in rows]},ensure_ascii=False,default=str))
+          PY
+          )
+          printf '%s\n' "$receipt" | tail -1
+          printf '%s\n' "$receipt" | tail -1 | python3 -c '
+          import json,sys,re,datetime,pathlib
+          d=json.load(sys.stdin)
+          times=[datetime.datetime.fromisoformat(m["created_at"]).timestamp() for m in d["messages"]]
+          if not times: sys.exit()
+          root=pathlib.Path("/home/deploy/psadmin-test-hermes-profile")
+          n=0
+          for p in root.rglob("*.log*"):
+              if not p.is_file() or p.suffix==".gz": continue
+              if "logs" not in p.parts: continue
+              for l in p.open(errors="replace"):
+                  if "PSADMIN_OBSERVATION {" not in l: continue
+                  try:
+                      m=re.search(r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)",l)
+                      if not m: continue
+                      t=datetime.datetime.fromisoformat(m.group(1)).replace(tzinfo=datetime.timezone.utc).timestamp()
+                      if not min(times)-3<=t<=max(times)+4: continue
+                      data=json.loads(l.split("PSADMIN_OBSERVATION ",1)[1])
+                      print("OBS",m.group(1),json.dumps(data,separators=(",",":"))); n+=1
+                  except (ValueError,IndexError): continue
+          print("MATCHED_OBSERVATIONS",n)
+          '
+          docker inspect -f 'Hermes running={{.State.Running}} oom={{.State.OOMKilled}}' psadmin-test-hermes
           REMOTE
-          printf '%s' "$HERMES_KEY" | "${ssh_cmd[@]}" "cd /home/deploy/psadmin-test/deploy/vds && python3 activate_test_hermes.py '$OWNER_ID'"
-          "${ssh_cmd[@]}" 'free -m; docker inspect -f "Hermes running={{.State.Running}} oom={{.State.OOMKilled}}" psadmin-test-hermes'
-      - name: Verify public sites
-        if: always()
-        run: |
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url")
-            printf '%s HTTP %s\n' "$url" "$code"
-            case "$code" in 200|301|302|303|307|308) ;; *) exit 1 ;; esac
-          done
