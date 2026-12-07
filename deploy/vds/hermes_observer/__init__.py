@@ -70,6 +70,25 @@ def _emit(event, payload):
     if usage is not None:
         record["usage"] = usage
     if event == "pre_api_request":
+        # The pinned native hook exposes system_prompt and request_messages
+        # separately from the redacted request summary. Measure their byte
+        # lengths in memory only, without logging text or creating a copy of history.
+        system = payload.get("system_prompt")
+        if isinstance(system, str):
+            record["system_prompt_bytes"] = len(system.encode("utf-8"))
+        messages = payload.get("request_messages")
+        if isinstance(messages, list):
+            sizes_by_role = {}
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                role = message.get("role")
+                if role not in ("system", "developer", "user", "assistant", "tool"):
+                    role = "other"
+                size = _json_bytes(message)
+                if size is not None:
+                    sizes_by_role[role] = sizes_by_role.get(role, 0) + size
+            record["request_message_bytes_by_role"] = sizes_by_role
         # Read numeric sizes only from the documented sanitized request view.
         request = payload.get("request")
         if isinstance(request, dict):

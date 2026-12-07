@@ -1,70 +1,92 @@
-name: Inspect exact native context assembly on TEST
+name: Hermes offline VDS resource probe
+# 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
 on:
   push:
     branches: [feature/hermes-implementation]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
+  workflow_dispatch:
+    inputs:
+      offline_probe:
+        description: 'Explicit approval for another disposable Hermes resource probe'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  inspect:
+  probe:
+    if: github.ref == 'refs/heads/feature/hermes-implementation'
     runs-on: ubuntu-22.04
-    timeout-minutes: 4
+    timeout-minutes: 12
     steps:
-      - name: Read exact pinned source and stored greeting metadata only
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate offline probe
+        run: bash -n scripts/hermes_m0_probe.sh
+      - name: Configure verified SSH
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Verify sites before probe
+        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
+        run: |
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
+          done
+      - name: Disposable Hermes health and memory only
+        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
+          RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
+          DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
+          CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
+        run: |
+          set -euo pipefail
+          for value in "$MEMORY" "$RESERVE" "$DISK"; do [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]]; done
+          [[ "$CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
+      - name: Read-only VDS status and cleanup verification
+        if: always()
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+        run: |
+          set -euo pipefail
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
-          import pathlib,re,json
-          root=pathlib.Path("/opt/hermes")
-          def read(name,a,b):
-              p=root/name
-              if not p.exists(): return
-              print("SOURCE",name)
-              for i,l in enumerate(p.read_text().splitlines()[a-1:b],a): print(f"{i}: {l}")
-          def hits(name,pattern,n=4,limit=120):
-              p=root/name
-              if not p.exists(): return
-              print("SOURCE",name)
-              ls=p.read_text().splitlines()
-              ix={j for i,l in enumerate(ls) if re.search(pattern,l) for j in range(max(0,i-n),min(len(ls),i+n+1))}
-              for i in sorted(ix)[:limit]: print(f"{i+1}: {ls[i]}")
-          read("agent/system_prompt.py",772,910)
-          read("hermes_cli/config_defaults.py",1394,1448)
-          read("hermes_cli/config_defaults.py",1930,1976)
-          read("gateway/platforms/api_server.py",2190,2260)
-          hits("agent/prompt_builder.py",r'(?i)skill.*disabled|disabled.*skill|skills\.disabled|enabled_skills|#.*skill.*index',3,100)
-          hits("agent/system_prompt.py",r'platform_hint_overrides|_guidance_parts|_default_platform_hint',3,100)
-          # Existing session state read-only, count known component markers, never print content.
-          import sqlite3
-          db=sqlite3.connect("file:/profile/state.db?mode=ro",uri=True,timeout=3)
-          cols=[r[1] for r in db.execute("PRAGMA table_info(sessions)")]
-          print("SESSION_COLUMNS",json.dumps(cols))
-          if "system_prompt" in cols:
-              key="id" if "id" in cols else "session_id"
-              row=db.execute(f"SELECT system_prompt FROM sessions WHERE {key}=?",("response-7dc524459a8887684862b86fff06307b8475e0ab21f1f0d143fe0e7f022d4f14",)).fetchone()
-              if row and row[0]:
-                  p=row[0]
-                  print("STORED_PROMPT_CHARS",len(p))
-                  print("STORED_PROMPT_BYTES",len(p.encode()))
-                  # XML-like headings only; no business strings or secrets.
-                  for m in re.finditer(r"<(/?[a-zA-Z_][a-zA-Z_0-9-]{0,64})[^>]{0,80}>",p):
-                      print("SECTION",m.start(),m.group(1))
-                  print("SKILL_MARKERS",len(re.findall(r"<skill>",p)),len(re.findall(r"(?im)^[-*] .*?:",p)))
-          db.close()
-          PY
+          free -m
+          df -h /home/deploy
+          docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
+          for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
+            docker inspect --format '{{.Name}} running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" || true
+          done
+          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
+            echo 'WARNING: disposable probe still exists'
+          else
+            echo 'Disposable probe absent'
+          fi
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
           REMOTE
+      - name: Verify both sites independently
+        if: always()
+        run: |
+          status=0
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url") || status=1
+            printf '%s HTTP %s\n' "$url" "$code"
+            case "$code" in 200|301|302|303|307|308) ;; *) status=1 ;; esac
+          done
+          exit "$status"
