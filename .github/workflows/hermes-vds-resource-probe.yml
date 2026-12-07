@@ -1,0 +1,57 @@
+name: Hermes offline VDS resource probe
+on:
+  push:
+    branches: [feature/hermes-implementation]
+    paths: [.github/workflows/hermes-vds-resource-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psadmin-test-vds-deploy
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/feature/hermes-implementation'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate offline probe
+        run: bash -n scripts/hermes_m0_probe.sh
+      - name: Configure verified SSH
+        env:
+          PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Verify sites before probe
+        run: |
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
+          done
+      - name: Disposable Hermes health and memory only
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
+          RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
+          DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
+          CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
+        run: |
+          set -euo pipefail
+          for value in "$MEMORY" "$RESERVE" "$DISK"; do [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]]; done
+          [[ "$CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
+      - name: Verify both sites after probe
+        if: always()
+        run: |
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
+          done

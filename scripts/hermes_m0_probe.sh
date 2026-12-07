@@ -3,7 +3,8 @@
 set -euo pipefail
 export LC_ALL=C
 name="psadmin-hermes-m0-probe"
-image="nousresearch/hermes-agent:stable"
+image="${HERMES_PROBE_IMAGE:-nousresearch/hermes-agent:stable}"
+[[ "$image" =~ ^nousresearch/hermes-agent(:stable|@sha256:[0-9a-f]{64})$ ]] || { echo "Invalid official probe image"; exit 2; }
 # Temporary experiment defaults; override per run, not application invariants.
 memory_mib=${HERMES_PROBE_MEMORY_MIB:-512}
 reserve_mib=${HERMES_PROBE_RESERVE_MIB:-256}

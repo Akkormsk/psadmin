@@ -1,22 +1,5 @@
-# Goal
-Универсальный MCP для PSADMIN и минимальная интеграция готовых внешних агентов. Утверждённое решение: [общий ассистент](../protocols/assistant.md). Не строить второй агент, legacy сохранять только временно до cutover.
+# Current state — 07.12.2026
+TEST deployed eba40490f23d69a6b590ad15eb5785cd3a84845c, [47794012311](https://github.com/Akkormsk/psadmin/actions/runs/47794012311) SUCCESS, 393 PASS/1 SKIP, no background workers. MCP code deployed, fixture endpoint inactive, no agent or key. PROD unchanged. Earlier M0–M3 technical decisions and test evidence in [assistant protocol](../protocols/assistant.md).
 
-# Completed
-Синхронизация ветки с TEST `2928f46bde2bfca0a1993ed40762391f78785ca0`. Независимый клиент и MCP READ bridge; 11/11 offline тестов и strict coverage PASS на `b571325795c1bfe97c4374a6e9e47dd476b321df` ([MCP](https://github.com/Akkormsk/psadmin/actions/runs/47756030803), [coverage](https://github.com/Akkormsk/psadmin/actions/runs/47756030757)). Hermes health на временном runner PASS, VDS-пилот приостановлен. План удаления legacy уточнён владельцем.
-
-# M1
-Подготовлен защищённый Streamable HTTP factory, без публичного адреса. CI TCP loopback и strict coverage PASS (14/14). Подготовлена одноразовая проверка HTTPS на VDS без Caddy/деплоя/рабочей БД; результат не подтверждён до завершения Actions.
-
-# Current State
-CODE_ONLY. Нет публичного HTTP MCP, ACTION, реального внешнего агента, ключа или платных вызовов. Старый M3 и PROD/TEST не изменены.
-
-# Next Step
-Подготовить стандартный защищённый MCP HTTP для TEST (только READ и обезличенная выборка). Проверить транспорт, авторизацию, отзыв ключа, область доступа и отсутствие записей с независимым клиентом. Затем ACTION preview и существующее подтверждение, без переноса старого агентского цикла. Codex подключить при необходимости ответственной интеграции прав/записи; простые проверки выполнить без него. После готовности MCP — сравнить готовые агенты на одинаковых сценариях и выбрать. Не подключать реальные данные или deploy без предусмотренного разрешения.
-
-# M2
-Добавлены общий owner discovery READ/ACTION, независимый preview/receipt через существующую кнопку и SQL-рейтинг сохранённых архивных снимков. Проверки запущены; публичный адрес и боевой scope не открыты. VDS HTTPS предыдущего SHA: 4/4 PASS, 152.8 MiB observed, без OOM. После CI — проверить полноту схем/ссылок/побочных эффектов, затем отдельное согласование публикации защищённого TEST.
-
-# M3 security/public pilot
-Подготовлены изолированный fixture service, TEST-only proxy/Compose profile и activation gate (CODE_ONLY). Рабочая TEST БД не открывается. Последний штатный TEST deploy 47773414343 failure двух проверок монитора ЕИС; не обходить, не менять PROD/Caddy. До публичного подключения нужны успешный TEST release содержащий proxy и отдельный secret PSADMIN_MCP_TEST_TOKEN, явный target SHA. Проверка CI ещё выполняется.
-
-CI 0db90db PASS: SQLite 43/1 SKIP, PostgreSQL 29, SDK through WSGI/Unix socket, coverage. Activation intentionally skipped (no target/credential). Latest TEST hotfix integrated; fix two monitor test environments, verify limits, rerun CI. No actual publication.
+# Next step
+Owner prefers Hermes first on existing VDS; Timeweb managed agent is fallback. Only isolated offline resource probe is authorized now; no model, paid calls, MCP connection, public activation, persistent service or infrastructure purchase until explicit owner selection. Official pinned image from successful runner probe; verify RAM and sites, remove disposable container. Report actual results and blockers. Next choose model and provider with owner, then validate on synthetic MCP scenarios after separate permission.
