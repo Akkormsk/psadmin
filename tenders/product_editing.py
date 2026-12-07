@@ -25,6 +25,47 @@ def input_basis(good):
                           'pk', 'name', 'quantity_per_parent', 'unit', 'requirements', 'parent_id'))})
 
 
+def _source_group_context(tender, source, notice_items=None):
+    metadata = source.metadata if isinstance(source.metadata, dict) else {}
+    if metadata.get('relationship') != 'component' or not source.parent_id:
+        return None
+    from .document_enrichment import notification_origin
+    origin = notification_origin(source)
+    if origin is None or origin.pk == source.pk:
+        return None
+    if notice_items is None:
+        from tender_selection.notification import parse_notification
+        notice_items = parse_notification(tender.notification_raw or {}).get('items', [])
+    index = (origin.metadata or {}).get('notification_index')
+    original = notice_items[index] if type(index) is int and 0 <= index < len(notice_items) else {}
+    candidates = tender.v2_source_items.filter(
+        is_active=True, metadata__relationship='component',
+    ).select_related('parent').order_by('pk')
+    member_ids = [
+        item.pk for item in candidates
+        if notification_origin(item) == origin
+    ]
+    if source.pk not in member_ids:
+        return None
+    group_name = str(metadata.get('parent_display_name') or origin.original_text).strip()
+    if not group_name:
+        return None
+    return {
+        'key': origin.pk,
+        'name': group_name,
+        'original': deepcopy(original),
+        'quote': {
+            'source_item_id': origin.pk,
+            'member_source_ids': member_ids,
+            'quantity': str(original.get('quantity') or ''),
+            'unit': str(original.get('unit') or ''),
+            'price': str(original.get('price') or ''),
+            'sum': str(original.get('sum') or ''),
+            'component_quantity': str(source.quantity) if source.quantity is not None else '',
+        },
+    }
+
+
 
 def component_basis(component):
     return signature({'name': component.name,
@@ -454,9 +495,13 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             reduction_percent=settings.default_reduction_percent,
             russia_delivery=0, vat_rate_snapshot=settings.vat_rate)
     lines = []
+    from tender_selection.notification import parse_notification
+    notice_items = parse_notification(tender.notification_raw or {}).get('items', [])
     for good, row, route, old_line in saved:
         nmck = _number(row.get('nmck'), optional=True)
         sources = list(good.source_items.all())
+        source_group = _source_group_context(tender, sources[0], notice_items) if len(sources) == 1 else None
+        preserve_source_group = bool(source_group and row.get('group', '') in ('', source_group['name']))
         if row['mode'] == 'route' and row.get('components'):
             components = list(good.components.filter(status='active').select_related('commercial_item'))
             source_id = sources[0].pk
@@ -496,14 +541,24 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             requirements['source_item_id'] = sources[0].pk
         if route.get('requirements', {}).get('production'):
             requirements['production'] = deepcopy(route['requirements']['production'])
+        if preserve_source_group:
+            requirements.update(source_item_id=sources[0].pk, source_group=source_group['quote'])
+        elif source_group:
+            requirements.pop('source_group', None)
         requirements.update(source_requirements=deepcopy(good.requirements), source_unit=good.unit,
                             card_edit={'basis': input_basis(good), 'mode': row['mode'], 'known': known,
                                        'nmck_known': nmck is not None and good.quantity is not None,
                                        'route_known': bool(route.get('known'))})
+        if preserve_source_group:
+            group_key, group_name = f"source-{source_group['key']}", source_group['name']
+        else:
+            group_key = ((old_line.group_key if old_line and old_line.group_name == row.get('group') else 'group-' + signature(row['group'])[:32])
+                         if row.get('group') else '')
+            group_name = row.get('group', '')
         line = TenderLine.objects.create(estimate=estimate, commercial_item=good, name=good.display_name,
             quantity=good.quantity or 0, nmck_unit=nmck or 0, requirements=requirements, sort_order=estimate.lines.count(),
             product_url=old_line.product_url if old_line else '', comment=old_line.comment if old_line else '',
-            group_key=(old_line.group_key if old_line and old_line.group_name == row.get('group') else 'group-' + signature(row['group'])[:32]) if row.get('group') else '', group_name=row.get('group', ''),
+            group_key=group_key, group_name=group_name,
             **{field + '_unit': value or 0 for field, value in values.items()})
     for line in estimate.lines.all():
         lines.append({'name': line.name, 'quantity': line.quantity, 'nmck_unit': line.nmck_unit,
@@ -532,6 +587,8 @@ def apply_working_products(tender, items, routes):
     source_ids = {s.pk for good in managed for s in good.source_items.all()}
     by_source = {item.get('source_id'): item for item in items if item.get('source_id')}
     by_good = {item.get('commercial_id'): item for item in items if item.get('commercial_id')}
+    from tender_selection.notification import parse_notification
+    notice_items = parse_notification(tender.notification_raw or {}).get('items', [])
     result = [item for item in items if item.get('source_id') not in source_ids and item.get('commercial_id') not in {good.pk for good in managed}]
     for good in managed:
         if good.status != 'active':
@@ -540,8 +597,12 @@ def apply_working_products(tender, items, routes):
         source = linked[0] if len(linked) == 1 else None
         item = deepcopy(by_good.get(good.pk) or by_source.get(source.pk if source else None) or {})
         item.update(commercial_id=good.pk, name=good.display_name, name_parts=[], quantity=good.quantity, unit=good.unit,
-                    group_key=None, parent_display_name='', components=[], components_detail=[])
+                    components=[], components_detail=[])
         item['source_id'] = source.pk if source else None
+        source_group = _source_group_context(tender, source, notice_items) if source else None
+        if source_group and not item.get('group_key'):
+            item.update(group_key=source_group['key'], parent_display_name=source_group['name'],
+                        original_item=source_group['original'])
         # Working price is authoritative for the working display, not source evidence.
         price = _number(good.provenance['card_edit'].get('nmck'), optional=True)
         item.update(price=price, sum=price * good.quantity if price is not None and good.quantity is not None else None)
@@ -791,14 +852,8 @@ def _update_existing_route_cost(user, tender, good, subject, update):
     provenance = deepcopy(subject.provenance or {})
     subject_edit = provenance.get('card_edit') or {}
     quantity = good.quantity if simple else subject.effective_quantity
-    # Only optimize a materialized, unchanged route-mode line. Legacy or
-    # changed inputs still go through the existing full writer.
-    if (edit.get('mode') != 'route' or subject_edit.get('mode') != 'route'
-            or edit.get('basis') != basis or quantity != line.quantity
-            or 'nmck_known' not in edit or 'known' not in edit
-            or any(not isinstance((row.requirements or {}).get('card_edit'), dict)
-                   or 'known' not in row.requirements['card_edit']
-                   or 'nmck_known' not in row.requirements['card_edit'] for row in lines)):
+    if (edit.get('mode') not in (None, 'route') or subject_edit.get('mode') not in (None, 'route')
+            or edit.get('basis') not in (None, basis) or quantity != line.quantity):
         return None
     update = _remember_price_batch({**update, 'basis': basis if simple else component_basis(subject)}, quantity, subject.unit)
     subject_edit['route_price'] = update
@@ -811,10 +866,13 @@ def _update_existing_route_cost(user, tender, good, subject, update):
         requirements['production'] = deepcopy(production)
     else:
         requirements.pop('production', None)
-    requirements['card_edit'].update(
+    line_edit = deepcopy(requirements.get('card_edit') or {})
+    line_edit.update(
+        mode=line_edit.get('mode') or 'route',
         known=bool(update.get('known') and good.quantity is not None
                    and (simple or subject.parent_id is None)),
         route_known=bool(update.get('known')))
+    requirements['card_edit'] = line_edit
     line.requirements = requirements
     for field in COST_FIELDS:
         setattr(line, field + '_unit', _number(update['values'].get(field), optional=True) or Decimal('0'))
@@ -836,9 +894,16 @@ def _update_existing_route_cost(user, tender, good, subject, update):
         key: value if key == 'groups' else str(value) for key, value in summary.items()}}
     if 'groups' not in summary:
         estimate.summary_snapshot.pop('groups', None)
-    estimate.summary_snapshot['is_incomplete'] = not lines or any(
-        not row.requirements['card_edit']['known'] or not row.requirements['card_edit']['nmck_known']
-        for row in lines)
+    completeness = [
+        (row.requirements or {}).get('card_edit')
+        for row in lines
+    ]
+    if lines and all(isinstance(item, dict) and 'known' in item and 'nmck_known' in item
+                     for item in completeness):
+        estimate.summary_snapshot['is_incomplete'] = any(
+            not item['known'] or not item['nmck_known'] for item in completeness)
+    else:
+        estimate.summary_snapshot['is_incomplete'] = previous.get('is_incomplete', True)
     # Keep the original conditions fingerprint: a price edit cannot certify
     # changed requirements or conditions.
     estimate.save(update_fields=['summary_snapshot', 'updated_at'])
@@ -962,6 +1027,8 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     fast = _update_existing_route_cost(user, tender, good, subject, update)
     if fast:
         return fast
+    if tender.estimates.exists():
+        raise ValueError('Не удалось обновить цену этапа без пересоздания расчёта. Данные не изменены.')
     save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
     estimate = tender.estimates.order_by('-updated_at', '-pk').first()
     if estimate is None:
