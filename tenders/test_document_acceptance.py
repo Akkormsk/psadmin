@@ -245,6 +245,51 @@ class DocumentRepeatSmokeTests(DocumentAcceptanceSmokeTests):
         self.assertIn('accepted_items', engine.working_context[parent.pk])
 
 
+    def test_cached_accepted_source_ids_resolve_to_current_goods_after_acceptance(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from .calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality, enrich_suspicious_tender
+        from .models import TenderSourceItem, CalculationComponent
+        parent = self.parents[0]
+        rows = [self.row(parent, name='Изделие А'), self.row(parent, name='Изделие Б')]
+        self.stage(rows)
+        decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
+        originals = list(parent.derived_items.filter(is_active=True).order_by('pk'))
+        original_ids = {row.original_text: row.pk for row in originals}
+        working_ids = {row.original_text: row.commercial_items.get(status='active').pk for row in originals}
+        revised = [self.row(parent, name=row.original_text, accepted_source_item_id=row.pk,
+                   requirements={'characteristics': [{'name': 'Цвет', 'value': 'Синий'}, {'name': 'Материал', 'value': 'Бумага'}]})
+                   for row in originals]
+        self.stage(revised)
+        decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
+        current = {row.original_text: row for row in parent.derived_items.filter(is_active=True)}
+        self.assertEqual(set(current), set(original_ids))
+        self.assertTrue(all(current[name].pk != old_id for name, old_id in original_ids.items()))
+        self.assertEqual({name: row.commercial_items.get(status='active').pk for name, row in current.items()}, working_ids)
+        before = list(CalculationComponent.objects.filter(commercial_item__tender=self.tender).values_list('pk','commercial_item_id','source_item_id'))
+        engine = GatewayDocumentEnricher()
+        with patch('tender_selection.services.documents_html'):
+            engine.prepare_stages(self.tender, [parent], assess_quality(self.tender, [parent])['documents'])
+        reply = [{'source_id': parent.pk, 'kind': 'kit', 'name': parent.original_text,
+                  'reason': 'Подтверждённый состав', 'goods': [
+                      {'name': name, 'accepted_source_item_id': old_id, 'is_new_product': False,
+                       'quantity_per_parent': 2, 'unit': 'шт'} for name, old_id in original_ids.items()]}]
+        saved = deepcopy(reply)
+        with patch.object(engine, 'stage_quote', return_value={'document_url': 'https://zakupki.gov.ru/components'}), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('AI forbidden')):
+            goods = engine.reconcile_structure(reply)
+            self.assertFalse(engine.validation_gaps)
+            self.assertEqual({g['name']: g['accepted_source_item_id'] for g in goods}, {name: row.pk for name, row in current.items()})
+            self.assertEqual(reply, saved)
+            engine.prepared_entries(goods)
+            result = enrich_suspicious_tender(self.tender, assess_quality(self.tender, [parent]), engine)
+            self.assertEqual(result['state'], 'no_change')
+            self.assertFalse(result['created'])
+            duplicate = deepcopy(reply)
+            duplicate[0]['goods'][1]['accepted_source_item_id'] = current[goods[0]['name']].pk
+            self.assertEqual(engine.reconcile_structure(duplicate)[0]['kind'], 'unclear')
+            self.assertTrue(engine.validation_gaps)
+        self.assertEqual(list(CalculationComponent.objects.filter(commercial_item__tender=self.tender).values_list('pk','commercial_item_id','source_item_id')), before)
+
     def test_completed_no_change_retires_old_proposal_without_touching_accepted_good(self):
         from tender_selection.services import _save_intake_proposals
         from .models import TenderSourceItem
