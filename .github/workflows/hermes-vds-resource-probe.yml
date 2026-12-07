@@ -4,6 +4,11 @@ on:
     branches: [feature/hermes-implementation]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
   workflow_dispatch:
+    inputs:
+      offline_probe:
+        description: 'Explicit approval for another disposable Hermes resource probe'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -31,11 +36,13 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
       - name: Verify sites before probe
+        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
         run: |
           for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
             curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
           done
       - name: Disposable Hermes health and memory only
+        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
@@ -49,9 +56,36 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
-      - name: Verify both sites after probe
+      - name: Read-only VDS status and cleanup verification
+        if: always()
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          free -m
+          df -h /home/deploy
+          docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
+          for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
+            docker inspect --format '{{.Name}} running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" || true
+          done
+          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
+            echo 'WARNING: disposable probe still exists'
+          else
+            echo 'Disposable probe absent'
+          fi
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          REMOTE
+      - name: Verify both sites independently
         if: always()
         run: |
+          status=0
           for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
+            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url") || status=1
+            printf '%s HTTP %s\n' "$url" "$code"
+            case "$code" in 200|301|302|303|307|308) ;; *) status=1 ;; esac
           done
+          exit "$status"

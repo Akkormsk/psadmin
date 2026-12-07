@@ -3,3 +3,5 @@ TEST deployed eba40490f23d69a6b590ad15eb5785cd3a84845c, [47794012311](https://gi
 
 # Next step
 Owner prefers Hermes first on existing VDS; Timeweb managed agent is fallback. Only isolated offline resource probe is authorized now; no model, paid calls, MCP connection, public activation, persistent service or infrastructure purchase until explicit owner selection. Official pinned image from successful runner probe; verify RAM and sites, remove disposable container. Report actual results and blockers. Next choose model and provider with owner, then validate on synthetic MCP scenarios after separate permission.
+
+Offline VDS probe: Hermes health passed but overall FAILURE due TEST HTTP 502 after cleanup; PROD final check skipped. Diagnose read-only, no repeat/persistent launch/model/MCP until agreement. See protocol for exact evidence.
