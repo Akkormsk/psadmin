@@ -62,6 +62,29 @@ class MCPBusinessTests(TestCase):
             scoped = MCPReadBridge(actor_id=self.actor.pk, scopes={})
             self.assertEqual(scoped.list_tools(), [])
 
+    def test_undeclared_model_call_is_blocked_before_network_and_rolls_back(self):
+        from .model_call_policy import ModelCallDenied
+        from .services import _ai_gateway_json
+        from .models import OwnerFeedbackEvent
+        with patch.dict(assistant_tools._TOOLS), patch("tenders.services.urlopen") as network:
+            @publish_action("cash.unexpected_model", "Unexpected model", {}, areas=("cash",))
+            def unexpected_model(user, payload):
+                """Test a forbidden model attempt even if the executor swallows its error."""
+                CashTransaction.objects.create(operation_date=date(2026, 12, 7), account="cash",
+                    direction="expense", amount=1, reason="rollback", created_by=user)
+                try:
+                    _ai_gateway_json("must not be sent")
+                except ModelCallDenied:
+                    pass
+                return {"status": "incorrect success"}
+            request = self.bridge.call_tool("action_cash_unexpected_model", {})
+            url = reverse("assistant_conversation_action_confirm",
+                          args=[self.conversation.pk, request["request_id"]])
+            self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 409)
+            network.assert_not_called()
+            self.assertFalse(CashTransaction.objects.exists())
+            self.assertFalse(OwnerFeedbackEvent.objects.filter(payload__kind="external_action_receipt").exists())
+
     def test_normal_schema_preserves_optional_and_open_business_object(self):
         schema = public_json_schema({"required": "integer", "optional": "object?",
                                     "nested": {"type": "object", "properties": {"x": "string?"}}})

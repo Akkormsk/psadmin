@@ -111,6 +111,8 @@ def _request_metrics(messages, tools):
     }
 
 def _gateway(messages, tools):
+    from .model_call_policy import require_model_calls_allowed
+    require_model_calls_allowed()
     key = os.getenv("TIMEWEB_AI_API_KEY", "").strip()
     if not key:
         raise TenderAIError("AI Gateway не настроен.")

@@ -236,6 +236,8 @@ def _submit_assistant_job(session_id, work, fallback=None):
     ``fallback`` is the hypothesis to keep (marked as errored) if the job fails,
     so a failed revision does not wipe a good previous result.
     """
+    from .model_call_policy import require_model_calls_allowed
+    require_model_calls_allowed()
     with _ASSISTANT_INFLIGHT_LOCK:
         if session_id in _ASSISTANT_INFLIGHT:
             return

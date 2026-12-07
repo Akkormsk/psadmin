@@ -3,6 +3,7 @@
 MCP may prepare and inspect a request, never confirm one. No model loop.
 """
 from copy import deepcopy
+from contextlib import nullcontext
 import hashlib
 import json
 from datetime import timedelta
@@ -15,6 +16,7 @@ from .assistant_tools import (
     published_business_actions, validate_tool_call, _reference_model, _reference_values,
 )
 from .models import OwnerFeedbackEvent, OwnerInteraction
+from .model_call_policy import ModelCallDenied, forbid_model_calls
 
 MARKER = "external_mcp_action"
 CONFIRMATION_TTL = timedelta(minutes=30)
@@ -152,7 +154,11 @@ def confirm_action(actor, conversation_id, request_id, *, accept):
         validate_tool_call(tool["id"], actor, data["arguments"])
         if _reference_state(tool, data["arguments"]) != data["reference_state"]:
             raise AssistantToolError("Referenced records changed; prepare a new request")
-        result = _json(execute_tool(tool["id"], actor, data["arguments"], confirmed=True))
+        try:
+            with nullcontext() if tool["model_effect"] else forbid_model_calls():
+                result = _json(execute_tool(tool["id"], actor, data["arguments"], confirmed=True))
+        except ModelCallDenied as exc:
+            raise AssistantToolError("Undeclared model call blocked") from exc
     response = {"request_id": request_id, "status": "completed" if accept else "cancelled",
                 "result": result}
     OwnerFeedbackEvent.objects.create(interaction=conversation, actor=actor,

@@ -12,6 +12,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from asgiref.sync import sync_to_async
 
 from .assistant_read import MAX_ROWS, ReadPlanError, compact_read_fields, input_schema
+from .model_call_policy import ModelCallDenied, forbid_model_calls
 
 MAX_MCP_RESULT_BYTES = 512 * 1024
 READ_PLAN_LIMITS = {"fields": 32, "filters": 16, "aggregates": 12, "group_by": 3, "order_by": 8}
@@ -137,6 +138,13 @@ class MCPReadBridge:
         return result
 
     def call_tool(self, name, arguments):
+        try:
+            with forbid_model_calls():
+                return self._call_tool(name, arguments)
+        except ModelCallDenied as exc:
+            raise AssistantToolError("Undeclared model call blocked") from exc
+
+    def _call_tool(self, name, arguments):
         actor = self._actor()
         if name == "describe_read" and self.all_resources:
             if (not isinstance(arguments, dict) or set(arguments) - {"resource", "relation"}
