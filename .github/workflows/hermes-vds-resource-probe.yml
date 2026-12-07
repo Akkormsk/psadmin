@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.event.head_commit.message == 'Investigate exact greeting overhead and skill detour in conversation 387'
+    if: github.event.head_commit.message == 'Inspect native session and profile options before specialization'
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
@@ -29,48 +29,38 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports <<'PY'
-          from django.conf import settings
-          from tenders.models import OwnerInteraction
-          from tenders.assistant_conversations import serialize_messages
-          import json
-          assert settings.DATABASES["default"]["HOST"]=="test-db"
-          row=OwnerInteraction.objects.get(pk=387,engine_key="hermes",context__owner_id=1)
-          print("AUTHORIZED_DIALOGUE",json.dumps([{"role":m["role"],"text":m["text"]} for m in serialize_messages(row)],ensure_ascii=False))
-          PY
           docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
-          import pathlib,re,json,sqlite3
+          import pathlib,re,json
           root=pathlib.Path("/opt/hermes")
-          base=pathlib.Path("/profile")
-          def source(name,pattern,n=3,limit=100):
+          def hits(name,pattern,n=4,limit=120):
               p=root/name
-              if not p.exists(): return
+              if not p.exists():return
               ls=p.read_text().splitlines()
               ix={j for i,l in enumerate(ls) if re.search(pattern,l) for j in range(max(0,i-n),min(len(ls),i+n+1))}
               print("SOURCE",name)
               for i in sorted(ix)[:limit]: print(f"{i+1}: {ls[i]}")
-          source("agent/system_prompt.py",r'def _guidance_parts|def _skills_prompt|def _memory_parts|_skill.*_prompt|def _context_files_part',2,80)
-          source("agent/prompt_builder.py",r'AVAILABLE SKILLS|Available Skills|available_skills|SKILLS.*HEADING|def build_environment_hints',3,65)
-          source("agent/skill_utils.py",r'def get_disabled_skill_names|disabled_skills|platform_disabled',3,80)
-          for name in ("state.db","response_store.db"):
-              db=sqlite3.connect("file:"+str(base/name)+"?mode=ro",uri=True,timeout=3)
-              for table, in db.execute("select name from sqlite_master where type='table'"):
-                  if table in ("sessions","messages","responses"):
-                      cols=[r[1] for r in db.execute(f"pragma table_info({table})")]
-                      print("DB_SCHEMA",name,table,json.dumps(cols))
-                      if table=="sessions" and "system_prompt" in cols:
-                          for id,length in db.execute("select id,length(system_prompt) from sessions where id like ?",("%aceedb3186fa1c6bf%",)):
-                              print("MATCHING_SESSION",id,length)
-              db.close()
-          # Exact request window only; categorize known runtime log events, not raw content.
-          events={"mcp_discovery":r'mcp.*(?:discover|connect|initializ|list.tools)',"skill":r'skill.*(?:index|snapshot|scan|load)',"cache":r'cache.*(?:hit|miss|warm)',"api_400":r'(?:HTTP|status.code|error).*\b400\b',"api_429":r'(?:HTTP|status.code|error).*\b429\b',"reasoning_recovery":r'(?:reasoning|encrypted).*(?:reject|invalid|strip|recover)',"agent_init":r'agent.*(?:initializ|creat|start)',"memory":r'memory.*(?:initializ|load|recall)'}
-          for p in (base/"logs").glob("*.log*"):
-              if p.suffix==".gz" or not p.is_file():continue
-              for line in p.open(errors="replace"):
-                  if not re.search(r"2026-12-07[ T]17:(?:57:(?:4[5-9]|5[0-5])|59:(?:1[8-9]|2[0-9]|3[0-3]))",line):continue
-                  if "PSADMIN_OBSERVATION" in line:continue
-                  for label,pat in events.items():
-                      if re.search(pat,line,re.I):print("EVENT",line[:19],label)
+          hits("gateway/platforms/api_server.py",r'def _.*session_chat|def _.*session_create|def _.*session_turn|def _.*responses|session_authority|_finish_turn_result|X-Hermes-Session-Id',2,165)
+          hits("gateway/session_api_turn.py",r'def run_api_turn|agent =|lease|reuse|_create_agent|run_conversation|session_id',2,155)
+          hits("agent/system_prompt.py",r'def _guidance_parts|def _skills_prompt|def _identity_parts',5,50)
+          for p in root.glob("hermes_cli/*.py"):
+              if p.name in {"skills_hub.py","skills_commands.py","skills.py","skills_sync.py","profile.py","profiles.py","profile_commands.py"}:
+                  hits(str(p.relative_to(root)),r'no-bundled-skills|opt.out|bundled_manifest|unmodified|def .*bundled',2,70)
+          for p in root.glob("agent/*.py"):
+              if re.search(r'codex|response|reasoning|runtime',p.name):
+                  hits(str(p.relative_to(root)),r'invalid_encrypted_content|encrypted.*(?:reject|strip)|reasoning.*(?:reject|strip)|include.*reasoning.encrypted_content',3,65)
+          p=pathlib.Path("/profile/skills/.bundled_manifest")
+          if p.is_file():
+              d=json.loads(p.read_text())
+              print("MANIFEST_SHAPE",type(d).__name__,list(d)[:4] if isinstance(d,dict) else len(d))
+              if isinstance(d,dict):
+                  for k,v in list(d.items())[:2]:
+                      print("MANIFEST_ENTRY_TYPE",k,type(v).__name__,list(v)[:4] if isinstance(v,dict) else "")
+          # Safe classified error only, no raw log lines.
+          for p in pathlib.Path("/profile/logs").glob("*.log*"):
+              if not p.is_file() or p.suffix==".gz": continue
+              for l in p.open(errors="replace"):
+                  if "2026-12-07 17:59:19" not in l or "PSADMIN_OBSERVATION" in l:continue
+                  if re.search("reasoning|encrypted",l,re.I):
+                      print("REASONING_ERROR_CLASS", "invalid_encrypted_content" if "invalid_encrypted_content" in l else "invalid" if "invalid" in l.lower() else "other", "400" if "400" in l else "unknown")
           PY
-          docker exec psadmin-test-hermes cat /sys/fs/cgroup/cpu.stat
           REMOTE
