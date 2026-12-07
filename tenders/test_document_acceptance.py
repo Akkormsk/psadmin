@@ -511,6 +511,7 @@ class AcceptedSourceLineageReplayTests(TestCase):
 
     def test_canonical_structure_identity_survives_evidence_revision(self):
         from copy import deepcopy
+        from unittest.mock import patch
         from .calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality
         parent, other = self.parents
         rows = [self.row(parent, name='Первое изделие'), self.row(parent, name='Второе изделие')]
