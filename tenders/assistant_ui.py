@@ -189,6 +189,8 @@ def conversation_action_confirm(request, conversation_id, event_id):
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
+        if conversation.engine_key == "hermes" and conversation.context.get("hermes_turn", {}).get("state") in {"running", "unknown"}:
+            return JsonResponse({"detail": "Дождитесь завершения или сверки запуска Hermes"}, status=409)
         if data.get("origin") == "external_mcp_action":
             from .assistant_action_requests import confirm_action
             try:

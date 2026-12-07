@@ -28,6 +28,7 @@ USAGE_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tok
 
 def owner_enabled(user):
     return (os.getenv("PSADMIN_HERMES_CHAT_ENABLED") == "1"
+            and os.getenv("PSADMIN_HERMES_PILOT_READY") == "1"
             and os.getenv("PSADMIN_HERMES_ENVIRONMENT") == "test"
             and os.getenv("PSADMIN_HERMES_PILOT_OWNER_ID") == str(user.pk)
             and user.is_active and user.is_superuser)

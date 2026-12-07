@@ -134,6 +134,8 @@ def _conversations(user):
 
 @transaction.atomic
 def clear_conversations(user):
+    from django.contrib.auth import get_user_model
+    get_user_model().objects.select_for_update().get(pk=user.pk)
     conversations = OwnerInteraction.objects.filter(
         context__kind=CONVERSATION_KIND, context__owner_id=user.pk,
     )
