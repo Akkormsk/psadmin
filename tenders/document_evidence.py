@@ -95,9 +95,12 @@ class DocumentEvidence:
                 else:
                     binding = bindings[link.pk].get(fragment_id)
                 binding = binding or {'scope': 'unassigned', 'source_ids': [], 'reason': 'Назначение для этого тендера ещё не проверено.'}
-                row = normalize_reading_scope({**binding, 'id': identity, 'facts': extracted}, source_ids)
-                for field in ('fragment_id', 'binding_key', 'assignment_policy', 'last_job_id'):
+                original = reading_metadata(link, fragment_id, binding, self.job.pk)
+                row = normalize_reading_scope({**original, 'id': identity, 'facts': extracted}, source_ids)
+                assignment = normalize_reading_scope({**binding, 'id': identity}, source_ids)
+                for field in ('fragment_id', 'binding_key', 'assignment_policy', 'last_job_id', 'reading'):
                     row.pop(field, None)
+                    assignment.pop(field, None)
                 try:
                     validate_reading([row], [block], source_ids)
                     validate_extracted_facts([row], [block])
@@ -105,10 +108,10 @@ class DocumentEvidence:
                     continue
                 policy = binding.get('assignment_policy')
                 # An old address is not a verified binding after its source disappeared.
-                assigned = policy and row.get('scope') == binding.get('scope') and row.get('source_ids') == binding.get('source_ids')
+                assigned = policy and assignment.get('scope') == binding.get('scope') and assignment.get('source_ids') == binding.get('source_ids')
                 fragments[identity], records[key] = block, row
                 if assigned:
-                    assignments.setdefault(policy, {})[key] = {field: value for field, value in row.items() if field != 'facts'}
+                    assignments.setdefault(policy, {})[key] = {field: value for field, value in assignment.items() if field != 'facts'}
                 break
         memory.restore({'version': VERSION, 'fragments': fragments, 'records': records})
         for policy, rows in assignments.items():
@@ -177,6 +180,14 @@ class DocumentEvidence:
                         changed_links.add(link.pk)
                     elif saved.get('last_job_id', 0) < self.job.pk:
                         saved['last_job_id'] = self.job.pk
+                        changed_links.add(link.pk)
+                    # This is the original reading, not the latest product assignment.
+                    # Keep its own classification and confirmed risk values in the
+                    # existing evidence row without changing the reference key.
+                    saved_entry = binding_keys[link.pk][entry['binding_key']]
+                    if 'reading' not in saved_entry:
+                        saved_entry['reading'] = {field: deepcopy(value) for field, value in row.items()
+                                                  if field not in {'id', 'facts', 'reading'}}
                         changed_links.add(link.pk)
                     if key not in refs:
                         refs[key] = {'id': row['id'], 'document_id': link.pk, 'fragment_id': fragment_id, 'binding_key': entry['binding_key']}
@@ -266,3 +277,74 @@ def condition_context(tender, job=None, *, current=True, include_risk=False, pre
                     entry['risk_values'] = binding['risk_values']
             result[purpose].append(entry)
     return result
+
+
+def reading_metadata(link, fragment_id, binding, job_id):
+    """Recover first-pass classification from the same version, never an unrelated item."""
+    if isinstance(binding.get('reading'), dict):
+        return binding['reading']
+    # Historical jobs stored the initial reading before item assignment in
+    # the same list. Restrict recovery to the exact fragment and job boundary.
+    original = [row for row in link.assignments if row.get('fragment_id') == fragment_id
+                and not row.get('assignment_policy') and row.get('last_job_id', 0) <= job_id]
+    if original:
+        return max(original, key=lambda row: row.get('last_job_id', 0))
+    return binding
+
+
+def risk_reading_context(tender, job):
+    """Read the existing job's exact source evidence, independently of item binding.
+    Return confirmed excerpts and whether every read fragment has a known purpose.
+    No writes, downloads or AI; old document versions are never current evidence.
+    """
+    state = job.diagnostics.get('source_reading') or {}
+    refs = state.get('records') or {}
+    if state.get('storage') != 'documents' or not refs:
+        return None
+    ids = {ref.get('document_id') for ref in refs.values() if isinstance(ref, dict)}
+    links = {link.pk: link for link in TenderDocument.objects.using(tender._state.db or DEFAULT_DB_ALIAS)
+             .filter(tender=tender, is_current=True, pk__in=ids).select_related('preview')}
+    from tender_selection.notification import parse_notification
+    names = {doc['url']: doc['name'] for doc in parse_notification(tender.notification_raw or {}).get('documents', [])}
+    blocks, complete = [], bool(state.get('complete') and len(refs) == state.get('total'))
+    for ref in refs.values():
+        if not isinstance(ref, dict):
+            complete = False
+            continue
+        link = links.get(ref.get('document_id'))
+        if link is None or link.source_key not in names:
+            complete = False
+            continue
+        fragment_id = ref.get('fragment_id')
+        fragment = link.preview.structure.get('fragments', {}).get(fragment_id, {})
+        binding = next((row for row in link.assignments if row.get('binding_key') == ref.get('binding_key')
+                        and row.get('fragment_id') == fragment_id), None)
+        if not fragment.get('read') or fragment.get('source_fragment_id') != ref.get('id') or binding is None:
+            complete = False
+            continue
+        original = reading_metadata(link, fragment_id, binding, job.pk)
+        # A later verified applicability may clarify an unassigned reading;
+        # it cannot overwrite facts already confirmed as general conditions.
+        if original.get('scope') == 'unassigned' and binding.get('scope') in {'global', 'item'}:
+            original = binding
+        scope, purposes = original.get('scope'), original.get('purposes') or []
+        relevant = bool(set(purposes).intersection({'conditions', 'delivery'}))
+        if scope not in {'global', 'item', 'unassigned', 'irrelevant'} or (scope != 'irrelevant' and not purposes):
+            complete = False
+            relevant = True
+        if not relevant:
+            continue
+        fact_map = link.preview.extraction.get('facts', {})
+        keys = fragment.get('fact_keys') or []
+        if not keys or any(key not in fact_map for key in keys):
+            complete = False
+        entry = {'section': fragment.get('location', ''), 'document': {'name': names[link.source_key]},
+                 'scope': scope if scope in {'global', 'item', 'unassigned'} else 'unassigned',
+                 'facts': [fact_map[key] for key in keys if key in fact_map],
+                 'source_ref': {key: ref[key] for key in ('document_id', 'fragment_id', 'binding_key') if key in ref}}
+        if isinstance(original.get('risk_values'), dict):
+            entry['risk_values'] = original['risk_values']
+        if original.get('risk_unresolved_fields'):
+            entry['risk_review_pending'] = True
+        blocks.append(entry)
+    return {'conditions': blocks}, complete

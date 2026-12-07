@@ -891,14 +891,23 @@ def _classify(facts) -> dict:
 
 
 def _risk_input_fingerprint(tender):
-    from tenders.input_freshness import conditions_fingerprint
+    # Risk depends on notice and document versions, not on mutable goods,
+    # accepted specification, route or item-binding state.
     from tenders.source_memory import signature
-    return signature([_document_input_fingerprint(tender), conditions_fingerprint(tender.conditions)])
+    from tenders.tender_data import document_preview_map
+    from .notification import parse_notification
+    urls = [doc['url'] for doc in parse_notification(tender.notification_raw or {}).get('documents', []) if doc.get('url')]
+    previews = document_preview_map(tender, urls)
+    return signature(['risk-source-input-v1', tender.notification_raw, [
+        (url, preview.pk, preview.content_hash, preview.parser_version, preview.html, preview.error, preview.kind)
+        for url, preview in sorted(previews.items())]])
 
 
 def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
     from tenders.tender_data import save_analysis_projection
-    return save_analysis_projection(tender, kind='risk', input_fingerprint=expected_inputs or _risk_input_fingerprint(tender),
+    input_key = expected_inputs or _risk_input_fingerprint(tender)
+    data = {**data, 'risk_input_key': input_key}
+    return save_analysis_projection(tender, kind='risk', input_fingerprint=input_key,
         values={'risk_assessment': data, 'risk_assessment_docs': document_names,
                 'risk_checked_at': timezone.now(), 'risk_error': ''},
         basis=[{'document_name': name} for name in document_names], expected_inputs=expected_inputs)
