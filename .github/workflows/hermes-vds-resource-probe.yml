@@ -58,7 +58,7 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
       - name: Owner-approved TEST account deactivation and Hermes activation
-        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'ops: approved TEST admin cleanup and one Hermes activation'
+        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Activate Hermes TEST owner after approved account cleanup'
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           HERMES_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}
