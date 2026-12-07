@@ -131,3 +131,39 @@ class MCPBusinessTests(TestCase):
         row.save(update_fields=["amount"])
         self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 409)
         self.assertTrue(CashTransaction.objects.filter(pk=row.pk).exists())
+
+    @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
+    def test_order_actions_use_existing_services(self):
+        from orders.models import OrderEstimate, OrderPreferences
+        from .models import WorkBoardCard
+        from .workboards import create_board
+
+        def confirm(name, args):
+            request = self.bridge.call_tool(name, args)
+            self.assertEqual(request["status"], "waiting_confirmation")
+            response = self.client.post(reverse("assistant_conversation_action_confirm",
+                                      args=[self.conversation.pk, request["request_id"]]), {"accept": "yes"})
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()["receipt"]["result"]
+
+        payload = {"name": "Synthetic order", "coefficient": "2", "vat": "5",
+                   "delivery": "10", "extra_expenses": "5", "lines": [
+                       {"name": "Synthetic product", "quantity": "2", "unit_cost": "50",
+                        "sale_unit": None, "manual": False}]}
+        created = confirm("action_orders_create", payload)
+        estimate = OrderEstimate.objects.get(pk=created["estimate_id"])
+        self.assertEqual(estimate.summary_snapshot["sale_total"], "200.00")
+        payload["name"] = "Changed order"
+        payload["lines"][0]["id"] = estimate.lines.get().pk
+        confirm("action_orders_update", {**payload, "estimate_id": estimate.pk})
+        estimate.refresh_from_db()
+        self.assertEqual(estimate.name, "Changed order")
+        copy = confirm("action_orders_duplicate", {"estimate_id": estimate.pk})
+        self.assertNotEqual(copy["estimate_id"], estimate.pk)
+        confirm("action_orders_delete", {"estimate_id": copy["estimate_id"]})
+        self.assertFalse(OrderEstimate.objects.filter(pk=copy["estimate_id"]).exists())
+        board = create_board(self.actor, "Synthetic destination")
+        confirm("action_orders_set_default_board", {"board_id": board.pk})
+        self.assertEqual(OrderPreferences.objects.get(user=self.actor).default_board_id, board.pk)
+        transferred = confirm("action_orders_send_to_board", {"estimate_id": estimate.pk})
+        self.assertTrue(WorkBoardCard.objects.filter(pk=transferred["card_id"], board=board).exists())

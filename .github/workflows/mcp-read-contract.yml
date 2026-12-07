@@ -7,6 +7,8 @@ on:
       - 'tenders/test_assistant_mcp.py'
       - 'tenders/test_assistant_mcp_business.py'
       - 'tenders/test_assistant_confirmations.py'
+      - 'tenders/test_assistant_read_sources.py'
+      - 'orders/assistant_capabilities.py'
       - 'tenders/management/commands/audit_assistant_capabilities.py'
       - 'tenders/assistant_action_requests.py'
       - 'tenders/assistant_tools.py'
