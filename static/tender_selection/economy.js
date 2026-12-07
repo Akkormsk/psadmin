@@ -31,6 +31,18 @@
       node.querySelectorAll('.ts-finance-cell').forEach(cell=>{
         const key=fields[cell.dataset.label];if(!key)return;
         const totalKey=key==='profit'?'profit':key+'_total',unitKey=key+'_unit';
+        const exact=finance.cells?.find(row=>fields[row.label]===key);
+        if(exact){
+          cell.dataset.label=exact.label;
+          const bold=cell.querySelector('b');if(bold)bold.textContent=money(exact.total);
+          cell.classList.toggle('is-provisional',Boolean(exact.provisional));
+          cell.classList.toggle('is-known',exact.total!=null&&!exact.provisional);
+          cell.classList.toggle('is-negative',exact.total!=null&&Number(exact.total)<0&&!exact.provisional);
+          let small=cell.querySelector('small');
+          if(exact.provisional||exact.unit!=null){if(!small){small=document.createElement('small');cell.append(small)}small.textContent=exact.provisional?'По сохранённому расчёту':money(exact.unit)+' / ед.';}
+          else small?.remove();
+          return;
+        }
         if(key==='purchase'&&has(finance,totalKey)){
           cell.dataset.label=finance.complete?'Себестоимость':'Себестоимость (часть)';
         }
@@ -51,11 +63,10 @@
     if(status&&finance.state!==undefined){status.textContent=['stale','partial','unknown'].includes(finance.state)?'ⓘ':'';status.title=states[finance.state]||''}
   }
   function applyFinances(lines) {
-    for(const row of lines||[]){
-      root.querySelectorAll('[data-product-finance]').forEach(node=>{
-        if(node.dataset.productFinance===row.finance_key)applyFinance(node,row.finance);
-      });
-    }
+    const byKey=new Map((lines||[]).map(row=>[row.finance_key,row.finance]));
+    root.querySelectorAll('[data-product-finance]').forEach(node=>{
+      const finance=byKey.get(node.dataset.productFinance);if(finance)applyFinance(node,finance);
+    });
   }
   function updateRrpInfo(reduction){const note=root.querySelector('[data-rrp-info]');if(note)note.title=root.querySelector('#ts-economy-reduction[type=hidden]')?'По цене торгов, если она известна':'Плановое снижение '+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(Number(reduction))+'%';}
   function applyEconomy(display) {
@@ -122,18 +133,19 @@
   });
   document.addEventListener('ps-manual-price-saved',event=>{
     const economy=event.detail,form=formFor();
-    if(!economy||economy.full_refresh_required||form?.querySelector('[data-economy-actions]:not([hidden])')){
-      window.tsRefreshProductSnapshot?.({sourceId:economy?.product?.source_id||''});
-      return;
-    }
-    if(economy.product){
-      for(const node of root.querySelectorAll('[data-product-finance]')){
-        if(node.dataset.productFinance===economy.product.finance_key)applyFinance(node,economy.product.finance);
-      }
-    }
+    if(!economy)return;
+    cancelPending();
+    applyFinances(economy.lines||[economy.product].filter(Boolean));
+    if(economy.total)applyFinances([{finance_key:'total',finance:economy.total}]);
     applyEconomy(economy.display);
-    if(form&&economy.revision){form.elements.revision.value=economy.revision;form.elements.revision.defaultValue=economy.revision;}
+    if(form&&economy.revision){
+      form.elements.revision.defaultValue=economy.revision;
+      if(!dirty)form.elements.revision.value=economy.revision;
+      form.querySelector('[data-economy-new-estimate]')?.remove();
+    }
     baseline=readSnapshot(root);
+    if(dirty){valid=false;error(form,'Цена этапа изменилась. Отмените черновик экономики и начните заново.');}
+    sync(form);
   });
   function schedule(form){cancelPending();pending=true;valid=false;sync(form);error(form);timer=setTimeout(()=>preview(form),80);}
   root.addEventListener('input',event=>{

@@ -135,7 +135,7 @@ def _source_row(source, lines, notice, *, component=False):
         row['nmck'] = '' if price is None else str(price)
     return row
 
-def product_editor(tender):
+def product_editor(tender, *, include_units=True):
     goods = list(tender.v2_commercial_items.filter(status='active').filter(Q(provenance__draft=False) | Q(provenance__draft__isnull=True)).prefetch_related('components', 'source_items').order_by('pk'))
     estimate = tender.estimates.order_by('-updated_at', '-pk').first()
     lines = list(estimate.lines.all()) if estimate else []
@@ -189,7 +189,7 @@ def product_editor(tender):
                           'notice': tender.notification_raw, 'conditions': tender.conditions,
                           'estimate': (estimate.pk, estimate.updated_at) if estimate else None})
     from .units import okei_units
-    return {'items': rows, 'revision': revision, 'units': okei_units()}
+    return {'items': rows, 'revision': revision, **({'units': okei_units()} if include_units else {})}
 
 
 def _number(value, *, optional=False, positive=False):
@@ -600,7 +600,7 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
     return product_editor(tender)
 
 
-def apply_working_products(tender, items, routes):
+def apply_working_products(tender, items, routes, *, finance_only=False):
     """Overlay card-managed goods on existing source presentation without changing evidence."""
     from .document_enrichment import characteristic_display
     from tender_selection.national_regime import annotation
@@ -629,18 +629,21 @@ def apply_working_products(tender, items, routes):
         # Working price is authoritative for the working display, not source evidence.
         price = _number(good.provenance['card_edit'].get('nmck'), optional=True)
         item.update(price=price, sum=price * good.quantity if price is not None and good.quantity is not None else None)
-        item.setdefault('national_regime', annotation())
-        item['characteristics'] = [characteristic_display(row) for row in good.requirements.get('characteristics', [])]
-        item['production_route'] = routes.get(source.pk) if source else None
+        if not finance_only:
+            item.setdefault('national_regime', annotation())
+            item['characteristics'] = [characteristic_display(row) for row in good.requirements.get('characteristics', [])]
+            item['production_route'] = routes.get(source.pk) if source else None
         if good.structure != TenderCommercialItem.Structure.SIMPLE:
             for component in good.components.all():
                 if component.status != 'active':
                     continue
                 child = {'source_id': component.source_item_id, 'component_id': component.pk, 'name': component.name,
                          'quantity': component.effective_quantity, 'unit': component.unit,
-                         'parent_display_name': good.display_name, 'national_regime': annotation(),
-                         'tz_rows': [characteristic_display(row) for row in component.requirements.get('characteristics', [])],
-                         'production_route': routes.get(component.source_item_id), 'finance_key': f'component-{component.pk}'}
+                         'parent_display_name': good.display_name, 'finance_key': f'component-{component.pk}'}
+                if not finance_only:
+                    child.update(national_regime=annotation(),
+                        tz_rows=[characteristic_display(row) for row in component.requirements.get('characteristics', [])],
+                        production_route=routes.get(component.source_item_id))
                 item['components_detail'].append(child)
         group_name = good.provenance['card_edit'].get('group', '')
         if group_name and (not source_group or group_name != source_group['name']):
@@ -872,13 +875,13 @@ def _merge_automatic_route_price(subject, automatic, quantity):
 def _restore_source_group_bindings(tender, lines):
     """Recover document-backed set membership, never guess or redistribute prices."""
     for line in lines:
-        if not line.commercial_item_id or line.component_id:
+        if not line.commercial_item_id or line.component_id or line.group_key:
             continue
         sources = list(line.commercial_item.source_items.all())
         if len(sources) != 1:
             continue
         group = _source_group_context(tender, sources[0])
-        if not group or line.group_key:
+        if not group:
             continue
         edit = (line.commercial_item.provenance or {}).get('card_edit') or {}
         if edit.get('group') not in (None, '', group['name']) or line.nmck_unit != 0:
@@ -908,7 +911,7 @@ def _update_existing_route_cost(user, tender, good, subject, update, *, allow_ma
         return None
     if estimate.status == TenderEstimate.Status.FINALIZED:
         raise ValueError('Расчёт зафиксирован. Изменение рабочего состава требует отдельного решения.')
-    lines = list(estimate.lines.select_for_update().all())
+    lines = list(estimate.lines.select_for_update(of=('self',)).select_related('commercial_item').prefetch_related('commercial_item__source_items'))
     simple = subject == good
     matches = [line for line in lines if (
         line.commercial_item_id == good.pk and not line.component_id if simple
@@ -953,13 +956,7 @@ def _update_existing_route_cost(user, tender, good, subject, update, *, allow_ma
     # Reload the changed line to use the same stored decimal precision as the
     # full writer. The shared calculator handles exact batch costs and groups.
     line.refresh_from_db()
-    inputs = [{'id': row.pk, 'commercial_item_id': row.commercial_item_id,
-               'component_id': row.component_id, 'name': row.name,
-               'quantity': row.quantity, 'nmck_unit': row.nmck_unit,
-               'group_key': row.group_key, 'group_name': row.group_name,
-               'requirements': row.requirements,
-               **{field + '_unit': getattr(row, field + '_unit') for field in COST_FIELDS}}
-              for row in lines]
+    inputs = _route_save_inputs(lines)
     calculated, summary = calculate_tender(inputs, estimate.reduction_percent,
                                  estimate.russia_delivery, estimate.vat_rate_snapshot)
     previous = estimate.summary_snapshot or {}
@@ -980,8 +977,22 @@ def _update_existing_route_cost(user, tender, good, subject, update, *, allow_ma
     # Keep the original conditions fingerprint: a price edit cannot certify
     # changed requirements or conditions.
     estimate.save(update_fields=['summary_snapshot', 'updated_at'])
+    return _route_save_payload(user, tender, estimate, line, inputs, calculated, summary)
+
+
+def _route_save_inputs(lines):
+    return [{'id': row.pk, 'commercial_item_id': row.commercial_item_id,
+             'component_id': row.component_id, 'name': row.name,
+             'quantity': row.quantity, 'nmck_unit': row.nmck_unit,
+             'group_key': row.group_key, 'group_name': row.group_name,
+             'requirements': row.requirements,
+             **{field + '_unit': getattr(row, field + '_unit') for field in COST_FIELDS}}
+            for row in lines]
+
+
+def _route_save_payload(user, tender, estimate, line, inputs, calculated, summary):
     from .estimate_actions import economy_revision
-    from .product_financials import compact_financial_preview
+    from .product_financials import compact_financial_preview, route_save_financial_preview
     from .input_freshness import estimate_input_status
     def decimal_text(value):
         return None if value is None else str(value)
@@ -991,11 +1002,17 @@ def _update_existing_route_cost(user, tender, good, subject, update, *, allow_ma
         display_calculated, display_summary = calculate_tender(
             inputs, estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot,
             offer_total=actual_sale_price(tender))
-    compact = compact_financial_preview(
-        user, tender, estimate, inputs, display_calculated, display_summary,
-        estimate_input_status(estimate)['financial_state'], tender.max_price,
-        estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot,
-    )
+    freshness = estimate_input_status(estimate, financial_only=True)['financial_state']
+    # Grouped and stale displays need the shared exact presenter. Do not first
+    # render a discarded compact economy or ask the browser for a second GET.
+    keys = [(row.get('component_id'), (row.get('requirements') or {}).get('source_item_id') or row.get('commercial_item_id')) for row in inputs]
+    if freshness in ('stale', 'unknown') or not inputs or any(row.get('group_key') for row in inputs) or len(set(keys)) != len(keys) or any(not any(key) for key in keys):
+        compact = route_save_financial_preview(user, tender, estimate, inputs, display_calculated, display_summary, freshness)
+    else:
+        compact = compact_financial_preview(user, tender, estimate, inputs, display_calculated, display_summary,
+            freshness, tender.max_price, estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot)
+        if compact['full_refresh_required']:
+            compact = route_save_financial_preview(user, tender, estimate, inputs, display_calculated, display_summary, freshness)
     production = (line.requirements.get('production') or {})
     route_steps = production.get('route', {}).get('processes') or []
     route_totals = {}
@@ -1025,8 +1042,9 @@ def _update_existing_route_cost(user, tender, good, subject, update, *, allow_ma
         'summary': summary_payload,
         'product': product_payload,
         'lines': compact['lines'],
+        'total': compact['total'],
         'display': compact['economy'],
-        'full_refresh_required': compact['full_refresh_required'] or line.group_key,
+        'full_refresh_required': False,
         'estimate_id': estimate.pk,
         'revision': economy_revision(estimate),
     }
@@ -1102,25 +1120,18 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
         return fast
     if tender.estimates.exists():
         raise ValueError('Не удалось обновить цену этапа без пересоздания расчёта. Данные не изменены.')
-    save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
-    estimate = tender.estimates.order_by('-updated_at', '-pk').first()
-    if estimate is None:
-        return None
-    line = estimate.lines.filter(commercial_item_id=good.pk).first()
-    if line is None and subject != good:
-        line = estimate.lines.filter(component_id=subject.pk).first()
+    editor = save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
+    estimate = tender.estimates.order_by('-updated_at', '-pk').get()
+    lines = list(estimate.lines.all())
+    line = next((row for row in lines if (row.commercial_item_id == good.pk and not row.component_id
+                 if subject == good else row.component_id == subject.pk)), None)
     if line is None:
-        line = estimate.lines.first()
-    from django.core.serializers.json import DjangoJSONEncoder
-    summary = deepcopy(estimate.summary_snapshot or {})
-    serialized = json.loads(json.dumps(summary, cls=DjangoJSONEncoder))
-    from .estimate_actions import economy_revision
-    return {
-        'summary': serialized,
-        'line': None,
-        'estimate_id': estimate.pk,
-        'revision': economy_revision(estimate),
-    }
+        raise ValueError('Не удалось связать сохранённую цену с товаром.')
+    inputs = _route_save_inputs(lines)
+    calculated, summary = calculate_tender(inputs, estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot)
+    payload = _route_save_payload(user, tender, estimate, line, inputs, calculated, summary)
+    payload['editor'] = {key: editor[key] for key in ('items', 'revision')}
+    return payload
 
 
 @transaction.atomic

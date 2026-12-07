@@ -138,7 +138,7 @@ def compact_financial_preview(user, tender, estimate, lines, calculated, summary
     }
 
 
-def present_product_financials(items, groups, workspace, estimate, notification_total=None, *, default_reduction=None, actual_price=None):
+def present_product_financials(items, groups, workspace, estimate, notification_total=None, *, default_reduction=None, actual_price=None, calculated_result=None):
     """Annotate existing display objects only; never create or save calculation data."""
     reduction = estimate.reduction_percent if workspace is not None and estimate is not None else default_reduction
     if actual_price is not None:
@@ -165,7 +165,7 @@ def present_product_financials(items, groups, workspace, estimate, notification_
         for key in ('quantity', 'nmck_unit', *COST_FIELDS):
             line[key] = Decimal(str(saved[key]))
         lines.append(line)
-    calculated, summary = calculate_tender(lines, estimate.reduction_percent,
+    calculated, summary = calculated_result if calculated_result is not None else calculate_tender(lines, estimate.reduction_percent,
         estimate.russia_delivery, estimate.vat_rate_snapshot, offer_total=actual_price)
     by_source, by_commercial, by_component, by_group = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     for line, values in zip(lines, calculated):
@@ -303,3 +303,71 @@ def present_product_financials(items, groups, workspace, estimate, notification_
             if complete:
                 finance['economy_amounts'] = {key: summary[key] for key in ('vat', 'all_expenses', 'net_profit', 'roi')}
     return _finish(finance, None)
+
+
+def route_save_financial_preview(user, tender, estimate, lines, calculated, summary, freshness):
+    """One response even for sets, legacy freshness and the first saved price.
+
+    Reuse the card's financial presenter; project only fields it needs, not
+    documents, routes, proposal comparisons, analytics or whole-card markup.
+    """
+    from django.db.models import Q
+    from tender_selection.notification import parse_notification
+    from .calculation_v2_pipeline import active_calculation_items
+    from .document_enrichment import notification_origin, notification_quote_source
+    from .models import TenderCommercialItem
+    from .product_editing import apply_working_products
+    from .tender_economy import tender_economy, economy_results_html
+    from .services import actual_sale_price
+
+    card = parse_notification(tender.notification_raw or {})
+    notice = card.get('items', [])
+    notification_total = (card.get('money') or {}).get('max_price')
+    if notification_total is None:
+        notification_total = tender.max_price
+    sources = active_calculation_items(tender)
+    commercial = list(tender.v2_commercial_items.filter(status='active').filter(
+        Q(provenance__draft=False) | Q(provenance__draft__isnull=True)).prefetch_related('source_items').order_by('pk'))
+    def original(source):
+        origin = notification_origin(source, same_item=True) if source else None
+        index = (origin.metadata or {}).get('notification_index') if origin else None
+        return notice[index] if type(index) is int and 0 <= index < len(notice) else {}
+    items = []
+    if commercial and not any(source.source_type == 'document_extraction' for source in sources):
+        for good in commercial:
+            linked = list(good.source_items.all())
+            source = linked[0] if len(linked) == 1 else None
+            raw = original(source)
+            quote = source and good.structure == TenderCommercialItem.Structure.SIMPLE and notification_quote_source(source) and good.quantity == source.quantity and str(good.unit or source.unit).strip().rstrip('.') == str(source.unit).strip().rstrip('.')
+            items.append({'source_id': source.pk if source else None, 'commercial_id': good.pk,
+                          'quantity': good.quantity, 'price': raw.get('price') if quote else None,
+                          'sum': raw.get('sum') if quote else None})
+    else:
+        for source in sources:
+            raw = original(source)
+            origin = notification_origin(source)
+            index = (origin.metadata or {}).get('notification_index') if origin else None
+            quote = notification_quote_source(source)
+            items.append({'source_id': source.pk, 'quantity': source.quantity if source.quantity is not None else raw.get('quantity'),
+                          'price': raw.get('price') if quote else None, 'sum': raw.get('sum') if quote else None,
+                          'group_key': origin.pk if origin and source.metadata.get('relationship') == 'component' else None,
+                          'original_item': notice[index] if type(index) is int and 0 <= index < len(notice) else {}})
+    if not items:
+        items = [dict(item) for item in notice]
+    items = apply_working_products(tender, items, {}, finance_only=True)
+    groups = {}
+    for item in items:
+        key = item.get('group_key')
+        if key:
+            groups.setdefault(key, {'key': key, 'original': item.get('original_item', {}), 'items': []})['items'].append(item)
+    totals = present_product_financials(items, list(groups.values()),
+        {'lines': lines, 'input_status': {'state': freshness, 'financial_state': freshness}},
+        estimate, notification_total, actual_price=actual_sale_price(tender), calculated_result=(calculated, summary))
+    economy = tender_economy(user, tender, estimate, totals, notification_total,
+                             estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot)
+    economy['results_html'] = economy_results_html(economy)
+    rows = [{'finance_key': item['finance_key'], 'finance': item['finance']}
+            for item in [*items, *groups.values(), *(child for item in items for child in item.get('components_detail', []))]
+            if item.get('finance_key') and item.get('finance')]
+    return {'lines': rows, 'total': totals or _finish(_original({'sum': notification_total}), None),
+            'full_refresh_required': False, 'economy': economy}

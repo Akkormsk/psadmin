@@ -368,3 +368,17 @@ class MarketChartsSmokeTests(SimpleTestCase):
         self.assertIn("select.dataset.customized='true'", script)
         self.assertIn('grid-template-columns:22px minmax(0,1fr) 30px', css)
         self.assertIn('flex:1 1 0;min-width:0;width:100%', css)
+
+
+    def test_route_saves_do_not_fetch_another_card_and_background_protects_drafts(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / 'static/tender_selection/product-editing.js').read_text()
+        economy = (root / 'static/tender_selection/economy.js').read_text()
+        base = (root / 'templates/base.html').read_text()
+        self.assertNotIn('tsRefreshProductSnapshot(', script.split('async function tsPostManualPrice', 1)[1])
+        handler = economy.split("document.addEventListener('ps-manual-price-saved'", 1)[1].split('function schedule', 1)[0]
+        self.assertNotIn('tsRefreshProductSnapshot', handler)
+        self.assertIn('applyFinances(economy.lines', handler)
+        self.assertIn('mutation !== routeMutation || hasLocalEdits(target)', base)
+        self.assertIn('[data-manual-step-price]:not([hidden])', base)
+        self.assertIn('[data-route-structure-editor]:not([hidden])', base)

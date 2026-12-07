@@ -1920,7 +1920,7 @@ def save_products_action(request, pk):
 def save_route_structure_action(request, pk):
     import json
     from django.template.loader import render_to_string
-    from tenders.product_editing import save_route_structure
+    from tenders.product_editing import save_route_structure, product_editor
     try:
         data = json.loads(request.body)
         result = save_route_structure(request.user, pk, int(data['source_id']), int(data['plan_id']),
@@ -1930,14 +1930,20 @@ def save_route_structure_action(request, pk):
     route = result['route']
     html = render_to_string('tender_selection/_product_route_section.html',
                             {'route': route, 'tender': {'pk': pk}}, request=request)
-    return JsonResponse({'saved': True, 'html': html, 'economy': result['economy']})
+    editor = None
+    if result['changed']:
+        try:
+            editor = product_editor(Tender.objects.get(pk=pk), include_units=False)
+        except ValueError:
+            pass  # Existing unrelated ambiguous lines do not undo a saved route.
+    return JsonResponse({'saved': True, 'html': html, 'economy': result['economy'], 'editor': editor})
 
 
 @superuser_required
 @require_POST
 def save_manual_step_action(request, pk):
     import json
-    from tenders.product_editing import save_manual_step
+    from tenders.product_editing import save_manual_step, product_editor
     try:
         data = json.loads(request.body)
         editor = save_manual_step(request.user, pk, int(data['source_id']), int(data['plan_id']),
@@ -1946,7 +1952,13 @@ def save_manual_step_action(request, pk):
     except (ValueError, TypeError, KeyError) as exc:
         return JsonResponse({'error': str(exc)}, status=400)
     if isinstance(editor, dict) and 'summary' in editor:
-        return JsonResponse({'saved': True, 'economy': editor})
+        state = editor.pop('editor', None)
+        if state is None:
+            try:
+                state = product_editor(Tender.objects.get(pk=pk), include_units=False)
+            except ValueError:
+                pass
+        return JsonResponse({'saved': True, 'economy': editor, 'editor': state})
     return JsonResponse({'saved': True, 'economy': None, 'editor': editor})
 
 

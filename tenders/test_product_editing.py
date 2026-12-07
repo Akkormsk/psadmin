@@ -396,6 +396,10 @@ class ProductEditingTests(TestCase):
         self.assertTrue(response.json()['saved'])
         self.assertIsNotNone(response.json()['economy'])
         self.assertIn('summary', response.json()['economy'])
+        self.assertFalse(response.json()['economy']['full_refresh_required'])
+        self.assertEqual(response.json()['economy']['product']['route_steps'][0]['total'], '100.10')
+        self.assertEqual(Decimal(response.json()['economy']['total']['purchase_total']), Decimal('100.10'))
+        self.assertIn('revision', response.json()['editor'])
         estimate = self.tender.estimates.get()
         self.assertEqual(estimate.lines.get().material_unit, Decimal('1'))
         self.assertEqual(estimate.lines.get().requirements['production']['totals']['cost_total'], '100.10')
@@ -580,6 +584,10 @@ class ProductEditingTests(TestCase):
             }, content_type='application/json', secure=True)
             self.assertEqual(response.status_code, 200, response.content)
             self.assertTrue(response.json()['saved'])
+            self.assertFalse(response.json()['economy']['full_refresh_required'])
+            self.assertTrue(any(row['finance_key'].startswith('group-') for row in response.json()['economy']['lines']))
+        economy = response.json()['economy']
+        self.assertEqual(Decimal(economy['total']['purchase_total']), Decimal('791950'))
 
         estimate.refresh_from_db()
         self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), line_ids)
@@ -689,6 +697,8 @@ class ProductEditingTests(TestCase):
         response = self.client.post(url, payload, content_type='application/json', secure=True)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertIn('Изделие под ключ', response.json()['html'])
+        self.assertFalse(response.json()['economy']['full_refresh_required'])
+        self.assertEqual(Decimal(response.json()['economy']['total']['purchase_total']), Decimal('1000'))
         self.assertIn('data-route-edit', response.json()['html'])
         new = source_route_snapshots(self.tender)[self.source.pk]
         self.assertEqual(new['steps'][0]['id'], a['id'])

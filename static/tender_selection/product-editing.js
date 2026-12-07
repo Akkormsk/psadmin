@@ -88,6 +88,29 @@ function tsUpdateManualPricePreview(form){
   form.querySelector('[data-manual-preview]').textContent=value===null||!quantity?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(mode==='unit'?value*quantity:value/quantity)+'\u00a0₽';
   form.querySelectorAll('[data-manual-price-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.manualPriceMode===mode)));
 }
+// Serialize price/route mutations, not typing or opening another stage.
+let tsRouteSaveBusy=false;
+function tsBeginRouteSave(){
+  if(tsRouteSaveBusy)return 'Предыдущая цена ещё сохраняется.';
+  if(document.querySelector('[data-economy-actions]:not([hidden]),[data-products-editing]'))return 'Сначала сохраните или отмените изменения экономики или товаров.';
+  tsRouteSaveBusy=true;
+  document.querySelector('#ts-panel-products')?.setAttribute('data-route-saving','');
+  return '';
+}
+function tsEndRouteSave(){
+  tsRouteSaveBusy=false;
+  document.querySelector('#ts-panel-products')?.removeAttribute('data-route-saving');
+}
+function tsApplyRouteSave(result){
+  const script=document.querySelector('#ts-product-editor-data');
+  if(script&&result.editor){
+    const previous=JSON.parse(script.textContent);
+    script.textContent=JSON.stringify({...previous,...result.editor});
+  }
+  // Discard a background fragment requested before this confirmed mutation.
+  document.dispatchEvent(new CustomEvent('ps-route-save-committed'));
+  if(result.economy)document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:result.economy}));
+}
 async function tsPostManualPrice(control,data){
   const form=control.querySelector('[data-manual-step-price]'),error=form.querySelector('[data-manual-price-error]');
   const response=await fetch(form.getAttribute('action'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':data.csrfmiddlewaretoken},body:JSON.stringify(data)});
@@ -110,7 +133,7 @@ async function tsPostManualPrice(control,data){
   form.hidden=true;
   actions.hidden=false;
   const economy=result.economy;
-  if(economy?.product&&!economy.full_refresh_required){
+  if(economy?.product){
     for(const step of economy.product.route_steps||[]){
       const price=document.querySelector(`[data-route-step-price="${CSS.escape(step.id)}"]`);
       if(!price)continue;
@@ -121,10 +144,9 @@ async function tsPostManualPrice(control,data){
       if(total)total.textContent=step.total===null?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(step.total))+' ₽';
       if(unit)unit.textContent=step.unit===null?'':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(step.unit))+' ₽ / ед.';
     }
-    document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:economy}));
-  }else{
-    await tsRefreshProductSnapshot({editorData:result.editor,sourceId:data.source_id,stepId:data.step_id});
   }
+  if(data.action==='automatic'){form.elements.amount.value='';form.elements.mode.value='unit';}
+  tsApplyRouteSave(result);
 }
 document.addEventListener('click',async event=>{
   const control=event.target.closest('[data-manual-step-control]');if(!control)return;
@@ -133,16 +155,21 @@ document.addEventListener('click',async event=>{
   if(event.target.closest('[data-cancel-manual-price]')){form.hidden=true;actions.hidden=false;form.querySelector('[data-manual-price-error]').textContent='';return}
   const mode=event.target.closest('[data-manual-price-mode]');if(mode){form.elements.mode.value=mode.dataset.manualPriceMode;tsUpdateManualPricePreview(form);return}
   const automatic=event.target.closest('[data-return-automatic]');if(!automatic)return;
+  const blocked=tsBeginRouteSave();
+  if(blocked){actions.hidden=true;form.hidden=false;form.querySelector('[data-manual-price-error]').textContent=blocked;return;}
   const data=Object.fromEntries(new FormData(form));data.action='automatic';automatic.disabled=true;
-  try{await tsPostManualPrice(control,data)}catch(error){actions.hidden=true;form.hidden=false;form.querySelector('[data-manual-price-error]').textContent=error.message;automatic.disabled=false}
+  try{await tsPostManualPrice(control,data)}catch(error){actions.hidden=true;form.hidden=false;form.querySelector('[data-manual-price-error]').textContent=error.message;}
+  finally{automatic.disabled=false;tsEndRouteSave();}
 });
 document.addEventListener('input',event=>{const form=event.target.closest('[data-manual-step-price]');if(form)tsUpdateManualPricePreview(form)});
 document.addEventListener('submit',async event=>{
   const form=event.target.closest('[data-manual-step-price]');if(!form)return;event.preventDefault();
   const control=form.closest('[data-manual-step-control]'),button=form.querySelector('[type="submit"]'),error=form.querySelector('[data-manual-price-error]');
   if(tsManualPriceNumber(form)===null){error.textContent='Введите сумму не меньше нуля.';form.elements.amount.focus();return}
+  const blocked=tsBeginRouteSave();if(blocked){error.textContent=blocked;return;}
   const data=Object.fromEntries(new FormData(form));button.disabled=true;error.textContent='';
-  try{await tsPostManualPrice(control,data)}catch(problem){error.textContent=problem.message;button.disabled=false}
+  try{await tsPostManualPrice(control,data)}catch(problem){error.textContent=problem.message;}
+  finally{button.disabled=false;tsEndRouteSave();}
 });
 
 
@@ -194,7 +221,7 @@ document.addEventListener('submit',async event=>{
     const slot=form.closest('[data-product-calculation]'),error=form.querySelector('[data-route-edit-error]');
     const rows=[...form.querySelectorAll('[data-route-draft-row]')];
     if(!rows.length){error.textContent='Добавьте хотя бы один этап.';return;}
-    if(document.querySelector('[data-economy-actions]:not([hidden])')){error.textContent='Сначала сохраните или отмените изменения экономики.';return;}
+    const blocked=tsBeginRouteSave();if(blocked){error.textContent=blocked;return;}
     const payload={source_id:Number(slot.dataset.sourceId),plan_id:Number(slot.dataset.routePlanId),
       revision:[...form.querySelectorAll('[data-route-original]')].map(node=>Number(node.dataset.stepId)),
       steps:rows.map(node=>({id:node.dataset.stepId?Number(node.dataset.stepId):null,process_id:Number(node.querySelector('select').value)}))};
@@ -205,11 +232,8 @@ document.addEventListener('submit',async event=>{
       const holder=document.createElement('div');holder.innerHTML=result.html;
       const fresh=holder.querySelector('[data-product-calculation]');if(!fresh)throw Error('Маршрут сохранён. Обновите карточку.');
       slot.replaceWith(fresh);
-      if(result.economy){
-        if(result.economy.full_refresh_required)await tsRefreshProductSnapshot({sourceId:payload.source_id});
-        else document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:result.economy}));
-      }
+      tsApplyRouteSave(result);
     }catch(problem){if(error.isConnected)error.textContent=problem.message;else window.alert(problem.message);}
-    finally{delete form.dataset.saving;form.querySelectorAll('button,select').forEach(node=>node.disabled=false);renumber(form);}
+    finally{delete form.dataset.saving;form.querySelectorAll('button,select').forEach(node=>node.disabled=false);renumber(form);tsEndRouteSave();}
   });
 })();

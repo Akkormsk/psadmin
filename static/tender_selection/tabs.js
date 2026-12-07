@@ -74,7 +74,7 @@
       if(close)close.hidden=!complete;if(note)note.hidden=!!complete;
     }
     document.addEventListener('ps-manual-price-saved', function(event) {
-      if (!event.detail?.full_refresh_required) updateResultEconomy(event.detail?.display);
+      updateResultEconomy(event.detail?.display);
     });
     document.addEventListener('ps-card-snapshot', function(event) {
       var data=event.detail?.document?.querySelector('#ts-result-finance-data');

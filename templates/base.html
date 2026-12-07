@@ -472,11 +472,18 @@
             }
           }, 1000);
           const fragments = new Set(), fragmentAttempts = new Map();
+          let routeMutation = 0;
+          document.addEventListener('ps-route-save-committed', () => { routeMutation += 1; });
+          function hasLocalEdits(target) {
+            return !!(target?.closest('[data-products-editing],[data-route-saving]') ||
+              target?.querySelector('[data-route-structure-editor]:not([hidden]),[data-manual-step-price]:not([hidden]),[data-product-rename-form]:not([hidden]),[data-economy-actions]:not([hidden]),[data-product-inspector] [data-route-steps] details[open]'));
+          }
           async function refreshAnalysisResult(data) {
             const target = document.querySelector('[data-analysis-result="' + data.tender_id + '"]');
-            if (target?.closest('[data-products-editing]')) return;
+            if (hasLocalEdits(target)) return;
             if (!target || target.dataset.analysisRevision === data.revision || fragments.has(data.tender_id)) return;
             fragments.add(data.tender_id);
+            const mutation = routeMutation;
             try {
               const url = new URL(data.result_url, location.origin);
               if (embedded) url.searchParams.set('workspace', '1');
@@ -488,9 +495,9 @@
               const edits = [...target.querySelectorAll('input:not([type="hidden"]),textarea,select')].filter(node => node.name && node.form).map(node => ({action: node.form.getAttribute('action'), name: node.name, value: node.value, checked: node.checked}));
               const active = document.activeElement;
               const focus = active && target.contains(active) ? {name: active.name, action: active.form?.getAttribute('action')} : null;
-              const detailKey = node => (node.closest('tr')?.querySelector('[data-route-source]')?.dataset.routeSource || node.closest('tr')?.querySelector('strong')?.textContent || '') + ':' + node.className + ':' + node.querySelector('summary')?.textContent.trim();
+              const detailKey = node => node.dataset.stepId ? 'route-step:' + node.dataset.stepId : (node.closest('tr')?.querySelector('[data-route-source]')?.dataset.routeSource || node.closest('tr')?.querySelector('strong')?.textContent || '') + ':' + node.className + ':' + node.querySelector('summary')?.textContent.trim();
               const openDetails = new Map([...target.querySelectorAll('details')].map(node => [detailKey(node), node.open]));
-              if (target.closest('[data-products-editing]')) return;
+              if (!target.isConnected || mutation !== routeMutation || hasLocalEdits(target)) return;
               target.replaceWith(replacement);
               replacement.querySelectorAll('details').forEach(node => { if (openDetails.has(detailKey(node))) node.open = openDetails.get(detailKey(node)); });
               for (const key of ['notification', 'links', 'documents', 'risk', 'risk-summary', 'tab-badge-general', 'tab-badge-products', 'tab-badge-documents', 'tab-badge-analysis', 'tab-badge-results']) {
