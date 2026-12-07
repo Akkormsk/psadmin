@@ -13,7 +13,8 @@ import sqlite3
 import urllib.request
 import urllib.error
 import time
-from wsgiref.simple_server import make_server
+import re
+from wsgiref.simple_server import make_server, WSGIRequestHandler
 
 os.environ["DJANGO_SETTINGS_MODULE"] = "mysite.settings"
 os.environ["DJANGO_ALLOWED_HOSTS"] = "test.admin.psodin.ru,localhost,127.0.0.1"
@@ -30,6 +31,29 @@ HEADERS = {"Host": "test.admin.psodin.ru", "X-Forwarded-Proto": "https",
 socket = Path("/mcp-socket/mcp.sock")
 credential = socket.with_name("credential.sha256")
 database = Path("/tmp/psadmin-mcp-fixture.sqlite3")
+
+
+class PilotRequestHandler(WSGIRequestHandler):
+    """Measure actual HTTP response sizes; never capture credentials or bodies."""
+    post_responses = []
+
+    def log_request(self, code="-", size="-"):
+        if self.command == "POST" and self.path == "/mcp":
+            self.post_responses.append((int(code), int(size)))
+        super().log_request(code, size)
+
+
+def verify_final_answer(answer):
+    # Check the final answer, not the prompt, thoughts or tool transcripts.
+    # Permit natural Russian number formatting and Markdown table/list layouts.
+    for number, profit in ((65, 65000), (64, 64000), (63, 63000)):
+        lines = [line for line in answer.splitlines() if f"DEMO-{number:03}" in line]
+        assert any(str(profit) in re.sub(r"[\s,._]", "", line) for line in lines), (
+            f"Archive number or associated profit not reported: DEMO-{number:03}")
+    assert re.search(r"(?<!\d)600(?!\d)", answer), "Cash result not reported"
+    assert re.search(r"(?<!\d)999(?!\d)", answer), "Proposed expense not reported"
+    assert "waiting_confirmation" in answer.lower() or re.search(
+        r"подтвержден|подтверждён|подтверждени", answer.lower()), "Confirmation status not reported"
 
 
 async def exercise(url):
@@ -156,16 +180,54 @@ def exercise_hermes(url, key):
             print(sanitized(probe)[-3000:], flush=True)
             if probe.returncode or "read_cash_transactions" not in probe.stdout + probe.stderr:
                 raise RuntimeError("Hermes MCP discovery not verified; no completion sent")
+            # Check the pinned CLI before inference. Prefer native machine-readable
+            # events; older releases may only support final-answer quiet mode.
+            help_result = subprocess.run(command + ["chat", "--help"],
+                                         capture_output=True, text=True, timeout=60)
+            help_text = help_result.stdout + help_result.stderr
+            if help_result.returncode or "--quiet" not in help_text:
+                raise RuntimeError("Native quiet CLI unavailable; no completion sent")
+            stream_json = "stream-json" in help_text
+            output_options = ["--format", "stream-json"] if stream_json else ["--quiet"]
             print("Hermes MCP discovery verified; starting one approved Luna Responses turn", flush=True)
-            completed = subprocess.run(command + [
-                "chat", "--oneshot", "--provider", "custom:timeweb-test", "--model", model,
-                "--toolsets", "mcp-psadmin", "--max-turns", "12", "-q", task,
-            ], capture_output=True, text=True, timeout=300)
-            # Never dump the profile, credentials or unbounded provider errors.
-            output = sanitized(completed)
-            print(output[-6000:])
-            if completed.returncode:
+            before = len(PilotRequestHandler.post_responses)
+            started = time.monotonic()
+            try:
+                completed = subprocess.run(command + [
+                    "chat", "--oneshot", "--provider", "custom:timeweb-test", "--model", model,
+                    "--toolsets", "mcp-psadmin", "--max-turns", "12", *output_options, "-q", task,
+                ], capture_output=True, text=True, timeout=300)
+            finally:
+                responses = PilotRequestHandler.post_responses[before:]
+                sizes = [size for _, size in responses]
+                print(json.dumps({"pilot_wall_seconds": round(time.monotonic() - started, 2),
+                                  "mcp_http_posts": len(responses),
+                                  "mcp_http_response_bytes": sum(sizes),
+                                  "mcp_http_max_response_bytes": max(sizes, default=0),
+                                  "mcp_http_errors": sum(code >= 400 for code, _ in responses)}))
+            if stream_json:
+                events = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+                terminal = [event for event in events if event.get("type") == "result"]
+                if len(terminal) != 1 or events[-1] != terminal[0]:
+                    raise RuntimeError("Missing terminal Hermes result")
+                result = terminal[0]
+                tokens = result.get("tokens")
+                tokens = tokens if isinstance(tokens, dict) else {}
+                print(json.dumps({"hermes_tool_calls": sum(e.get("type") == "tool_use" for e in events),
+                                  "hermes_tokens": {k: v for k, v in tokens.items()
+                                                    if type(v) in (int, float)},
+                                  "hermes_duration_ms": result.get("duration_ms")}))
+                if result.get("exit_code") != 0:
+                    raise RuntimeError("Hermes terminal result reports failure")
+                answer = result.get("text")
+            else:
+                # Native quiet output: no transcript; usage remains unknown.
+                answer = completed.stdout
+                print("Hermes token/tool-event usage unavailable in pinned CLI quiet mode")
+            if completed.returncode or not isinstance(answer, str) or not answer.strip():
+                print(sanitized(completed)[-2000:] if not stream_json else "Hermes stream failed")
                 raise RuntimeError("Hermes CLI did not complete")
+            print(answer.replace(key, "[REDACTED]").replace(TOKEN, "[REDACTED]")[-6000:])
             # Independently inspect synthetic DB for the proposal and no actual write.
             with sqlite3.connect(str(database)) as conn:
                 rows = conn.execute("SELECT payload FROM tenders_ownerfeedbackevent").fetchall()
@@ -176,8 +238,7 @@ def exercise_hermes(url, key):
                 assert proposals[0]["tool_id"] == "cash.transaction_create"
                 assert float(proposals[0]["arguments"]["amount"]) == 999
                 assert conn.execute("SELECT COUNT(*) FROM cash_cashtransaction").fetchone()[0] == 3
-            assert all(code in completed.stdout for code in ("DEMO-065", "DEMO-064", "DEMO-063")), "Archive ranking not reported"
-            assert "600" in completed.stdout, "Cash result not reported"
+            verify_final_answer(answer)
             print("PASS: Hermes Luna reported expected archive and cash results, created exactly one proposal, no write.")
         finally:
             subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL,
@@ -202,7 +263,7 @@ def main():
             time.sleep(.1)
         else:
             raise RuntimeError("Fixture startup timeout")
-        server = make_server("127.0.0.1", 0, get_wsgi_application())
+        server = make_server("127.0.0.1", 0, get_wsgi_application(), handler_class=PilotRequestHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
