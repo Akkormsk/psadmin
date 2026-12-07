@@ -1,129 +1,42 @@
-name: Hermes offline VDS resource probe
-# 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
+name: Inspect installed Hermes performance capabilities
 on:
   push:
     branches: [feature/hermes-implementation]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
-  workflow_dispatch:
-    inputs:
-      offline_probe:
-        description: 'Explicit approval for another disposable Hermes resource probe'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  probe:
-    if: github.ref == 'refs/heads/feature/hermes-implementation'
+  inspect:
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate offline probe
-        run: bash -n scripts/hermes_m0_probe.sh
-      - name: Configure verified SSH
+      - name: Inspect pinned upstream source only (no private profile or session data)
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-      - name: Verify sites before probe
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        run: |
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
-          done
-      - name: Disposable Hermes health and memory only
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
-          RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
-          DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
-          CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
-        run: |
-          set -euo pipefail
-          for value in "$MEMORY" "$RESERVE" "$DISK"; do [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]]; done
-          [[ "$CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]]
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
-      - name: Encrypted read-only dialogue performance diagnostic
-        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Inspect owner dialogue with verified encryption'
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-        run: |
-          set -euo pipefail
-          umask 077
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURHekNDQWdPZ0F3SUJBZ0lVVU10SS9pMEJvcGZOVTFNRXBGWEEydXRWcWRJd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0hURWJNQmtHQTFVRUF3d1NVRk5CUkUxSlRpMUVhV0ZuYm05emRHbGpNQjRYRFRJMk1USXdOekUxTkRrMQpNMW9YRFRJMk1USXdPREUxTkRrMU0xb3dIVEViTUJrR0ExVUVBd3dTVUZOQlJFMUpUaTFFYVdGbmJtOXpkR2xqCk1JSUJJakFOQmdrcWhraUc5dzBCQVFFRkFBT0NBUThBTUlJQkNnS0NBUUVBaE1lY3QrVldUMkF5b2tGMzhESS8KZytoUDcvaUwrdG9sYUduVWllYTl3ZDJmNjRlcVJodDNCQU1URXk3dmVXUlZrVFFHdi9kcldWMTZWRnh1bFhuVAo1M2tjRDFXMTJEbC8ySEowdGoxVm1aZS9tamV6TWZoMzEzb3NhNE5LV2FNejRaTEZLRkdXZFo3cDRPWjJ6MVNOCjZFUUJCVnJxQjN6TEFIa1BtVUQzdW9jcEsvM0xUUDVIQTAzMWZKYnJYeGRUMiszWlhGdUVnVW9oNFNIR2ZzZkMKdVYvclUwcmhiZGNkK3dYMExobEpVc1hQTzJVaFJISFg0ekVCRUkzMTBSWEhoMkhTaFd3SkFwT2F0VTJuUEdOVgovd1RKUkF0ODJlQjFYUzZjbjUyaGRVZU8yTHVwN2RLRmxzUkRnN1g1dm0ySlRpS0hPMERLTTJxRFN0ZEFDZ1E1Ckt3SURBUUFCbzFNd1VUQWRCZ05WSFE0RUZnUVU2eTVoWUZ5eDFUWk03Y3JtTHA5S3NVZUVSREV3SHdZRFZSMGoKQkJnd0ZvQVU2eTVoWUZ5eDFUWk03Y3JtTHA5S3NVZUVSREV3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFOQmdrcQpoa2lHOXcwQkFRc0ZBQU9DQVFFQUhWOTdDK3YrUytjMGV5RUdEc1VkMCs0V1AwZXdaTGZJSzNNM05Tc2dNOEZuCnhXSWl4Ky9WVGcrZzBkRy9TN3ZNWkRvWlB6VWxFMGdQZDhpYXgyNVcwQy9NcFBLUm02SUdhMnN6Mmd5S2t5R1MKSXEwM1RsbThUUlMxQUlnVnZpK2FWUnRVd1kreFZBWUQ1b0hsOC9LNjRjN2F1Z2RsMlBsS1R2QjNVUFlieXpjcQoraGt2QTdtSTJ5VWo2R2QxQmNNWGluNmcrREJnejNTQnlKSzlOMmRmUkh0Y1NYejFYQi9seW1ob1RqWERrZFptCmdQK3V0ekxPQUdxOVBxWlV4MmdXUXYrTjRnelFqWjdybnZLVlN6MmhIWUN6MllRYTUwUjBRZDlNeDNQNEdGNFoKL3dSb1pFQnlvL3pSaWFaZW12QzlOVVFRbzhkV1A4VFpaUjIxU2htNjNRPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -d > "$work/cert.pem"
-          openssl x509 -in "$work/cert.pem" -noout -subject
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports" > "$work/dialogue.json" 2>"$work/error" <<'PY'
-          import os,json
-          from django.conf import settings
-          from django.contrib.auth.models import AnonymousUser
-          from django.core import signing
-          from django.test import RequestFactory
-          from tenders.assistant_ui import conversation_export, _EXPORT_SALT
-          assert os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1"
-          assert settings.DATABASES["default"]["HOST"]=="test-db"
-          from tenders.models import OwnerInteraction
-          item=OwnerInteraction.objects.get(pk=383,context__kind="assistant_conversation",context__owner_id=1)
-          token=signing.dumps({"conversation_id":383,"owner_id":1},salt=_EXPORT_SALT)
-          req=RequestFactory().get("/tenders/assistant/conversations/383/export/",{"token":token})
-          req.user=AnonymousUser()
-          result=conversation_export(req,383)
-          assert result.status_code==200
-          data=json.loads(result.content)
-          # Preserve all measured metrics, brief question/answer excerpts and journal stage counts.
-          from collections import Counter
-          out={"engine":item.engine_key,"usage":data.get("usage"),"messages":[{"role":m["role"],"kind":m["kind"],"text":m["text"][:300 if m["role"]=="user" else 180],"usage":m.get("data",{}).get("hermes_usage")} for m in data["messages"]],"debug_stages":dict(Counter(x.get("stage","") for x in data.get("debug_journal",[])))}
-          print("DIALOGUE_JSON="+json.dumps(out,ensure_ascii=False,separators=(",",":")))
+            "deploy@$SSH_HOST" 'docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python -' <<'PY'
+          import ast, pathlib, re
+          root=pathlib.Path("/opt/hermes")
+          candidates=["hermes_cli/config.py","hermes_cli/config_defaults.py","agent/context_compressor.py","agent/turn_context.py","agent/conversation_loop.py","tools/mcp_tool.py","tools/mcp_tools.py","tools/tool_search.py","gateway/platforms/api_server.py"]
+          patterns=re.compile(r'proactive_prune|threshold_tokens|tool_search|listing_max_tokens|threshold_pct|spillover|tool_output_max|structuredContent|structured_content|cache_read_tokens|cache_write_tokens|api_call_count|reasoning_effort|session_prompt_tokens|session_completion_tokens|context_compression|usage.*input_tokens|input_tokens.*usage|prompt_tokens.*usage|supports_parallel_tool_calls|prompt_cache|session_cached')
+          for name in candidates:
+              p=root/name
+              if not p.is_file(): continue
+              lines=p.read_text().splitlines()
+              print("SOURCE",name)
+              inds=[i for i,l in enumerate(lines) if patterns.search(l)]
+              for i in inds[:100]:
+                  print(str(i+1)+": "+lines[i].strip()[:240])
           PY
-          grep '^DIALOGUE_JSON=' "$work/dialogue.json" | sed 's/^DIALOGUE_JSON=//' | gzip -c | openssl cms -encrypt -binary -aes256 -outform DER "$work/cert.pem" > "$work/result.cms"
-          printf 'PRIVATE_DIAGNOSTIC='; base64 -w0 "$work/result.cms"; printf '\n'
-      - name: Read-only VDS status and cleanup verification
-        if: always()
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
-          free -m
-          df -h /home/deploy
-          docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
-          for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
-            docker inspect --format '{{.Name}} running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" || true
-          done
-          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
-            echo 'WARNING: disposable probe still exists'
-          else
-            echo 'Disposable probe absent'
-          fi
-          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
-          REMOTE
-      - name: Verify both sites independently
-        if: always()
-        run: |
-          status=0
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url") || status=1
-            printf '%s HTTP %s\n' "$url" "$code"
-            case "$code" in 200|301|302|303|307|308) ;; *) status=1 ;; esac
-          done
-          exit "$status"
