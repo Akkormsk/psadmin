@@ -1,7 +1,7 @@
-name: MAIN tender identity preflight
+name: MAIN accepted source linkage preflight
 on:
   push:
-    branches: [feature/prod-tender-identity-hotfix]
+    branches: [feature/prod-accepted-source-lineage]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   validate:
-    if: github.ref == 'refs/heads/feature/prod-tender-identity-hotfix'
+    if: github.ref == 'refs/heads/feature/prod-accepted-source-lineage'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     services:
@@ -35,6 +35,8 @@ jobs:
       TENDER_AUTOPULL_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -46,3 +48,14 @@ jobs:
       - name: Verify actual Update service and permanent entity IDs
         run: |
           python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
+      - name: Reproduce the cached accepted-link failure on original MAIN
+        run: |
+          git show 5e68c5aa03301484552b8e66fefa97178b31d5d3:tenders/calculation_v2_pipeline.py > tenders/calculation_v2_pipeline.py
+          trap 'git restore -- tenders/calculation_v2_pipeline.py' EXIT
+          set +e
+          python manage.py test tenders.test_document_acceptance.DocumentRepeatSmokeTests.test_cached_accepted_source_ids_resolve_to_current_goods_after_acceptance --noinput -v 2 > "$RUNNER_TEMP/link-baseline.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/link-baseline.log"
+          test "$status" -eq 1
+          grep -F 'Не подтверждена связь с ранее принятым товаром' "$RUNNER_TEMP/link-baseline.log"
