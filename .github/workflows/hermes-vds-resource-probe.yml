@@ -1,92 +1,94 @@
-name: Hermes offline VDS resource probe
-# 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
+name: Read TEST dialogue 389 billing and refresh capability
 on:
   push:
     branches: [feature/hermes-implementation]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
-  workflow_dispatch:
-    inputs:
-      offline_probe:
-        description: 'Explicit approval for another disposable Hermes resource probe'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  probe:
-    if: github.ref == 'refs/heads/feature/hermes-implementation'
+  read:
+    if: github.event.head_commit.message == 'Read authorized dialogue 389 billing and published refresh capability'
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate offline probe
-        run: bash -n scripts/hermes_m0_probe.sh
-      - name: Configure verified SSH
+      - name: Read exact dialogue and local numeric observer logs
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-      - name: Verify sites before probe
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        run: |
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
-          done
-      - name: Disposable Hermes health and memory only
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
-          RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
-          DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
-          CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
-        run: |
-          set -euo pipefail
-          for value in "$MEMORY" "$RESERVE" "$DISK"; do [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]]; done
-          [[ "$CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]]
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
-      - name: Read-only VDS status and cleanup verification
-        if: always()
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-        run: |
-          set -euo pipefail
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          free -m
-          df -h /home/deploy
-          docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
-          for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
-            docker inspect --format '{{.Name}} running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" || true
-          done
-          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
-            echo 'WARNING: disposable probe still exists'
-          else
-            echo 'Disposable probe absent'
-          fi
-          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports <<'PY'
+          import json,os,datetime,decimal,urllib.request,urllib.parse,pathlib
+          from django.conf import settings
+          from django.contrib.auth import get_user_model
+          from tenders.models import OwnerInteraction
+          from tenders.assistant_conversations import serialize_messages,serialize_debug_journal
+          from tenders.assistant_tools import published_business_actions,tool_name
+          from tenders.gateway_budget import spend_rub,intake_spend_rub
+          from mysite.hermes_private_mcp import _grant
+          assert settings.DATABASES["default"]["HOST"]=="test-db"
+          row=OwnerInteraction.objects.get(pk=389,context__owner_id=1)
+          msgs=serialize_messages(row)
+          def emit(k,v):print(k,json.dumps(v,default=str,ensure_ascii=False))
+          emit("DIALOGUE",{"id":row.pk,"engine":row.engine_key,"messages":[{"role":m["role"],"text":m["text"],"time":m["created_at"],"usage":m.get("data",{}).get("hermes_usage")} for m in msgs]})
+          user=get_user_model().objects.get(pk=1)
+          tool=next(t for t in published_business_actions(user) if t["id"]=="tender.analyze")
+          names={x["name"] for x in _grant(1).list_tools()}
+          emit("REFRESH_CAPABILITY",{"id":tool["id"],"source":tool["source"],"model_effect":tool["model_effect"],"mcp_name":tool_name("action:"+tool["id"]),"in_private_catalogue":tool_name("action:"+tool["id"]) in names,"count":len(names),"hermes_enabled":os.getenv("PSADMIN_HERMES_CHAT_ENABLED"),"legacy_model":os.getenv("TIMEWEB_AI_ASSISTANT_MODEL")})
+          requests=[]
+          started=None
+          for e in serialize_debug_journal(row):
+              if e["stage"]=="function_call.request":
+                  started=e["created_at"]
+                  emit("LEGACY_REQUEST",{"at":started,"metrics":(e.get("input") or {}).get("metrics")})
+              elif e["stage"]=="function_call.response":
+                  out=e.get("output") or {}; u=out.get("usage") or {}
+                  calls=(out.get("message") or {}).get("tool_calls") or []
+                  rec={"start":started,"end":e["created_at"],"usage":u,"tools":[c.get("function",{}).get("name") for c in calls]}
+                  requests.append(rec);emit("LEGACY_RESPONSE",rec)
+          # Account logs: only time window of authorized dialogue, exact model,
+          # tokens and request time match; no raw prompts or key identifiers.
+          if msgs:
+              parse=datetime.datetime.fromisoformat
+              begin=parse(msgs[0]["created_at"])-datetime.timedelta(seconds=3)
+              end=parse(msgs[-1]["created_at"])+datetime.timedelta(seconds=5)
+              emit("WINDOW",{"start":begin.isoformat(),"end":end.isoformat()})
+              token=os.getenv("TIMEWEB_API_TOKEN","").strip()
+              if token:
+                  query=urllib.parse.urlencode({"from":begin.isoformat(),"to":end.isoformat(),"limit":100})
+                  req=urllib.request.Request("https://api.timeweb.cloud/api/v1/cloud-ai/ai-logs/requests?"+query,headers={"Authorization":"Bearer "+token})
+                  try:
+                      with urllib.request.urlopen(req,timeout=10) as r: payload=json.load(r)
+                      rows=payload.get("ai_logs",[])
+                      emit("BILLING_COUNT",{"rows":len(rows)})
+                      for b in rows:
+                          ts=b.get("created_at")
+                          if not ts:continue
+                          try: bt=parse(ts.replace("Z","+00:00"))
+                          except ValueError:continue
+                          if not begin<=bt<=end:continue
+                          emit("BILLING_ROW",{k:b.get(k) for k in ("request_id","created_at","requested_model","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","cost_total","cost_cache_read","cost_cache_write","status")})
+                  except Exception as e: emit("BILLING_ERROR",{"type":type(e).__name__,"status":getattr(e,"code",None)})
+              else:emit("BILLING_ERROR","Account token not configured on TEST")
+          PY
+          docker inspect -f 'HERMES_RUNNING {{.State.Running}}' psadmin-test-hermes 2>/dev/null || true
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("/home/deploy/psadmin-test-hermes-profile/config.yaml")
+          if p.exists():
+              c=json.loads(p.read_text())
+              print("PROFILE_MODEL",json.dumps(c.get("model",{})))
+          PY
           REMOTE
-      - name: Verify both sites independently
-        if: always()
-        run: |
-          status=0
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url") || status=1
-            printf '%s HTTP %s\n' "$url" "$code"
-            case "$code" in 200|301|302|303|307|308) ;; *) status=1 ;; esac
-          done
-          exit "$status"
