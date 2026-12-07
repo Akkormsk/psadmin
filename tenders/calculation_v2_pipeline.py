@@ -2689,7 +2689,7 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
     cached, pending, reused_decisions = [], [], []
     for item in items:
         plan = plans.get(item.pk)
-        if plan and (plan.steps.exists() or not processes) and _route_input_matches(plan, item.source_item, processes, knowledge, answers[item.source_item_id]) and plan.status in {"planned", "ready", "needs_review"}:
+        if plan and (plan.steps.exists() or not processes) and (plan.metadata.get('manual_structure') or _route_input_matches(plan, item.source_item, processes, knowledge, answers[item.source_item_id])) and plan.status in {"planned", "ready", "needs_review"}:
             cached.append(_saved_route_decision(item.pk, plan))
         elif item.source_item.is_active and (draft := draft_plans.get((item.source_item_id, fingerprints[item.pk]))) and draft.steps.exists():
             reused_decisions.append(_saved_route_decision(item.pk, draft))
@@ -2929,7 +2929,7 @@ def source_route_snapshots(tender, sources=None):
     processes = list(ProcessDefinition.objects.filter(is_active=True).order_by("pk"))
     knowledge = _knowledge_for([])
     plans = {}
-    for plan in ComponentRoutePlan.objects.filter(commercial_item__tender=tender, component__source_item_id__in=[item.pk for item in sources], component__status="active", commercial_item__status__in=['active', 'draft'], scope="component").select_related("component").prefetch_related("steps__process").order_by("-pk"):
+    for plan in ComponentRoutePlan.objects.filter(commercial_item__tender=tender, component__source_item_id__in=[item.pk for item in sources], component__status="active", commercial_item__status__in=['active', 'draft'], scope="component").select_related("component", "commercial_item").prefetch_related("steps__process").order_by("-pk"):
         plans.setdefault(plan.component.source_item_id, plan)
     job = TenderComputeJob.objects.filter(tender=tender, version__startswith="v2").order_by("-pk").first()
     active = bool(job and job.status in {"queued", "preparing_input", "running", "routing", "preparing"})
@@ -2984,7 +2984,7 @@ def source_route_snapshots(tender, sources=None):
         from django.urls import reverse
         choice = {"question": interaction.question, "selected": plan.metadata.get("selected_choice", ""), "options": interaction.possible_answers.get("options", []), "url": reverse("tender_selection:owner_interaction_answer", args=[tender.pk, interaction.pk])} if interaction and current else None
         result[source.pk] = {"interaction": choice, "assumption": plan.metadata.get("assumption", "") if plan else "", "source_conflicts": plan.metadata.get("source_conflicts", []) if plan else [], "missing_inputs": plan.metadata.get("missing_inputs", []) if plan else [], "source_item_id": source.pk, "tender_id": tender.pk, "name": source.original_text, "state": state,
-            "plan_id": plan.pk if plan else None, "steps": steps, "pending_changes": source.pk in pending_parents, "price_warning": plan.metadata.get("price_warning", "") if plan else "", "reason": plan.metadata.get("reason", "") if plan else "",
+            "plan_id": plan.pk if plan else None, "steps": steps, "manual_structure": bool(plan and plan.metadata.get("manual_structure")), "can_edit_structure": bool(plan and steps and not active and plan.commercial_item.status == "active"), "pending_changes": source.pk in pending_parents, "price_warning": plan.metadata.get("price_warning", "") if plan else "", "reason": plan.metadata.get("reason", "") if plan else "",
             "question": plan.metadata.get("question", "") if current and state == "needs_review" else "",
             "label": ("Маршрут · допущение" if plan and plan.metadata.get("assumption") else f"Маршрут · {len(steps)} {'этап' if len(steps) % 10 == 1 and len(steps) % 100 != 11 else 'этапа' if 2 <= len(steps) % 10 <= 4 and not 12 <= len(steps) % 100 <= 14 else 'этапов'}") if state == "ready" else {"needs_review": "Маршрут · есть неопределённость", "building": "Маршрут строится…", "stale": "Маршрут устарел", "pending": "Маршрут не построен"}[state]}
     return result

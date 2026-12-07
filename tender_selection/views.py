@@ -1910,6 +1910,24 @@ def save_products_action(request, pk):
 
 @superuser_required
 @require_POST
+def save_route_structure_action(request, pk):
+    import json
+    from django.template.loader import render_to_string
+    from tenders.product_editing import save_route_structure
+    try:
+        data = json.loads(request.body)
+        result = save_route_structure(request.user, pk, int(data['source_id']), int(data['plan_id']),
+                                      data['revision'], data['steps'])
+    except (ValueError, TypeError, KeyError) as exc:
+        return JsonResponse({'error': str(exc)}, status=400)
+    route = result['route']
+    html = render_to_string('tender_selection/_product_route_section.html',
+                            {'route': route, 'tender': {'pk': pk}}, request=request)
+    return JsonResponse({'saved': True, 'html': html, 'economy': result['economy']})
+
+
+@superuser_required
+@require_POST
 def save_manual_step_action(request, pk):
     import json
     from tenders.product_editing import save_manual_step

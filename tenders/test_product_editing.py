@@ -659,3 +659,58 @@ class ProductEditingTests(TestCase):
         self.assertEqual(Decimal(estimate.summary_snapshot['nmck_total']), Decimal('1536668'))
         self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('791950'))
         self.assertEqual(len(estimate.summary_snapshot['groups']), 3)
+
+
+    def test_route_structure_edit_keeps_prices_and_records_observation(self):
+        from django.urls import reverse
+        from .models import ProcessDefinition, TenderComputeJob, OwnerFeedbackEvent, OwnerInteraction
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        from .product_editing import save_manual_step
+        self.save(product_editor(self.tender))
+        first = ProcessDefinition.objects.create(name='Вязание')
+        second = ProcessDefinition.objects.create(name='Печать')
+        replacement = ProcessDefinition.objects.create(name='Изделие под ключ')
+        class Router:
+            def route(router, *, items, **kwargs):
+                return [RouteDecision(item.pk, (first.pk, second.pk), Decimal('.9'), {}) for item in items]
+        job = TenderComputeJob.objects.create(tender=self.tender)
+        route_tender_batch(job, Router())
+        job.status = TenderComputeJob.Status.READY
+        job.save(update_fields=['status'])
+        route = source_route_snapshots(self.tender)[self.source.pk]
+        a, b = route['steps']
+        save_manual_step(self.user, self.tender.pk, self.source.pk, route['plan_id'], a['id'], 'total', '1000')
+        save_manual_step(self.user, self.tender.pk, self.source.pk, route['plan_id'], b['id'], 'total', '2000')
+        line_id = self.tender.estimates.get().lines.get().pk
+        self.client.force_login(self.user)
+        url = reverse('tender_selection:save_route_structure', args=[self.tender.pk])
+        payload = {'source_id': self.source.pk, 'plan_id': route['plan_id'], 'revision': [a['id'], b['id']],
+                   'steps': [{'id': a['id'], 'process_id': first.pk}, {'id': b['id'], 'process_id': replacement.pk}]}
+        response = self.client.post(url, payload, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn('Изделие под ключ', response.json()['html'])
+        self.assertIn('data-route-edit', response.json()['html'])
+        new = source_route_snapshots(self.tender)[self.source.pk]
+        self.assertEqual(new['steps'][0]['id'], a['id'])
+        self.assertNotEqual(new['steps'][1]['id'], b['id'])
+        self.assertEqual(new['steps'][0]['price_total'], '1000.00')
+        self.assertNotIn('price_total', new['steps'][1])
+        line = self.tender.estimates.get().lines.get()
+        self.assertEqual(line.pk, line_id)
+        self.assertEqual(Decimal(line.requirements['production']['totals']['cost_total']), Decimal('1000'))
+        self.assertFalse(line.requirements['card_edit']['known'])
+        event = OwnerFeedbackEvent.objects.get(interaction__engine_key='manual_route')
+        self.assertEqual(event.actor, self.user)
+        self.assertEqual(event.interaction.status, 'route_observed')
+        self.assertEqual(event.payload['before'][1]['process_id'], second.pk)
+        self.assertEqual(event.payload['after'][1]['process_id'], replacement.pk)
+        self.assertFalse(OwnerInteraction.objects.filter(engine_key='manual_route', status='open').exists())
+        response = self.client.post(url, payload, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(OwnerFeedbackEvent.objects.filter(interaction__engine_key='manual_route').count(), 1)
+        payload['revision'] = [step['id'] for step in new['steps']]
+        payload['steps'] = [{'id': new['steps'][1]['id'], 'process_id': replacement.pk}]
+        response = self.client.post(url, payload, content_type='application/json', secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(len(source_route_snapshots(self.tender)[self.source.pk]['steps']), 1)
+        self.assertFalse(self.tender.estimates.get().lines.get().requirements['card_edit']['known'])

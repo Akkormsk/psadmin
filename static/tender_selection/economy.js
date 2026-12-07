@@ -132,6 +132,7 @@
       }
     }
     applyEconomy(economy.display);
+    if(form&&economy.revision){form.elements.revision.value=economy.revision;form.elements.revision.defaultValue=economy.revision;}
     baseline=readSnapshot(root);
   });
   function schedule(form){cancelPending();pending=true;valid=false;sync(form);error(form);timer=setTimeout(()=>preview(form),80);}

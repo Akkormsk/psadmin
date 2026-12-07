@@ -156,3 +156,9 @@ def risk_panel(risk):
     return {"level": level, "label": labels[level], "factors": attention, "rows": rows,
             "attention_count": sum(row["level"] in {"medium", "high"} for row in rows),
             "unknown_count": sum(row["level"] == "unknown" for row in rows)}
+
+
+@register.simple_tag
+def route_process_choices():
+    from tenders.models import ProcessDefinition
+    return ProcessDefinition.objects.filter(is_active=True).order_by('name', 'pk').values('pk', 'name')

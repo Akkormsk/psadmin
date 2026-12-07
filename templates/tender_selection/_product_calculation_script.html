@@ -183,7 +183,7 @@
   }
   function mount(content) {
     const slot=content.querySelector('[data-product-calculation]');
-    if(!slot||editors.has(slot))return;
+    if(!slot||slot.dataset.manualStructure==='true'||editors.has(slot))return;
     const estimate=savedEstimate(slot);
     // Exact saved source identity only: similarly named goods must never share a calculation.
     const matches=estimate?.lines.filter(line=>String(line.requirements?.source_item_id)===slot.dataset.sourceId) || [];

@@ -1,5 +1,6 @@
 {% load tender_selection_extras %}
 <div data-analysis-result="{{ tender.pk }}" data-analysis-revision="{{ analysis_status.revision }}">
+    {% if request.user.is_superuser and not is_archived %}{% route_process_choices as route_choices %}<template data-route-process-options>{% for process in route_choices %}<option value="{{ process.pk }}">{{ process.name }}</option>{% endfor %}</template>{% endif %}
     {% if results.finance_update %}{{ results.finance_update|json_script:"ts-result-finance-data" }}{% endif %}
     {% if product_calculation %}{{ product_calculation|json_script:"ts-product-calculation-data" }}{% endif %}
     <div id="tender-items"></div>

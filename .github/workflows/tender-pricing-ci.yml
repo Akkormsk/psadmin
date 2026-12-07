@@ -1,7 +1,7 @@
 name: Tender pricing regression
 on:
   push:
-    branches: [feature/tender-pricing-inplace]
+    branches: [feature/tender-pricing-inplace, feature/manual-route-correction]
   workflow_dispatch:
 permissions:
   contents: read

@@ -10,7 +10,7 @@ from .proposals import apply_batch
 from .production_actions import add_route_calculation_sources, confirm_proposed_stage, confirm_route_training, deactivate_lesson, deactivate_route_knowledge, confirm_counterparty_with_stages, draft_production_counterparty, draft_production_feedback, reopen_confirmed_route, restore_requirement_to_route, revise_route_build, save_manual_training_example, select_route_catalog_product, start_route_build
 from .estimate_actions import set_tender_estimate_status, EstimateActionError
 from .workboards import add_column, create_board, create_task_card, create_task_from_plan, create_tender_card, delete_card, delete_board, edit_task_work, move_card, transfer_card
-from .product_editing import save_manual_step, save_products
+from .product_editing import save_manual_step, save_products, save_route_structure
 
 
 register_resource(AssistantResource(
@@ -285,6 +285,7 @@ register_tool(AssistantTool(
 ))
 
 
+register_capability_exclusion("tenders.product_editing.save_route_structure", "Explicit visual route correction; Hermes structure ACTION and proactive learning are a separately approved integration. Shared executor is ready for that integration.")
 register_capability_exclusion("tenders.production_actions.activate_cascade_lab_settings", "Internal cascade laboratory settings are not a user business operation.")
 register_capability_exclusion("tenders.cascade_lab.execute_cascade_steps", "Internal paid cascade laboratory runs remain outside assistant tools.")
 register_capability_exclusion("tenders.gateway_budget.available_models", "Model inventory is an internal dependency of the cascade laboratory.")

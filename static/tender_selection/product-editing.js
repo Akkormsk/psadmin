@@ -144,3 +144,58 @@ document.addEventListener('submit',async event=>{
   const data=Object.fromEntries(new FormData(form));button.disabled=true;error.textContent='';
   try{await tsPostManualPrice(control,data)}catch(problem){error.textContent=problem.message;button.disabled=false}
 });
+
+
+// Route structure editor: local draft, one save; no AI or supplier requests.
+(() => {
+  function row(form, id, process, name) {
+    const line=document.createElement('div');line.className='ts-manual-step__fields';line.dataset.routeDraftRow='';
+    if(id)line.dataset.stepId=id;
+    const select=document.createElement('select');select.required=true;select.setAttribute('aria-label','Этап маршрута');
+    const empty=new Option('Выберите этап','');select.add(empty);
+    const options=form.closest('[data-analysis-result]').querySelector('[data-route-process-options]');
+    if(options)select.append(options.content.cloneNode(true));
+    if(process && ![...select.options].some(o=>o.value===process))select.add(new Option(name,process));
+    select.value=process||'';
+    const remove=document.createElement('button');remove.type='button';remove.className='ts-product-icon';remove.dataset.routeRemove='';remove.setAttribute('aria-label','Удалить этап');remove.title='Удалить этап';remove.textContent='×';
+    line.append(select,remove);form.querySelector('[data-route-draft]').append(line);
+  }
+  function close(slot,form){form.hidden=true;slot.querySelector('[data-product-calculation-body]').hidden=false;form.querySelector('[data-route-draft]').replaceChildren();form.querySelector('[data-route-edit-error]').textContent='';}
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-route-edit],[data-route-add],[data-route-remove],[data-route-cancel]');
+    if(!button)return;
+    const slot=button.closest('[data-product-calculation]'),form=slot?.querySelector('[data-route-structure-editor]');if(!form||form.dataset.saving)return;
+    if(button.hasAttribute('data-route-edit')){
+      if(!form.hidden){close(slot,form);return;}
+      form.querySelector('[data-route-draft]').replaceChildren();
+      for(const original of form.querySelectorAll('[data-route-original]'))row(form,original.dataset.stepId,original.dataset.processId,original.dataset.processName);
+      slot.querySelector('[data-product-calculation-body]').hidden=true;form.hidden=false;
+    }else if(button.hasAttribute('data-route-cancel'))close(slot,form);
+    else if(button.hasAttribute('data-route-remove'))button.closest('[data-route-draft-row]').remove();
+    else if(form.querySelectorAll('[data-route-draft-row]').length<12)row(form,'','','');
+  });
+  document.addEventListener('submit',async event=>{
+    const form=event.target.closest('[data-route-structure-editor]');if(!form)return;event.preventDefault();
+    if(form.dataset.saving)return;
+    const slot=form.closest('[data-product-calculation]'),error=form.querySelector('[data-route-edit-error]');
+    const rows=[...form.querySelectorAll('[data-route-draft-row]')];
+    if(!rows.length){error.textContent='Добавьте хотя бы один этап.';return;}
+    if(document.querySelector('[data-economy-actions]:not([hidden])')){error.textContent='Сначала сохраните или отмените изменения экономики.';return;}
+    const payload={source_id:Number(slot.dataset.sourceId),plan_id:Number(slot.dataset.routePlanId),
+      revision:[...form.querySelectorAll('[data-route-original]')].map(node=>Number(node.dataset.stepId)),
+      steps:rows.map(node=>({id:node.dataset.stepId?Number(node.dataset.stepId):null,process_id:Number(node.querySelector('select').value)}))};
+    form.dataset.saving='1';form.querySelectorAll('button,select').forEach(node=>node.disabled=true);error.textContent='';
+    try{
+      const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.elements.csrfmiddlewaretoken.value},body:JSON.stringify(payload)});
+      const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось сохранить маршрут.');
+      const holder=document.createElement('div');holder.innerHTML=result.html;
+      const fresh=holder.querySelector('[data-product-calculation]');if(!fresh)throw Error('Маршрут сохранён. Обновите карточку.');
+      slot.replaceWith(fresh);
+      if(result.economy){
+        if(result.economy.full_refresh_required)await tsRefreshProductSnapshot({sourceId:payload.source_id});
+        else document.dispatchEvent(new CustomEvent('ps-manual-price-saved',{detail:result.economy}));
+      }
+    }catch(problem){if(error.isConnected)error.textContent=problem.message;else window.alert(problem.message);}
+    finally{delete form.dataset.saving;form.querySelectorAll('button,select').forEach(node=>node.disabled=false);}
+  });
+})();

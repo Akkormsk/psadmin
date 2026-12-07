@@ -7,6 +7,7 @@ app_name = "tender_selection"
 urlpatterns = [
     path("<int:pk>/economy/preview/", views.preview_tender_economy_action, name="preview_tender_economy"),
     path("<int:pk>/economy/save/", views.save_tender_economy_action, name="save_tender_economy"),
+    path("<int:pk>/products/route-structure/", views.save_route_structure_action, name="save_route_structure"),
     path("<int:pk>/products/step-price/", views.save_manual_step_action, name="save_manual_step"),
     path("<int:pk>/products/save/", views.save_products_action, name="save_products"),
     path("<int:pk>/items/<int:source_pk>/route/", views.item_route, name="item_route"),

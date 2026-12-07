@@ -1,0 +1,14 @@
+<section class="ts-product-calculation" data-product-calculation data-source-id="{{ route.source_item_id }}" data-route-state="{{ route.state }}" data-route-plan-id="{{ route.plan_id|default:'' }}"{% if route.manual_structure %} data-manual-structure="true"{% endif %}>
+  <div class="ts-product-title-edit"><h4>Маршрут и расчёт</h4>{% if request.user.is_superuser and route.can_edit_structure and not is_archived and estimate.status != 'finalized' %}<button type="button" class="ts-product-icon" data-route-edit title="Изменить маршрут" aria-label="Изменить маршрут">✎</button>{% endif %}</div>
+  {% if request.user.is_superuser and route.can_edit_structure and not is_archived and estimate.status != 'finalized' %}
+  <form data-route-structure-editor action="{% url 'tender_selection:save_route_structure' tender.pk %}" method="post" hidden>
+    {% csrf_token %}
+    {% for step in route.steps %}<span hidden data-route-original data-step-id="{{ step.id }}" data-process-id="{{ step.process_id }}" data-process-name="{{ step.name }}"></span>{% endfor %}
+    <div data-route-draft></div>
+    <button type="button" class="ts-quiet" data-route-add>+ Добавить этап</button>
+    <p class="form-error" data-route-edit-error role="alert"></p>
+    <div class="ts-manual-step__buttons"><button type="button" class="button-secondary" data-route-cancel>Отмена</button><button type="submit" class="button-success">Сохранить</button></div>
+  </form>
+  {% endif %}
+  <div data-product-calculation-body>{% include "tender_selection/_product_route.html" %}</div>
+</section>
