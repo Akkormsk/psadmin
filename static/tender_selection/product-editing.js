@@ -163,7 +163,7 @@ document.addEventListener('submit',async event=>{
     const line=document.createElement('div');line.className='training-route__step ts-route-edit-row';line.dataset.routeDraftRow='';
     const number=document.createElement('span');number.className='ts-route-edit-number';number.dataset.routeNumber='';number.setAttribute('aria-hidden','true');
     if(id)line.dataset.stepId=id;
-    const select=document.createElement('select');select.required=true;select.setAttribute('aria-label','Этап маршрута');
+    const select=document.createElement('select');select.dataset.customized='true';select.required=true;select.setAttribute('aria-label','Этап маршрута');
     const empty=new Option('Выберите этап','');select.add(empty);
     const options=form.closest('[data-analysis-result]').querySelector('[data-route-process-options]');
     if(options)select.append(options.content.cloneNode(true));

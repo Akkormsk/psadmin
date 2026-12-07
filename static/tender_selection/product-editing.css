@@ -85,3 +85,8 @@
   [data-route-structure-editor] .ts-route-edit-row { gap:6px;padding:7px; }
   [data-route-structure-editor] .ts-route-edit-row select { padding-left:6px; }
 }
+
+/* Bypass the global fixed-width custom-select wrapper in route editor. */
+[data-route-structure-editor] .ts-route-edit-row { display:grid;grid-template-columns:22px minmax(0,1fr) 30px;width:100%; }
+[data-route-structure-editor] .ts-route-edit-row select { width:100%;max-width:none;min-width:0; }
+[data-route-structure-editor] .ts-route-edit-row .custom-select { width:100%;min-width:0;max-width:none; }
