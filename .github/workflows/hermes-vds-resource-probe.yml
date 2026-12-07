@@ -57,6 +57,46 @@ jobs:
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
+      - name: Reclaim abandoned TEST-only one-off containers
+        if: github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Reclaim abandoned TEST deployment processes'
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          echo BEFORE; free -m
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          echo 'Top resident processes (names only)'
+          ps -eo pid,comm,rss --sort=-rss | head -16
+          # Deployment and this maintenance job use the same serialized group.
+          # Never touch live services, shared volumes, prod processes, or host caches.
+          for id in $(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter label=com.docker.compose.oneoff=True --filter label=com.docker.compose.service=test-web); do
+            name=$(docker inspect -f '{{.Name}}' "$id")
+            [[ "$name" =~ ^/psadmin-test-test-web-run-[a-z0-9]+$ ]] || continue
+            running=$(docker inspect -f '{{.State.Running}}' "$id")
+            if [[ "$running" == true ]]; then
+              cmd=$(docker inspect -f '{{json .Config.Cmd}}' "$id")
+              if [[ "$cmd" != *manage.py* || "$cmd" != *'"test"'* ]]; then
+                echo "Skipped running non-test one-off: $name"
+                continue
+              fi
+              docker stop -t 10 "$id" >/dev/null
+            fi
+            docker rm "$id" >/dev/null
+            echo "Removed abandoned TEST one-off: $name"
+          done
+          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
+            # The named disposable probe is not the persistent owner runtime.
+            docker rm -f psadmin-hermes-m0-probe >/dev/null
+            echo 'Removed disposable Hermes probe'
+          fi
+          echo AFTER; free -m
+          echo 'TEST release marker (SHA only)'
+          grep -Eo '[0-9a-f]{40}' /home/deploy/psadmin-test/.twin-version | head -1
+          REMOTE
       - name: Read-only VDS status and cleanup verification
         if: always()
         env:
