@@ -394,3 +394,72 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
         routed_ids = [item.source_item_id for item in router.route.call_args.kwargs['items']]
         self.assertNotIn(proposal.pk, routed_ids)
         self.assertEqual(plan.steps.get().pk, step.pk)
+
+class AcceptedSourceLineageReplayTests(TestCase):
+    setUp = fixtures.DocumentComponentAcceptanceTests.setUp
+    row = fixtures.DocumentComponentAcceptanceTests.row
+    stage = fixtures.DocumentComponentAcceptanceTests.stage
+
+    def test_saved_structure_references_resolve_after_accepted_kit_revision(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from .calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality, enrich_suspicious_tender
+
+        parent = self.parents[0]
+        rows = [self.row(parent, name='Первое изделие'), self.row(parent, name='Второе изделие')]
+        self.stage(rows)
+        decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
+        old = list(parent.derived_items.filter(is_active=True).order_by('pk'))
+        original = {item.pk: (item.commercial_items.get(status='active').pk,
+                    item.commercial_items.get(status='active').components.get().pk) for item in old}
+        cached = [{'source_id': parent.pk, 'kind': 'kit', 'name': parent.original_text,
+                   'reason': 'Документ перечисляет самостоятельные изделия',
+                   'evidence': [{'doc_id': 1, 'quote': 'В позиции А два изделия', 'section': 'Таблица'}],
+                   'goods': [{'accepted_source_item_id': item.pk, 'is_new_product': False,
+                              'name': item.original_text, 'quantity_per_parent': item.metadata['quantity_per_parent'],
+                              'unit': item.unit} for item in reversed(old)]}]
+        saved = deepcopy(cached)
+        for row, item in zip(rows, old):
+            row['accepted_source_item_id'] = item.pk
+        rows[0]['requirements'] = {'characteristics': [{'name': 'Цвет', 'value': 'Синий'},
+                                                        {'name': 'Размер', 'value': 'А5'}]}
+        self.stage(rows)
+        decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
+        current = {item.supersedes_id: item for item in parent.derived_items.filter(is_active=True)}
+        self.assertEqual(set(current), set(original))
+        engine = GatewayDocumentEnricher()
+        with patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('paid call forbidden')):
+            quality = assess_quality(self.tender, [parent])
+            engine.prepare_stages(self.tender, [parent], quality['documents'])
+            goods = engine.reconcile_structure(cached)
+            self.assertFalse(engine.validation_gaps)
+            self.assertEqual([good['accepted_source_item_id'] for good in goods],
+                             [current[item.pk].pk for item in reversed(old)])
+            specs = engine.reconcile_specifications([{'key': good['key'], 'characteristics': []} for good in goods], goods)
+            engine.prepared_entries(goods, specifications=specs)
+            result = enrich_suspicious_tender(self.tender, quality, engine)
+        self.assertEqual(cached, saved)
+        self.assertEqual(result['state'], 'no_change')
+        self.assertFalse(result['created'])
+        self.assertEqual({old_id: (item.commercial_items.get(status='active').pk,
+                          item.commercial_items.get(status='active').components.get().pk)
+                          for old_id, item in current.items()}, original)
+
+    def test_historical_aliases_refuse_competing_successors_and_other_parent(self):
+        from .models import TenderSourceItem
+        from .calculation_v2_pipeline import accepted_document_source_aliases
+        parent, other = self.parents
+        def evidence(key, group, *, active, previous=None):
+            return TenderSourceItem.objects.create(
+                tender=self.tender, source_key=key, source_type='document_extraction',
+                parent=group, supersedes=previous, is_active=active, original_text=key,
+                quantity=1, metadata={'relationship': 'component'})
+        old = evidence('old-accepted', parent, active=False)
+        first = evidence('first-current', parent, active=True, previous=old)
+        second = evidence('second-current', parent, active=True, previous=old)
+        wrong_parent = evidence('wrong-parent', other, active=True, previous=old)
+        self.assertNotIn(old.pk, accepted_document_source_aliases(self.tender, {first.pk:first, second.pk:second}))
+        self.assertNotIn(old.pk, accepted_document_source_aliases(self.tender, {wrong_parent.pk:wrong_parent}))
+        second.is_active = False
+        second.save(update_fields=['is_active'])
+        self.assertEqual(accepted_document_source_aliases(self.tender, {first.pk:first})[old.pk].pk, first.pk)
