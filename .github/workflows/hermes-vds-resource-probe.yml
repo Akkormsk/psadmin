@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.event.head_commit.message == 'Read exact native cache policy implementation and config lookup'
+    if: github.event.head_commit.message == 'Read pinned cache planner signature for offline deployment check'
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
@@ -32,16 +32,12 @@ jobs:
           docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
           import pathlib,re
           root=pathlib.Path("/opt/hermes")
-          p=root/"agent"/"agent_runtime_helpers.py"
-          ls=p.read_text().splitlines()
-          print("CACHE_POLICY")
-          for j in range(1280,min(1398,len(ls))): print(f"{j+1}: {ls[j]}")
-          for p in (root/"agent").rglob("*.py"):
-              if p.name not in {"prompt_caching.py","provider_capabilities.py","model_metadata.py","prompt_cache_routes.py"}:continue
+          for p in list((root/"agent").rglob("*.py"))+list((root/"hermes_cli").rglob("*.py")):
+              if not any(x in p.name for x in ("cache","config","provider","conversation_loop")):continue
               ls=p.read_text().splitlines()
-              ix={j for i,l in enumerate(ls) if re.search(r'def .*capabilit|def .*cache.*plan|prompt_caching.*capabilit|def .*marker',l) for j in range(max(0,i-2),min(len(ls),i+6))}
+              ix={j for i,l in enumerate(ls) if re.search(r'def build_prompt_cache_plan\(|def get_custom_provider_model_capability\(|def _route_may_be_custom\(|plan = build_prompt_cache_plan\(|class PromptCachePlan',l) for j in range(max(0,i-2),min(len(ls),i+32))}
               if ix:
                   print("SOURCE",str(p.relative_to(root)))
-                  for j in sorted(ix)[:85]:print(f"{j+1}: {ls[j]}")
+                  for j in sorted(ix)[:120]:print(f"{j+1}: {ls[j]}")
           PY
           REMOTE
