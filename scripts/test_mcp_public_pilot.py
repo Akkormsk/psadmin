@@ -10,6 +10,8 @@ import threading
 import tempfile
 import json
 import sqlite3
+import urllib.request
+import urllib.error
 import time
 from wsgiref.simple_server import make_server
 
@@ -79,9 +81,32 @@ async def exercise(url):
 def exercise_hermes(url, key):
     """One real agent turn in a disposable hosted runner. No VDS, no live DB."""
     image = "nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b"
+    # Resolve the exact model before allowing a billable completion.
+    # Never print the credential, a provider response body, or the whole catalogue.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    request = urllib.request.Request("https://api.timeweb.ai/v1/models",
+                                     headers={"Authorization": "Bearer " + key})
+    try:
+        with opener.open(request, timeout=20) as response:
+            catalogue = json.loads(response.read(4 * 1024 * 1024))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Gateway model catalogue HTTP {exc.code}; no completion sent") from None
+    ids = [item["id"] for item in catalogue.get("data", [])
+           if isinstance(item, dict) and isinstance(item.get("id"), str)]
+    luna = [item for item in ids if item.lower() in {"openai/gpt-6-luna", "gpt-6-luna"}]
+    if "openai/gpt-6-luna" in luna:
+        model = "openai/gpt-6-luna"
+    elif len(luna) == 1:
+        model = luna[0]
+    else:
+        raise RuntimeError("Approved GPT-6 Luna ID not verified in Gateway catalogue; no completion sent")
+    print("Verified Gateway model: " + model, flush=True)
     # JSON is valid YAML. Only the isolated profile gets these two credentials.
     config = {
-        "model": {"provider": "custom", "default": "openai/gpt-6-luna",
+        "model": {"provider": "custom", "default": model,
                   "base_url": "https://api.timeweb.ai/v1", "api_key": key},
         "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0},
         "mcp_servers": {"psadmin": {"url": url, "headers": HEADERS,
@@ -90,6 +115,7 @@ def exercise_hermes(url, key):
                 "read_tender_selection_tender_history", "action_cash_transaction_create",
                 "action_status"], "prompts": False, "resources": False}}},
         "fallback_providers": [],
+        "auxiliary": {"title_generation": {"enabled": False, "model_upgrade_enabled": False}},
     }
     task = ("Работай только с предоставленными инструментами PSADMIN на искусственной базе. "
             "Найди три архивных тендера с наибольшей сохранённой плановой прибылью за последние 30 дней, "
@@ -103,15 +129,30 @@ def exercise_hermes(url, key):
         path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
         path.chmod(0o600)
         try:
-            completed = subprocess.run([
+            # Run the bundled CLI as the unprivileged runner UID. No gateway,
+            # supervisor, Docker socket, repository mount, or production secrets.
+            command = [
                 "docker", "run", "--rm", "--name", name, "--network=host", "--pull=never",
                 "--memory=1536m", "--memory-swap=1536m", "--cpus=1", "--pids-limit=256",
-                "--security-opt=no-new-privileges", "-v", f"{profile}:/opt/data",
-                "-e", "HERMES_GATEWAY_NO_SUPERVISE=1",
-                image, "chat", "--oneshot", "--toolsets", "mcp-psadmin", "-q", task,
+                "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--user", f"{os.getuid()}:{os.getgid()}",
+                "-v", f"{profile}:/opt/data", "-e", "HOME=/opt/data", "-e", "HERMES_HOME=/opt/data",
+                "--entrypoint", "/opt/hermes/.venv/bin/hermes", image,
+            ]
+            def sanitized(result):
+                return (result.stdout + "\n" + result.stderr).replace(key, "[REDACTED]").replace(TOKEN, "[REDACTED]")
+            probe = subprocess.run(command + ["mcp", "test", "psadmin"],
+                                   capture_output=True, text=True, timeout=60)
+            print(sanitized(probe)[-3000:], flush=True)
+            if probe.returncode or "read_cash_transactions" not in probe.stdout + probe.stderr:
+                raise RuntimeError("Hermes MCP discovery not verified; no completion sent")
+            print("Hermes MCP discovery verified; starting one approved Luna turn", flush=True)
+            completed = subprocess.run(command + [
+                "chat", "--oneshot", "--provider", "custom", "--model", model,
+                "--toolsets", "mcp-psadmin", "--max-turns", "12", "-q", task,
             ], capture_output=True, text=True, timeout=300)
             # Never dump the profile, credentials or unbounded provider errors.
-            output = (completed.stdout + "\n" + completed.stderr).replace(key, "[REDACTED]").replace(TOKEN, "[REDACTED]")
+            output = sanitized(completed)
             print(output[-6000:])
             if completed.returncode:
                 raise RuntimeError("Hermes CLI did not complete")

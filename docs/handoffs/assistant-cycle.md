@@ -7,3 +7,5 @@ Owner prefers Hermes first on existing VDS; Timeweb managed agent is fallback. O
 Offline VDS probe: Hermes health passed but overall FAILURE due TEST HTTP 502 after cleanup; PROD final check skipped. Diagnose read-only, no repeat/persistent launch/model/MCP until agreement. See protocol for exact evidence.
 
 Owner approved Hermes+Timeweb Gateway Luna, initial budget 20 RUB, TEST only. Production is being deployed in parallel. Read-only diagnosis PASS. Prepare first paid synthetic runner pilot (no VDS); gate off pending separate capped key and model ID verification. No actual model requests. Public TEST MCP activation remains separate.
+
+Owner confirmed separate capped key. One paid pilot authorized; model catalog and MCP discovery precede inference. No VDS changes. Report actual output/usage and disable gate after run.
