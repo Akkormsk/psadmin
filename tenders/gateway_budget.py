@@ -89,6 +89,8 @@ RATES_RUB_PER_M: dict[str, tuple[float, float]] = {
     "openai/gpt-5.6-sol": (675, 4050),
     "openai/gpt-5.6-terra": (270, 1620),
     "openai/gpt-6-astra": (1350, 6750),
+    # Public Timeweb AI Gateway price page checked 2026-12-07; ordinary rates, not cache-adjusted billing.
+    "openai/gpt-6-luna": (14, 68),
     "timeweb/gemma4:31b": (189, 540),
     "timeweb/glm-5.2": (189, 594),             # хостинг Timeweb, дешевле прямого
     "timeweb/gpt-oss-120b": (20, 82),

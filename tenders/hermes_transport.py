@@ -26,6 +26,8 @@ class HermesReply:
     text: str
     response_id: str
     usage: dict | None
+    runtime: dict | None = None
+    tool_calls: int | None = None
 
 
 def _cursor(value):
@@ -105,7 +107,10 @@ def send_turn(*, endpoint, api_key, text, previous_response_id=None,
         if not answer:
             raise HermesError("Hermes не вернул итоговый текст")
         usage = data.get("usage")
-        return HermesReply(answer, data["id"], usage if isinstance(usage, dict) else None)
+        runtime = data.get("runtime")
+        return HermesReply(answer, data["id"], usage if isinstance(usage, dict) else None,
+                           runtime if isinstance(runtime, dict) else None,
+                           sum(item.get("type") == "function_call" for item in output))
     except HTTPError as exc:
         raise HermesError(f"Hermes HTTP {exc.code}; автоматического повтора нет") from None
     except (URLError, OSError):

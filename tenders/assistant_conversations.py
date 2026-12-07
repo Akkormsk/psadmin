@@ -142,6 +142,9 @@ def clear_conversations(user):
         interaction_id__in=ids, scope="assistant_conversation",
         payload__kind="confirmation_required", payload__data__origin="external_mcp_action",
     ).values_list("interaction_id", flat=True))
+    protected.update(conversations.filter(engine_key="hermes").values_list("pk", flat=True))
+    if conversations.filter(engine_key="hermes", context__hermes_turn__state__in=["running", "unknown"]).exists():
+        raise ValueError("Нельзя очищать историю до завершения или сверки запуска Hermes.")
     protected.update(OwnerFeedbackEvent.objects.filter(
         interaction_id__in=ids, scope="assistant_conversation", payload__kind="external_action_receipt",
     ).values_list("interaction_id", flat=True))
@@ -154,8 +157,10 @@ def create_conversation(user, title="", context=None):
     title = title.strip() or "Новая рабочая беседа"
     context = context if isinstance(context, dict) else {}
     context = {key: str(value)[:240] for key, value in context.items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
+    from .hermes_chat import ENGINE, owner_enabled
     return OwnerInteraction.objects.create(
         status="open",
+        engine_key=ENGINE if owner_enabled(user) else "",
         question=title,
         context={"kind": CONVERSATION_KIND, "title": title, "owner_id": user.pk, "business_context": context},
     )
@@ -171,6 +176,7 @@ def serialize_conversation(conversation):
         "title": conversation.context.get("title") or conversation.question,
         "business_context": conversation.context.get("business_context", {}),
         "created_at": conversation.created_at.isoformat(),
+        **({"engine": conversation.engine_key} if conversation.engine_key else {}),
     }
 
 
@@ -268,6 +274,12 @@ def add_assistant_message(conversation, text, kind="text", data=None):
 
 
 def respond(conversation, user, text, context=None, attachments=None):
+    from .hermes_chat import ENGINE, owner_enabled, respond_native
+    from .hermes_transport import HermesError
+    if conversation.engine_key == ENGINE:
+        return respond_native(conversation, user, text, context, attachments)
+    if owner_enabled(user):
+        raise HermesError("Это старая беседа. Начните новую беседу Hermes.")
     text = text.strip()
     context = {key: str(value)[:240] for key, value in (context or {}).items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
     attachments = attachments or active_attachments(conversation, user)

@@ -1,17 +1,6 @@
 name: Hermes native session contract
 on:
-  push:
-    branches: [feature/hermes-implementation]
-    paths:
-      - '.github/workflows/hermes-native-contract.yml'
-      - 'scripts/hermes_native_contract.py'
-      - 'scripts/test_mcp_public_pilot.py'
-      - 'tenders/management/commands/run_mcp_pilot.py'
-      - 'tenders/assistant_mcp.py'
-      - 'tenders/assistant_action_requests.py'
-      - 'tenders/assistant_ui.py'
-      - 'tenders/hermes_transport.py'
-      - 'tenders/test_hermes_transport.py'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
