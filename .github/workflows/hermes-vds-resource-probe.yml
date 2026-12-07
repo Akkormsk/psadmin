@@ -1,92 +1,59 @@
-name: Hermes offline VDS resource probe
-# 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
+name: Inspect native Claude cache policy
 on:
   push:
     branches: [feature/hermes-implementation]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
-  workflow_dispatch:
-    inputs:
-      offline_probe:
-        description: 'Explicit approval for another disposable Hermes resource probe'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
   group: psadmin-test-vds-deploy
   cancel-in-progress: false
 jobs:
-  probe:
-    if: github.ref == 'refs/heads/feature/hermes-implementation'
+  read:
+    if: github.event.head_commit.message == 'Inspect native Claude cache policy and model availability on TEST'
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate offline probe
-        run: bash -n scripts/hermes_m0_probe.sh
-      - name: Configure verified SSH
+      - name: Read exact dialogue and local numeric observer logs
         env:
           PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
         run: |
           set -euo pipefail
           install -d -m 700 ~/.ssh
           printf '%s\n' "$PRIVATE_KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
-      - name: Verify sites before probe
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        run: |
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url" || exit 1
-          done
-      - name: Disposable Hermes health and memory only
-        if: github.event_name == 'workflow_dispatch' && inputs.offline_probe == true
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-          MEMORY: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
-          RESERVE: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
-          DISK: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
-          CPU: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
-        run: |
-          set -euo pipefail
-          for value in "$MEMORY" "$RESERVE" "$DISK"; do [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]]; done
-          [[ "$CPU" =~ ^[0-9]+(\.[0-9]+)?$ ]]
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "deploy@$SSH_HOST" "HERMES_PROBE_IMAGE='nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b' HERMES_PROBE_MEMORY_MIB='$MEMORY' HERMES_PROBE_RESERVE_MIB='$RESERVE' HERMES_PROBE_DISK_MIB='$DISK' HERMES_PROBE_CPU_LIMIT='$CPU' timeout --signal=TERM --kill-after=30 480 bash -s" < scripts/hermes_m0_probe.sh
-      - name: Read-only VDS status and cleanup verification
-        if: always()
-        env:
-          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
-        run: |
-          set -euo pipefail
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          free -m
-          df -h /home/deploy
-          docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
-          for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
-            docker inspect --format '{{.Name}} running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name" || true
-          done
-          if docker container inspect psadmin-hermes-m0-probe >/dev/null 2>&1; then
-            echo 'WARNING: disposable probe still exists'
-          else
-            echo 'Disposable probe absent'
-          fi
-          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
+          import pathlib,re,json,urllib.request
+          root=pathlib.Path("/opt/hermes")
+          def hits(name,pat,n=4,limit=120):
+              p=root/name
+              if not p.is_file():return
+              lines=p.read_text().splitlines()
+              ix={j for i,l in enumerate(lines) if re.search(pat,l) for j in range(max(0,i-n),min(len(lines),i+n+1))}
+              if ix:print("SOURCE",name)
+              for j in sorted(ix)[:limit]:print(f"{j+1}: {lines[j]}")
+          hits("agent/agent_init.py",r'_anthropic_prompt_cache_policy|def _init_prompt_cache_config',12,120)
+          hits("agent/prompt_caching.py",r'def .*policy|def .*cache.*config|def .*enabled|custom|anthropic_messages',5,150)
+          hits("agent/conversation_loop.py",r'_use_prompt_caching|def _redecorate_prompt_cache_for_provider',4,100)
+          hits("hermes_cli/config_defaults.py",r'prompt_cach|cache_ttl|background_review|warmup_timeout',2,85)
+          hits("agent/transports/chat_completions.py",r'cache_control|prompt_cach',5,90)
+          hits("agent/transports/anthropic_messages.py",r'cache_control|prompt_cach',4,85)
+          # Only GET model catalogue; no inference or key output.
+          c=json.loads(pathlib.Path("/profile/config.yaml").read_text())
+          provider=c["providers"]["timeweb-test"]
+          try:
+              req=urllib.request.Request(provider["base_url"]+"/models",headers={"Authorization":"Bearer "+provider["api_key"]})
+              with urllib.request.urlopen(req,timeout=10) as resp: models=json.load(resp)
+              for m in models.get("data",[]):
+                  if m.get("id") in {"anthropic/claude-haiku-5-5","openai/gpt-6-luna"}:
+                      print("PROVIDER_MODEL",json.dumps({k:v for k,v in m.items() if k in {"id","pricing","price","cost_in","cost_out","context_length","supported_parameters"}}))
+          except Exception as e:print("MODEL_LIST_ERROR",type(e).__name__)
+          PY
           REMOTE
-      - name: Verify both sites independently
-        if: always()
-        run: |
-          status=0
-          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
-            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url") || status=1
-            printf '%s HTTP %s\n' "$url" "$code"
-            case "$code" in 200|301|302|303|307|308) ;; *) status=1 ;; esac
-          done
-          exit "$status"
