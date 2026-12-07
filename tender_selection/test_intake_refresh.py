@@ -225,28 +225,58 @@ class IntakeRefreshTests(TestCase):
         import json
         from decimal import Decimal
         from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from django.test import override_settings
+        from .models import DocumentPreview, Tender
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
+        url = 'https://zakupki.gov.ru/synthetic-command-contract'
+        clause = 'Изделие. Срок исполнения договора — 5 календарных дней.'
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw['source']['attachmentsInfo']['attachmentInfo'] = [{'url': url, 'fileName': 'Договор'}]
+        self.tender.notification_raw['source']['purchaseResponsibleInfo'] = {'responsibleOrgInfo': {'fullName': 'Заказчик'}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        DocumentPreview.objects.create(url=url, kind='docx', html=f'<p>{clause}</p>')
+        engines = []
         def run_selected(user, tender_id):
             self.assertEqual(tender_id, self.tender.pk)
             job = self.create_job()
-            self.run_job(job)
-            # This command test uses a mocked legacy extractor, not a staged
-            # gateway response. Supply the successful stage receipt explicitly.
-            # The actual staged executor is covered by SourceRetrievalTests.
-            self.assertIn(job.diagnostics.get('enrichment_state'), {'no_change', 'needs_review', 'no_data'})
-            for stage in ('documents', 'structure', 'national_regime', 'tz'):
-                job.diagnostics.setdefault('stages', {}).setdefault(stage, {'state': 'complete', 'cost_rub': '0'})
-            job.save(update_fields=['diagnostics'])
+            engine = GatewayDocumentEnricher(max_cost_rub=10)
+            engines.append(engine)
+            _run_document_analysis(job.pk, enricher=engine, router=self.router)
             return {'job_id': job.pk, 'started': True}
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            if 'blocks' in task:
+                return {'items': [{'id': block['id'], 'scope': 'global', 'source_ids': [],
+                    'purposes': ['conditions', 'structure', 'tz'],
+                    'facts': [{'quote': block['text']}],
+                    'risk_values': {'execution_days': {'value': 5, 'quote': '5 календарных дней'}}}
+                    for block in task['blocks']]}, {}
+            if 'requested_source_ids' in task:
+                block = next(iter(engines[-1].source_memory.blocks.values()))
+                return {'items': [{'source_id': pk, 'kind': 'finished', 'name': 'Изделие',
+                    'reason': 'Один готовый товар', 'evidence': [{'fragment_id': block['id'], 'quote': block['text']}],
+                    'goods': [{'name': 'Изделие', 'unit': 'шт', 'quantity_per_parent': 1}]}
+                    for pk in task['requested_source_ids']]}, {}
+            return {'items': [{'key': good['key'], 'characteristics': []} for good in task.get('goods', [])]}, {}
         output = io.StringIO()
-        with patch('tender_selection.services.refresh_document_analysis', side_effect=run_selected) as refresh:
-            call_command('prepare_tender_documents', tender_number=self.tender.purchase_number,
-                max_cost_rub=Decimal('14'), apply=True, full_refresh=True, stdout=output)
+        with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True, CALCULATION_V2_PREPARATION_ENABLED=False,
+            CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 1000000, 'max_output_tokens': 32000}}), patch('tender_selection.services.refresh_document_analysis', side_effect=run_selected) as refresh, patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw), patch('tender_selection.services.documents_html'), patch('tender_selection.services.extras_for'), patch('tender_selection.services._refresh_intake_profile', return_value='review'), patch('tenders.services._ai_gateway_json', side_effect=answer):
+            try:
+                call_command('prepare_tender_documents', tender_number=self.tender.purchase_number,
+                    max_cost_rub=Decimal('14'), apply=True, full_refresh=True, stdout=output)
+            except CommandError as exc:
+                self.fail(f'{exc}: {output.getvalue()}')
         reports = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(refresh.call_count, 2)
         self.assertEqual([report['cache_repeat'] for report in reports], [False, True])
         self.assertTrue(reports[1]['document_reused'])
         self.assertEqual(reports[1]['routes'][str(self.source.pk)]['state'], 'ready')
         self.assertEqual(self.router.route.call_count, 1)
+        self.assertTrue(all(report['steps']['risk']['state'] == 'complete' for report in reports))
+        self.tender.refresh_from_db()
+        self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
+        self.assertFalse(self.tender.risk_error)
 
     def test_routing_job_blocks_duplicate_click_and_progress_is_read_only(self):
         job = self.create_job(); job.status = 'routing'; job.diagnostics['refresh'] = {'stage': 'routing', 'label': 'Строим маршруты…'}; job.save()

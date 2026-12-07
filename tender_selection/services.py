@@ -2487,7 +2487,14 @@ def _refresh_shared_risk(job, enricher):
         job.diagnostics.setdefault('stages', {}).setdefault('risk', {}).update(state='partial', warning=str(exc))
         job.tender.risk_error = str(exc)[:300]
         job.tender.save(update_fields=['risk_error'])
-        job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'risk', 'reason': str(exc)})
+        job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'risk', 'reason': str(exc), 'affects_specification': False})
+    from django.conf import settings
+    risk_stage = job.diagnostics.get('stages', {}).get('risk') or {}
+    if settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED and risk_stage.get('state') == 'partial' and not any(
+            gap.get('stage') == 'risk' for gap in job.diagnostics.get('analysis_gaps', [])):
+        job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'risk',
+            'reason': risk_stage.get('warning') or 'Оценка рисков не завершена.',
+            'affects_specification': False})
     _publish_intake(job)
 
 

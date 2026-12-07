@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: psadmin-prod-risk-preflight
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   validate:
     if: github.ref == 'refs/heads/feature/prod-tender-risk-diagnostic'
