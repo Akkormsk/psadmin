@@ -1,0 +1,83 @@
+name: Read-only PROD replay of accepted source lineage
+on:
+  push:
+    branches: [feature/prod-accepted-source-lineage]
+    paths: ['.github/workflows/prod-accepted-source-lineage-replay.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay saved structure on actual data, no writes or paid calls
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          {
+            printf 'import base64\ncandidate = base64.b64decode("'
+            base64 -w0 tenders/calculation_v2_pipeline.py
+            printf '")\n'
+            cat <<'PY'
+          import json, sys, types
+          from unittest.mock import patch
+          from django.db import connection, transaction
+          from tender_selection.models import Tender
+          from tenders.models import TenderComputeJob, TenderCommercialItem, CalculationComponent, ComponentRoutePlan, TenderLine
+          from tenders import calculation_v2_pipeline as original
+          module = types.ModuleType("tenders._read_only_candidate")
+          module.__package__ = "tenders"
+          sys.modules[module.__name__] = module
+          exec(compile(candidate, "candidate_pipeline.py", "exec"), module.__dict__)
+          with transaction.atomic():
+              with connection.cursor() as cur:
+                  cur.execute("SET TRANSACTION READ ONLY")
+                  cur.execute("SHOW transaction_read_only")
+                  assert cur.fetchone()[0] == "on"
+              t = Tender.objects.get(purchase_number="0848300062226001136")
+              latest = TenderComputeJob.objects.filter(tender=t).order_by("-pk").first()
+              origin_id = latest.diagnostics["stages"]["structure"].get("reused_records", {}).get("12")
+              assert origin_id, "Original cache provenance unavailable"
+              origin = TenderComputeJob.objects.get(tender=t, pk=origin_id)
+              rows = origin.diagnostics["stages"]["structure"]["result"]
+              def identity():
+                  return {
+                      "goods": list(TenderCommercialItem.objects.filter(tender=t,status="active").order_by("pk").values_list("pk",flat=True)),
+                      "components": list(CalculationComponent.objects.filter(commercial_item__tender=t).order_by("pk").values_list("pk","commercial_item_id","source_item_id")),
+                      "routes": list(ComponentRoutePlan.objects.filter(commercial_item__tender=t).order_by("pk").values_list("pk","component_id")),
+                      "estimate_lines": list(TenderLine.objects.filter(estimate__tender=t).order_by("pk").values_list("pk","commercial_item_id")),
+                  }
+              before=identity()
+              results=[]
+              from copy import deepcopy
+              with patch("socket.socket.connect", side_effect=AssertionError("Network forbidden")), patch("tender_selection.services.documents_html"), patch("tenders.services._ai_gateway_json",side_effect=AssertionError("Paid call forbidden")):
+                  for label,pipeline in (("deployed",original),("candidate",module)):
+                      engine=pipeline.GatewayDocumentEnricher()
+                      sources=list(pipeline.document_analysis_sources(t)[0].values())
+                      quality=pipeline.assess_quality(t,sources)
+                      engine.prepare_stages(t,sources,quality["documents"])
+                      if any("fragment_id" in proof for r in rows for proof in (r.get("evidence") or []) if isinstance(proof,dict)):
+                          memory=engine._prepare_source_memory(latest)
+                          engine.source_memory=memory
+                          engine.source_fragments={key:{"doc_id":block["doc_id"],"text":block["text"],"section":block["location"],**({"visual":True} if block.get("image_index") else {})} for key,block in memory.blocks.items()}
+                      cached=deepcopy(rows)
+                      goods=engine.reconcile_structure(cached)
+                      assert cached==rows
+                      gaps=engine.validation_gaps
+                      results.append({"version":label,"gaps":gaps,"goods":len(goods),"refs":[[g["source_id"],g.get("accepted_source_item_id")] for g in goods]})
+                  assert any("Не подтверждена связь" in str(g.get("reason")) for g in results[0]["gaps"]), results
+                  assert not results[1]["gaps"], results
+                  assert results[1]["goods"]==len(before["goods"]), results
+                  assert identity()==before
+              print(json.dumps({"read_only":True,"paid_calls":0,"identities_preserved":True,"original_cache_job":origin.pk,"results":results},ensure_ascii=False))
+              transaction.set_rollback(True)
+          PY
+          } | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-web-1 python manage.py shell --no-imports"
