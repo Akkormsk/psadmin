@@ -358,3 +358,35 @@ class TenderDataOperationsTests(TestCase):
             ingest_source_items(self.tender)
         self.assertEqual(self.tender.v2_source_items.get().pk, source.pk)
         self.assertEqual(self.tender.v2_commercial_items.get().pk, good.pk)
+
+    def test_old_notice_without_normalized_annotation_keeps_accepted_working_ids(self):
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+        from tenders.tender_data import notification_source_fingerprint
+        from tenders.models import TenderCommercialItem, CalculationComponent
+        row = raw_item('Буклет', '100', '18.12', [
+            {'characteristicName': 'Материал', 'characteristicValue': 'Бумага'}])
+        self.tender.notification_raw = notification([row])
+        self.tender.save(update_fields=['notification_raw'])
+        source = ingest_source_items(self.tender)[0]
+        # Reproduce the historical representation without the new
+        # derived normalization field, not a different procurement.
+        facts = source.requirements['characteristics']
+        self.assertTrue(facts)
+        self.assertTrue(all('normalized_value' in fact for fact in facts))
+        source.requirements = {**source.requirements, 'characteristics': [
+            {key: value for key, value in fact.items() if key != 'normalized_value'} for fact in facts]}
+        source.save(update_fields=['requirements'])
+        good = build_commercial_items(tender=self.tender, sources=[source])[0]
+        original = (source.pk, good.pk, good.components.get().pk)
+        # The current parser also exposes the previously unavailable SID.
+        self.tender.notification_raw = notification([{**row, 'sid': 'stable-eis-position'}])
+        self.tender.save(update_fields=['notification_raw'])
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Identity must not use AI')):
+            current = ingest_source_items(self.tender)[0]
+            goods = build_commercial_items(tender=self.tender, sources=[current])
+        self.assertEqual((current.pk, goods[0].pk, goods[0].components.get().pk), original)
+        self.assertEqual(self.tender.v2_source_items.count(), 1)
+        self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 1)
+        self.assertEqual(CalculationComponent.objects.filter(commercial_item__tender=self.tender).count(), 1)
+        self.assertEqual(notification_source_fingerprint(source), notification_source_fingerprint(current))
