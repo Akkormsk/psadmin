@@ -126,7 +126,10 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
         "platform_toolsets": {"api_server": ["mcp-psadmin", "memory", "skills"]},
         # Let the pinned native agent manage context, deferral and caching
         # using its defaults. No workload-derived limits without evidence.
-        "tools": {"connectors": {"enabled": False}},
+        # The observed greeting used no tools but paid for the eager catalogue.
+        # Native bare bridge: retain every deferred capability, discover only on demand.
+        "tools": {"connectors": {"enabled": False},
+                  "tool_search": {"listing": "off"}},
         "plugins": {"enabled": ["psadmin-observer"]},
         "telemetry": {"shared_metrics": {"enabled": False, "send": False}},
         "fallback_providers": [],

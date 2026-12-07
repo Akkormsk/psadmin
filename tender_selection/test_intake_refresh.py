@@ -49,7 +49,9 @@ class IntakeRefreshTests(TestCase):
         return TenderComputeJob.objects.get(pk=result['job_id'])
 
     def run_job(self, job):
-        with patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw) as notification, patch('tender_selection.services.extras_for'), patch('tenders.calculation_v2_pipeline.enrich_suspicious_tender', return_value={'created': [], 'state': 'no_change', 'diagnostics': []}) as enrich:
+        # This synchronous invocation runs inside TestCase's outer transaction.
+        # The production worker owns its connection; keep the test connection open.
+        with patch('django.db.close_old_connections'), patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw) as notification, patch('tender_selection.services.extras_for'), patch('tenders.calculation_v2_pipeline.enrich_suspicious_tender', return_value={'created': [], 'state': 'no_change', 'diagnostics': []}) as enrich:
             _run_document_analysis(job.pk, enricher=Mock(cost_rub=0, diagnostics={}), router=self.router)
         job.refresh_from_db()
         return notification, enrich
