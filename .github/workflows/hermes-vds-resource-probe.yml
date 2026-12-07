@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.event.head_commit.message == 'Verify native cache policy and Timeweb Anthropic route without inference'
+    if: github.event.head_commit.message == 'Verify installed Hermes native Anthropic transport configuration'
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
@@ -30,23 +30,21 @@ jobs:
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
-          import pathlib,re,json,urllib.request,urllib.error
+          import pathlib,re
           root=pathlib.Path("/opt/hermes")
-          for p in (root/"agent").rglob("*.py"):
+          for p in (root/"providers").rglob("*.py"):
+              if p.name not in {"custom.py","base.py","anthropic.py","registry.py","__init__.py"}:continue
               lines=p.read_text().splitlines()
-              for i,l in enumerate(lines):
-                  if "def _anthropic_prompt_cache_policy(" in l:
-                      print("SOURCE",str(p.relative_to(root)))
-                      for j in range(i,min(i+85,len(lines))):print(f"{j+1}: {lines[j]}")
-          # An empty invalid request cannot generate an answer; avoid even that:
-          # GET and OPTIONS only, status codes are evidence of routing, not auth/model acceptance.
-          c=json.loads(pathlib.Path("/profile/config.yaml").read_text())
-          key=c["providers"]["timeweb-test"]["api_key"]
-          for path in ("/v1/messages","/v1/models"):
-              try:
-                  req=urllib.request.Request("https://api.timeweb.ai"+path,headers={"Authorization":"Bearer "+key,"x-api-key":key,"anthropic-version":"2023-06-01"})
-                  with urllib.request.urlopen(req,timeout=10) as r:print("ROUTE_GET",path,r.status)
-              except urllib.error.HTTPError as e:print("ROUTE_GET",path,e.code)
-              except Exception as e:print("ROUTE_ERROR",path,type(e).__name__)
+              ix={j for i,l in enumerate(lines) if re.search(r'prompt_cache|anthropic_messages|def .*custom',l) for j in range(max(0,i-3),min(len(lines),i+4))}
+              if ix:
+                  print("SOURCE",str(p.relative_to(root)))
+                  for j in sorted(ix)[:100]:print(f"{j+1}: {lines[j]}")
+          for p in [root/"run_agent.py",root/"agent"/"agent_runtime_helpers.py",root/"agent"/"transports"/"anthropic.py",root/"hermes_cli"/"runtime_provider.py"]:
+              if not p.exists():continue
+              lines=p.read_text().splitlines()
+              ix={j for i,l in enumerate(lines) if re.search(r'def _anthropic_prompt_cache_policy|api_mode.*anthropic_messages|def .*anthropic.*client|base_url.*anthropic|Anthropic\(',l) for j in range(max(0,i-3),min(len(lines),i+20))}
+              if ix:
+                  print("SOURCE",str(p.relative_to(root)))
+                  for j in sorted(ix)[:150]:print(f"{j+1}: {lines[j]}")
           PY
           REMOTE
