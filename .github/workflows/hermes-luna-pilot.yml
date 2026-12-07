@@ -19,7 +19,7 @@ jobs:
       DJANGO_SECRET_KEY: ci-only
       DB_ENGINE: sqlite
       # Owner approved one Responses API retry within the existing capped key budget.
-      PAID_PILOT_APPROVED: '1'
+      PAID_PILOT_APPROVED: '0'
     steps:
       - uses: actions/checkout@v4
         with:

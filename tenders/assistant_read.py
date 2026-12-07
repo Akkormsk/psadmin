@@ -413,6 +413,29 @@ def catalogue(*, compact=False):
     return items
 
 
+def compact_read_fields(identifier, relation=None):
+    """Agent-facing field list derived from the same public ORM metadata.
+
+    Default to direct fields; expand only a requested safe forward relation.
+    Do not generate the old exhaustive per-path filter schema.
+    """
+    model, entity, fields = _entity(identifier)
+    prefix = ""
+    if relation:
+        descriptor = _path(model, fields, relation)
+        if descriptor["kind"] != "relation" or relation.count(".") >= MAX_RELATION_DEPTH:
+            raise ReadPlanError("Укажите разрешённую связь для просмотра её полей")
+        fields = _base_fields(descriptor["field"].related_model, include_annotations=False)
+        prefix = relation + "."
+    entries = []
+    for name, descriptor in sorted(fields.items()):
+        field = _catalog_field(prefix + name, descriptor, include_related=False)
+        entries.append({key: field[key] for key in
+                        ("name", "label", "type", "kind", "choices", "help_text", "relation")
+                        if key in field})
+    return {"entity": entity, "fields": entries, "views": _business_views(model)}
+
+
 def describe_entity(identifier):
     """Return one entity's current public metadata without a global catalogue."""
     model, entity, fields = _entity(identifier)

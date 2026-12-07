@@ -3,6 +3,7 @@ from importlib.util import find_spec
 from unittest import skipUnless
 from unittest.mock import patch
 import re
+import json
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
@@ -92,6 +93,29 @@ class MCPBusinessTests(TestCase):
         self.assertEqual(result, shared)
         details = self.bridge.call_tool("describe_read", {"resource": "read_tender_selection_tender_history"})
         self.assertIn("planned_profit", [field["name"] for field in details["metadata"]["fields"]])
+
+    @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
+    def test_direct_read_discovery_compact_metadata_and_recoverable_error(self):
+        from mcp import Client
+        async def exercise():
+            async with Client(build_mcp_read_server(self.bridge)) as client:
+                catalogue = await client.list_tools()
+                tool = next(t for t in catalogue.tools if t.name == "read_tender_selection_tender_history")
+                fields = tool.input_schema["properties"]["plan"]["properties"]["fields"]["description"]
+                self.assertIn("purchase_number — Номер закупки", fields)
+                self.assertIn("planned_profit", fields)
+                details = await client.call_tool("describe_read", {"resource": tool.name})
+                self.assertFalse(details.is_error)
+                self.assertLess(len(json.dumps(details.structured_content, ensure_ascii=False).encode()), 20000)
+                self.assertNotIn("schema", details.structured_content)
+                self.assertIn("purchase_number", [f["name"] for f in details.structured_content["metadata"]["fields"]])
+                rejected = await client.call_tool(tool.name, {"plan": {"fields": ["number"]}})
+                self.assertTrue(rejected.is_error)
+                self.assertIn("Недоступное поле", rejected.content[0].text)
+                result = await client.call_tool(tool.name, {"plan": {"fields": ["purchase_number", "planned_profit"]}})
+                self.assertFalse(result.is_error)
+                self.assertNotIn("display", result.structured_content)
+        async_to_sync(exercise)()
 
     @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
     def test_external_action_preview_and_existing_web_confirmation(self):

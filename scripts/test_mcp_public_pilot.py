@@ -108,9 +108,10 @@ def exercise_hermes(url, key):
     # JSON is valid YAML. Only the isolated profile gets these two credentials.
     config = {
         "model": {"provider": "custom:timeweb-test", "default": model},
+        # Native Hermes named provider. Keep both supported config formats until
+        # the pinned version's resolution is independently verified.
         "providers": {"timeweb-test": {"base_url": "https://api.timeweb.ai/v1",
             "api_key": key, "default_model": model, "transport": "codex_responses"}},
-        # Legacy named provider syntax supported by the pinned Hermes release.
         "custom_providers": [{"name": "timeweb-test", "base_url": "https://api.timeweb.ai/v1",
             "api_key": key, "model": model, "api_mode": "codex_responses"}],
         "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0,
@@ -120,6 +121,9 @@ def exercise_hermes(url, key):
             "tools": {"include": ["describe_read", "read_cash_transactions",
                 "read_tender_selection_tender_history", "action_cash_transaction_create",
                 "action_status"], "prompts": False, "resources": False}}},
+        # For this five-tool benchmark, expose the tools directly. The full
+        # production catalogue can use Hermes' native progressive tool search.
+        "tools": {"tool_search": {"enabled": "off"}},
         "fallback_providers": [],
         "auxiliary": {"title_generation": {"enabled": False, "model_upgrade_enabled": False}},
     }

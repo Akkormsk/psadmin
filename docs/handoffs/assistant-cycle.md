@@ -13,3 +13,5 @@ Owner confirmed separate capped key. One paid pilot authorized; model catalog an
 First paid attempt 47804995116: model discovery and MCP discovery PASS, API 400 tool+reasoning, no business tool calls. Prepared none + optional SSE GET 405 fix, offline tests; paid gate disabled. Actual spending unknown; no rerun until agreement.
 
 Owner approved one native Responses API retry, same Luna and existing budget. Named custom provider codex_responses, medium. SSE regression PASS. Exact commit-message gate, no auto-reruns. No VDS or PROD changes.
+
+Responses pilot works but archive number failed; 64s/20 calls. Owner requests native Hermes best practices. Compact direct field descriptions, optional relation details, remove display duplication, safe READ validation feedback, native direct tools for small benchmark. No new registry or search layer. Paid gate disabled; offline tests first.
