@@ -40,4 +40,4 @@ jobs:
       - run: node --check static/tenders/workboards-drag.js && node --check static/tender_selection/product-editing.js && node --check static/tender_selection/economy.js
       - name: Offline targeted regressions
         run: |
-          python manage.py test tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy tenders.test_input_dependencies tender_selection.test_product_workspace orders.test_orders --noinput -v 2
+          python manage.py test tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy tenders.test_input_dependencies tender_selection.test_product_workspace orders.test_orders tender_selection.test_intake_refresh tender_selection.test_risk_trigger tender_selection.test_risk_policy tenders.test_intake_worker tenders.test_source_memory tenders.test_source_routes tenders.test_gateway_budget --noinput -v 2

@@ -76,12 +76,19 @@ def _risk_badge(tender) -> dict:
     """Светофор по итоговому уровню оценки, а пока её нет — её состояние."""
     if (tender.risk_assessment or {}).get('stale'):
         return {'state': 'warn', 'text': 'риск: нужна повторная проверка'}
-    if tender.risk_error:
-        return {"state": "error", "text": "риск: ошибка"}
-    if not tender.risk_checked_at or "risk_factors" not in (tender.risk_assessment or {}):
-        return {"state": "pending", "text": "риск: ожидает"}
+    from .risk_assessment import preliminary_summary
+    from .notification import parse_notification
     from .national_regime import risk_projection
-    assessment = risk_projection(tender, tender.risk_assessment)
+    saved = tender.risk_assessment or {}
+    if not tender.risk_checked_at and not tender.notification_raw:
+        return {"state": "pending", "text": "риск: ожидает"}
+    assessment = risk_projection(tender, saved or preliminary_summary(parse_notification(tender.notification_raw or {})))
+    if assessment.get("preliminary"):
+        labels = {"low": "низкий", "medium": "средний", "high": "высокий", "unknown": "уточняется"}
+        level = assessment.get("risk_level", "unknown")
+        return {"state": "error" if level == "high" else "warn", "text": "риск: " + labels.get(level, "уточняется") + " (предв.)"}
+    if tender.risk_error and not saved:
+        return {"state": "error", "text": "риск: ошибка"}
     return {
         "low": {"state": "ok", "text": "риск: низкий"},
         "medium": {"state": "warn", "text": "риск: средний"},

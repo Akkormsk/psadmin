@@ -2505,6 +2505,10 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
                     if not previous:
                         raise ValueError("Не удалось загрузить извещение. Повторите обновление позже.")
                     warnings.append("Извещение не обновлено: ЕИС не ответила; использованы сохранённые данные.")
+            from .risk_assessment import save_preliminary_risk
+            if save_preliminary_risk(job.tender):
+                job.diagnostics.setdefault('stages', {})['risk_preliminary'] = {'state': 'complete', 'cost_rub': '0'}
+                _publish_intake(job)
             if job.trigger == "manual_document_refresh":
                 extras_for(job.tender)
         sources = ingest_source_items(job.tender)
@@ -2559,6 +2563,21 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
             _refresh_phase(job, "national_regime", "Проверяем требования 1875…")
             from .national_regime import tender_items
             job.diagnostics["national_regime_items"] = len(tender_items(job.tender))
+        if not routes_only:
+            from .risk_assessment import save_preliminary_risk
+            save_preliminary_risk(job.tender)
+            if isinstance(enricher, GatewayDocumentEnricher) and job.tender.law == "fz44" and job.tender.source == Tender.EIS:
+                _refresh_phase(job, "risk", "Оцениваем условия закупки…")
+                from .risk_assessment import refresh_risk_from_conditions
+                from tenders.services import TenderAIError
+                try:
+                    refresh_risk_from_conditions(job, enricher)
+                except (ValueError, TenderAIError) as exc:
+                    job.diagnostics.setdefault("stages", {}).setdefault("risk", {}).update(state="partial", warning=str(exc))
+                    job.tender.risk_error = str(exc)[:300]
+                    job.tender.save(update_fields=["risk_error"])
+                    job.diagnostics.setdefault("analysis_gaps", []).append({"stage": "risk", "reason": str(exc)})
+                _publish_intake(job)
         if items_only and not routes_only:
             job.diagnostics['items_only'] = True
             job.diagnostics.setdefault('stages', {})['routing'] = {'state': 'deferred', 'cost_rub': '0'}
@@ -2604,21 +2623,6 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
             from .profile_triage import profile_is_current
             if not profile_is_current(job.tender):
                 job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'profile', 'reason': 'Проверка соответствия профилю не получена.'})
-        if (not routes_only and isinstance(enricher, GatewayDocumentEnricher)
-                and job.tender.law == "fz44" and job.tender.source == Tender.EIS
-                and (job.trigger == "manual_document_refresh" or _risk_eligible(job.tender))):
-            _refresh_phase(job, "risk", "Оцениваем условия закупки…")
-            from .risk_assessment import refresh_risk_from_conditions
-            # Only the remaining common budget is available; routing has already run.
-            enricher.max_cost_rub = minimum_cost_limit(enricher.max_cost_rub, remaining_cost_limit(total_cap, profile_cost + Decimal(str(getattr(router, "cost_rub", 0) or 0))))
-            try:
-                refresh_risk_from_conditions(job, enricher)
-            except (ValueError, TenderAIError) as exc:
-                job.diagnostics.setdefault("stages", {}).setdefault("risk", {}).update(state="partial", warning=str(exc))
-                job.tender.risk_error = str(exc)[:300]
-                job.tender.save(update_fields=["risk_error"])
-                job.diagnostics.setdefault("analysis_gaps", []).append({"stage": "risk", "reason": str(exc)})
-            _publish_intake(job)
         job.diagnostics.update(source_item_count=len(sources), derived_item_count=len(result["created"]), enrichment_used=bool(result["created"]), routing_item_count=len(decisions), routing=getattr(router, "diagnostics", {}), routes_only=routes_only)
         from django.conf import settings
         if settings.CALCULATION_V2_PREPARATION_ENABLED:

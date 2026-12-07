@@ -171,7 +171,10 @@ def mark_tender_inputs_changed(tender, *, commercial_ids=()):
         current = Tender.objects.using(using).select_for_update().get(pk=tender.pk)
         if current.status == Tender.DISMISSED:
             return
-        if current.risk_assessment and not current.risk_assessment.get('stale'):
+        from .source_memory import signature
+        notice_only_current = bool(current.risk_assessment and current.risk_assessment.get('preliminary')
+            and current.risk_assessment.get('notice_key') == signature(current.notification_raw or {}))
+        if current.risk_assessment and not current.risk_assessment.get('stale') and not notice_only_current:
             saved = TenderAnalysis.objects.using(using).filter(tender=current, kind='risk', commercial_item__isnull=True, component__isnull=True).order_by('-pk').first()
             if saved is None or saved.result != current.risk_assessment:
                 historical = TenderAnalysis(tender=current, kind='risk', result=deepcopy(current.risk_assessment),

@@ -54,6 +54,25 @@ class IntakeRefreshTests(TestCase):
         job.refresh_from_db()
         return notification, enrich
 
+    def test_notice_risk_is_persisted_before_document_processing(self):
+        from .models import Tender
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.save(update_fields=['law', 'source'])
+        job = self.create_job()
+        def incomplete(job, engine):
+            job.tender.refresh_from_db()
+            self.assertTrue(job.tender.risk_assessment['preliminary'])
+            self.assertIsNotNone(job.tender.risk_checked_at)
+            self.assertIsNone(engine.max_cost_rub)
+            raise ValueError('Документы пока недоступны')
+        with patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw), patch('tender_selection.services.extras_for'), patch('tender_selection.services._refresh_intake_profile', return_value='fit'), patch('tender_selection.services._staged_document_analysis', side_effect=incomplete):
+            _run_document_analysis(job.pk, router=self.router)
+        self.tender.refresh_from_db()
+        self.assertTrue(self.tender.risk_assessment['preliminary'])
+        self.assertIn('risk_factors', self.tender.risk_assessment)
+        job.refresh_from_db()
+        self.assertEqual(job.diagnostics['stages']['risk_preliminary']['cost_rub'], '0')
+
     def test_incomplete_source_binding_still_builds_preliminary_routes(self):
         from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
         job = self.create_job()

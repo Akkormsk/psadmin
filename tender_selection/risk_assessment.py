@@ -59,8 +59,36 @@ def preliminary_summary(card: dict) -> dict:
         result["contract_security"] = contract_security
     elif money.get("treasury_support"):
         result["contract_security"] = "требуется казначейское сопровождение"
+    from .risk_policy import percentage
+    facts = {}
+    for key, source in (("application_security_percent", "app_guarantee_part"),
+                        ("contract_security_percent", "contract_guarantee_part")):
+        value = percentage(money.get(source))
+        if value is not None:
+            facts[key] = str(value)
+    result["risk_facts"] = facts
     return result
 
+
+def save_preliminary_risk(tender):
+    """Publish notice facts before paid work; never downgrade a current full assessment."""
+    from .models import Tender
+    from .notification import parse_notification
+    from .services import _classify, _save_risk_result, _risk_input_fingerprint
+    from tenders.source_memory import signature
+    tender.refresh_from_db(fields=["notification_raw", "conditions", "risk_assessment", "risk_checked_at", "risk_error"])
+    if tender.law != "fz44" or tender.source != Tender.EIS or not tender.notification_raw or tender.status == Tender.DISMISSED:
+        return False
+    previous = tender.risk_assessment or {}
+    if previous.get("conditions_key") and not previous.get("stale"):
+        return True
+    card = parse_notification(tender.notification_raw)
+    data = preliminary_summary(card)
+    data["notice_key"] = signature(tender.notification_raw)
+    data.update(_classify(data["risk_facts"]))
+    if previous == data and tender.risk_checked_at:
+        return True
+    return _save_risk_result(tender, data, [], expected_inputs=_risk_input_fingerprint(tender))
 
 
 # Risk policy is applied locally; only missing semantic facts are interpreted
@@ -249,7 +277,7 @@ def refresh_risk_from_conditions(job, enricher):
     metrics = {"state": "complete", "cost_rub": "0", "first_pass": True}
     if missing:
         if job.diagnostics.get("awaiting_budget") or job.diagnostics.get("billing_uncertain"):
-            unavailable("Не хватает бюджета на уточнение сохранённых условий.")
+            unavailable("Уточнение сохранённых условий пока недоступно.")
             return
         enricher._use_context("Условия из единого сохранённого разбора закупки.", [])
         enricher.context_fragment_ids = []
