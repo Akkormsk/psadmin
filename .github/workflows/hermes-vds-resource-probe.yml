@@ -1,4 +1,5 @@
 name: Hermes offline VDS resource probe
+# 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
 on:
   push:
     branches: [feature/hermes-implementation]
