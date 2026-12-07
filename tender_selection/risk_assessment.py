@@ -247,7 +247,7 @@ def validated_facts(rows, excerpts, *, issues=None):
     return facts, evidence
 
 
-def merge_evidence(facts_and_basis):
+def merge_evidence(facts_and_basis, *, issues=None):
     """Conflicting readings remain unknown instead of guessing a governing term."""
     values, basis, conflicts = {}, {}, set()
     for facts, sources in facts_and_basis:
@@ -261,6 +261,8 @@ def merge_evidence(facts_and_basis):
             else:
                 values[key] = value
                 basis.setdefault(key, []).extend(row for row in sources[key] if row not in basis.get(key, []))
+    if issues is not None:
+        issues.extend({'field': key, 'reason': 'Противоречащие подтверждённые значения.'} for key in sorted(conflicts))
     return values, basis
 
 
@@ -299,7 +301,7 @@ def refresh_risk_from_conditions(job, enricher):
         excerpts = condition_excerpts(tender, job, context=context)
     else:
         excerpts = condition_excerpts(tender, job if "tender_conditions" in job.diagnostics else None)
-    if not reading_complete and ("tender_conditions" not in job.diagnostics or not excerpts):
+    if not reading_complete and not excerpts:
         unavailable("Общий разбор документов не завершён.")
         return
     card = parse_notification(tender.notification_raw or {})
@@ -355,7 +357,24 @@ def refresh_risk_from_conditions(job, enricher):
             interpretation_pending = True
             metrics = stages.get("risk", metrics)
             issues.append({'field': 'response', 'reason': str(exc)})
-    facts, basis = merge_evidence(collected)
+    # Retain already confirmed facts from this exact source revision when
+    # a later partial response omits them. A conflicting value remains unknown.
+    if previous.get("risk_input_key") == expected and not previous.get("stale"):
+        old_facts, old_basis = {}, {}
+        for field, proofs in (previous.get("risk_basis") or {}).items():
+            value = previous.get("risk_facts", {}).get(field)
+            if field not in _FIELDS or value is None or not isinstance(proofs, list) or not proofs:
+                continue
+            def same_source(proof, excerpt):
+                ref, current = proof.get("source_ref"), excerpt.get("source_ref")
+                return bool(ref and current and ref.get("document_id") == current.get("document_id")
+                    and ref.get("fragment_id") == current.get("fragment_id")
+                    and isinstance(proof.get("quote"), str) and proof["quote"].strip()
+                    and _normalized_quote(proof["quote"]) in _normalized_quote(excerpt["quote"]))
+            if all(any(same_source(proof, excerpt) for excerpt in excerpts) for proof in proofs):
+                old_facts[field], old_basis[field] = value, proofs
+        collected.append((old_facts, old_basis))
+    facts, basis = merge_evidence(collected, issues=issues)
     # Preserve notice facts alongside the contract findings. Unknown and
     # verified absence are separate states, and conflicts are never absence.
     data = preliminary_summary(card)

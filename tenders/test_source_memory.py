@@ -378,6 +378,59 @@ class SourceRetrievalTests(TestCase):
         self.assertTrue(job.diagnostics['stages']['risk']['reused'])
         self.assertEqual(job.diagnostics['stages']['risk']['cost_rub'], '0')
 
+    @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
+    def test_read_facts_survive_unbound_product_and_product_edit_without_reread(self):
+        from tender_selection.risk_assessment import refresh_risk_from_conditions
+        from tender_selection.services import _risk_input_fingerprint
+        from .document_evidence import risk_reading_context
+        from .tender_data import mark_tender_inputs_changed
+        from .models import TenderAnalysis
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw = {'source': {'attachmentsInfo': {'attachmentInfo': [
+            {'url': self.documents[0]['url'], 'fileName': 'Договор'}]}}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        clause = 'Срок исполнения договора — 5 календарных дней.'
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(html=f'<p>{clause}</p><p>Материал изделия — картон.</p>')
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        engine = self.engine()
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            rows = []
+            for block in task['blocks']:
+                row = {'id': block['id'], 'source_ids': [], 'facts': [{'quote': block['text']}]}
+                if '5 календарных дней' in block['text']:
+                    row.update(scope='global', purposes=['conditions'], risk_values={'execution_days': {'value': 5, 'quote': '5 календарных дней'}})
+                else:
+                    row.update(scope='unassigned', purposes=['tz'], reason='Не установлена конкретная позиция')
+                rows.append(row)
+            return {'items': rows}, {}
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.read_source_memory(job)
+        self.assertTrue(job.diagnostics['source_reading']['complete'])
+        self.assertEqual(job.diagnostics['source_reading']['assignments'], [])
+        context, complete = risk_reading_context(self.tender, job)
+        self.assertTrue(complete)
+        self.assertEqual(len(context['conditions']), 1)
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No repeated reading or risk call')):
+            refresh_risk_from_conditions(job, engine)
+        self.tender.refresh_from_db()
+        self.assertEqual(job.diagnostics['stages']['risk']['state'], 'complete')
+        self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
+        self.assertTrue(self.tender.risk_assessment['risk_basis']['execution_days'][0]['source_ref']['fragment_id'])
+        original = _risk_input_fingerprint(self.tender)
+        self.source.original_text = 'Уточнённое изделие'
+        self.source.save(update_fields=['original_text'])
+        mark_tender_inputs_changed(self.tender)
+        self.assertEqual(_risk_input_fingerprint(self.tender), original)
+        self.assertFalse(self.tender.risk_assessment.get('stale'))
+        self.assertTrue(TenderAnalysis.objects.filter(tender=self.tender, kind='risk', is_current=True).exists())
+        repeated = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No repeated reading or risk call')):
+            resumed = self.engine()
+            resumed.read_source_memory(repeated)
+            refresh_risk_from_conditions(repeated, resumed)
+        self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
+
     def test_item_fingerprint_survives_repartition_and_changes_with_its_source(self):
         engine = self.engine()
         memory = SourceMemory([{'id': 'a', 'doc_id': 1, 'version': 'v', 'location': '1', 'text': 'Цвет синий'}],

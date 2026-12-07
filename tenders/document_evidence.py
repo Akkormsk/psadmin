@@ -341,7 +341,7 @@ def risk_reading_context(tender, job):
         entry = {'section': fragment.get('location', ''), 'document': {'name': names[link.source_key]},
                  'scope': scope if scope in {'global', 'item', 'unassigned'} else 'unassigned',
                  'facts': [fact_map[key] for key in keys if key in fact_map],
-                 'source_ref': {key: ref[key] for key in ('document_id', 'fragment_id', 'binding_key') if key in ref}}
+                 'source_ref': {key: ref[key] for key in ('document_id', 'fragment_id') if key in ref}}
         if isinstance(original.get('risk_values'), dict):
             entry['risk_values'] = original['risk_values']
         if original.get('risk_unresolved_fields'):

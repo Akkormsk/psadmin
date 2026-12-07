@@ -106,7 +106,12 @@ class InputDependenciesSmokeTests(TestCase):
         def answer(job_arg, stage, instruction, task, **kwargs):
             self.assertEqual(stage, 'risk')
             self.assertEqual(task['excerpts'][0]['quote'], quote)
-            decide_document_proposals(self.admin, self.tender.pk, self.parents[0].pk, 'accept', schedule_routes=False)
+            # Change a genuine risk input during interpretation, not an
+            # unrelated accepted product. Publication must still reject it.
+            self.tender.notification_raw = {**self.tender.notification_raw, 'test_revision': 'new-notice'}
+            self.tender.save(update_fields=['notification_raw'])
+            from .tender_data import mark_tender_inputs_changed
+            mark_tender_inputs_changed(self.tender)
             return [{'facts': {'execution_days': 30}, 'basis': {'execution_days': ['1']}}], {'cost_rub': '0'}
 
         enricher.ask_stage.side_effect = answer

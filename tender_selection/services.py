@@ -906,7 +906,9 @@ def _risk_input_fingerprint(tender):
 def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
     from tenders.tender_data import save_analysis_projection
     input_key = expected_inputs or _risk_input_fingerprint(tender)
-    data = {**data, 'risk_input_key': input_key}
+    # Legacy manually seeded snapshots cannot claim independent provenance.
+    if data.get('conditions_key') or data.get('notice_key'):
+        data = {**data, 'risk_input_key': input_key}
     return save_analysis_projection(tender, kind='risk', input_fingerprint=input_key,
         values={'risk_assessment': data, 'risk_assessment_docs': document_names,
                 'risk_checked_at': timezone.now(), 'risk_error': ''},
@@ -2170,6 +2172,7 @@ def _staged_document_analysis(job, enricher):
         return {'created': [], 'state': previous.diagnostics['enrichment_state'], 'diagnostics': []}
 
     from django.conf import settings
+    risk_published = False
     if getattr(settings, 'CALCULATION_V2_SOURCE_MEMORY_ENABLED', False):
         from tenders.services import TenderAIError
         for active_stage, execute in (('source_reading', enricher.read_source_memory), ('source_binding', enricher.bind_source_memory)):
@@ -2181,10 +2184,14 @@ def _staged_document_analysis(job, enricher):
                 stages[active_stage] = {**stages.get(active_stage, {}), 'state': 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'failed', 'outcome': 'source_only', 'warning': str(exc)}
                 job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
                 _publish_intake(job)
+            if active_stage == 'source_reading' and (job.diagnostics.get('source_reading') or {}).get('storage') == 'documents':
+                # The read facts are already durable. Neither risk publication
+                # nor its coverage waits for product assignment.
+                _refresh_shared_risk(job, enricher)
+                risk_published = True
 
-    # Conditions are independent of item composition and specification.
-    # Do not wait for a potentially expensive or unsuccessful item stage.
-    _refresh_shared_risk(job, enricher)
+    if not risk_published:
+        _refresh_shared_risk(job, enricher)
 
     def ask(name, label, instruction, task, validator, limit, fallback):
         from tenders.services import TenderAIError
