@@ -67,6 +67,7 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
+          docker exec -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports -c 'import os,json; from django.conf import settings; from django.contrib.auth import get_user_model; assert os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1" and settings.DATABASES["default"]["HOST"]=="test-db"; print("TEST_ADMIN_ACCOUNTS="+json.dumps(list(get_user_model().objects.filter(is_superuser=True).order_by("pk").values("id","username","is_active","is_staff")),ensure_ascii=False))'
           free -m
           df -h /home/deploy
           docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
