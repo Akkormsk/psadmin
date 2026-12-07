@@ -1,4 +1,6 @@
 from datetime import date
+from importlib.util import find_spec
+from unittest import skipUnless
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
@@ -63,13 +65,14 @@ class MCPReadBridgeTests(TestCase):
         with self.assertRaises(AssistantToolError):
             self.bridge.call_tool(self.tool, {"plan": {"fields": ["id"]}})
 
+    @skipUnless(find_spec('mcp'), 'MCP SDK installed in dedicated contract CI')
     def test_official_mcp_client_in_memory(self):
         from mcp import Client
 
         async def exercise():
             async with Client(build_mcp_read_server(self.bridge)) as client:
                 tools = await client.list_tools()
-                self.assertEqual([tool.name for tool in tools], [self.tool])
+                self.assertEqual([tool.name for tool in tools.tools], [self.tool])
                 result = await client.call_tool(self.tool, {"plan": {"fields": ["id", "amount"]}})
                 self.assertFalse(result.is_error)
                 self.assertEqual(result.structured_content["total_count"], 2)
