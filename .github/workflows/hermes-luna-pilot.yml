@@ -10,14 +10,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pilot:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/hermes-implementation' && github.run_attempt == 1
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/hermes-implementation' && github.run_attempt == 1 && github.event.head_commit.message == 'test: one approved Luna Responses pilot'
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     env:
       DJANGO_SECRET_KEY: ci-only
       DB_ENGINE: sqlite
-      # First approved attempt finished. Do not spend again without explicit approval.
-      PAID_PILOT_APPROVED: '0'
+      # Owner approved one Responses API retry within the existing capped key budget.
+      PAID_PILOT_APPROVED: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-mcp.txt
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /mcp-socket
           docker pull nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
-      - name: One Hermes Luna turn against synthetic MCP
+      - name: One Hermes Luna Responses turn against synthetic MCP
         if: steps.gate.outputs.ready == 'true'
         env:
           PSADMIN_HERMES_TEST_GATEWAY_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}

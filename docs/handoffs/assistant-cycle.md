@@ -11,3 +11,5 @@ Owner approved Hermes+Timeweb Gateway Luna, initial budget 20 RUB, TEST only. Pr
 Owner confirmed separate capped key. One paid pilot authorized; model catalog and MCP discovery precede inference. No VDS changes. Report actual output/usage and disable gate after run.
 
 First paid attempt 47804995116: model discovery and MCP discovery PASS, API 400 tool+reasoning, no business tool calls. Prepared none + optional SSE GET 405 fix, offline tests; paid gate disabled. Actual spending unknown; no rerun until agreement.
+
+Owner approved one native Responses API retry, same Luna and existing budget. Named custom provider codex_responses, medium. SSE regression PASS. Exact commit-message gate, no auto-reruns. No VDS or PROD changes.

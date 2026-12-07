@@ -107,10 +107,14 @@ def exercise_hermes(url, key):
     print("Verified Gateway model: " + model, flush=True)
     # JSON is valid YAML. Only the isolated profile gets these two credentials.
     config = {
-        "model": {"provider": "custom", "default": model,
-                  "base_url": "https://api.timeweb.ai/v1", "api_key": key},
+        "model": {"provider": "custom:timeweb-test", "default": model},
+        "providers": {"timeweb-test": {"base_url": "https://api.timeweb.ai/v1",
+            "api_key": key, "default_model": model, "transport": "codex_responses"}},
+        # Legacy named provider syntax supported by the pinned Hermes release.
+        "custom_providers": [{"name": "timeweb-test", "base_url": "https://api.timeweb.ai/v1",
+            "api_key": key, "model": model, "api_mode": "codex_responses"}],
         "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0,
-                  "reasoning_effort": "none"},
+                  "reasoning_effort": "medium"},
         "mcp_servers": {"psadmin": {"url": url, "headers": HEADERS,
             "supports_parallel_tool_calls": False, "timeout": 10, "connect_timeout": 10,
             "tools": {"include": ["describe_read", "read_cash_transactions",
@@ -148,9 +152,9 @@ def exercise_hermes(url, key):
             print(sanitized(probe)[-3000:], flush=True)
             if probe.returncode or "read_cash_transactions" not in probe.stdout + probe.stderr:
                 raise RuntimeError("Hermes MCP discovery not verified; no completion sent")
-            print("Hermes MCP discovery verified; starting one approved Luna turn", flush=True)
+            print("Hermes MCP discovery verified; starting one approved Luna Responses turn", flush=True)
             completed = subprocess.run(command + [
-                "chat", "--oneshot", "--provider", "custom", "--model", model,
+                "chat", "--oneshot", "--provider", "custom:timeweb-test", "--model", model,
                 "--toolsets", "mcp-psadmin", "--max-turns", "12", "-q", task,
             ], capture_output=True, text=True, timeout=300)
             # Never dump the profile, credentials or unbounded provider errors.
