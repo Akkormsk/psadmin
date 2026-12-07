@@ -474,6 +474,7 @@ class GatewayDocumentEnricher:
         self.stage_sources = {source.pk: source for source in sources}
         self.accepted_sources = {item.pk: item for item in active_calculation_items(tender)
             if item.source_type in {'document_extraction', 'document_enrichment'}}
+        self.accepted_source_aliases = accepted_document_source_aliases(tender, self.accepted_sources)
         self.stage_documents, considered = self._bounded_documents(documents, compact=True, tender=tender)
         self.input_gaps = [doc for doc in considered if doc['reading_status'] != 'read']
         readable_urls = {doc['url'] for doc in considered if doc['reading_status'] != 'unreadable'}
@@ -1364,9 +1365,18 @@ class GatewayDocumentEnricher:
                 names.add(_normal(name))
                 accepted_id = item.get('accepted_source_item_id')
                 if accepted_id is not None:
-                    previous = getattr(self, 'accepted_sources', {}).get(accepted_id) if type(accepted_id) is int else None
-                    if previous is None or (previous.parent_id != source_id and previous.pk != source_id) or accepted_id in accepted_ids:
+                    previous = None
+                    if type(accepted_id) is int:
+                        previous = getattr(self, 'accepted_sources', {}).get(accepted_id)
+                        if previous is None:
+                            previous = getattr(self, 'accepted_source_aliases', {}).get(accepted_id)
+                    if (previous is None or (previous.parent_id != source_id and previous.pk != source_id)
+                            or previous.pk in accepted_ids):
                         raise ValueError('Не подтверждена связь с ранее принятым товаром.')
+                    # Only the validated current evidence reference reaches the
+                    # existing proposal writer and current baseline. Keep the
+                    # saved model response unchanged.
+                    accepted_id = previous.pk
                     accepted_ids.add(accepted_id)
                 per_parent = _as_decimal(item.get('quantity_per_parent')) if kind == 'kit' else Decimal('1')
                 if per_parent is None or not per_parent.is_finite() or per_parent <= 0:
@@ -2355,6 +2365,49 @@ def _active_source_ancestors(tender):
             ancestors.add(parent)
             parent = parents[parent]
     return ancestors
+
+
+def accepted_document_source_aliases(tender, accepted_sources):
+    """Resolve historical evidence references through explicitly accepted revisions.
+
+    The alias is not a working identity: the accepted row (and its existing
+    commercial item) remains the target. Never infer an alias from names,
+    quantities or row positions. Competing successors cannot prove identity.
+    """
+    accepted_types = {'document_extraction', 'document_enrichment'}
+    history = {row['pk']: row for row in tender.v2_source_items.filter(
+        source_type__in=accepted_types,
+    ).values('pk', 'parent_id', 'supersedes_id', 'is_active')}
+    # If working objects already exist, refuse to transfer an old reference
+    # between distinct active commercial items.
+    owners = {}
+    for source_id, commercial_id in TenderCommercialItem.objects.filter(
+        tender=tender, status='active', source_items__isnull=False,
+    ).values_list('source_items__pk', 'pk'):
+        owners.setdefault(source_id, set()).add(commercial_id)
+
+    candidates = {}
+    for item in accepted_sources.values():
+        if item.tender_id != tender.pk or item.pk not in history:
+            continue
+        target_owners = owners.get(item.pk, set())
+        if len(target_owners) > 1:
+            continue
+        current = history[item.pk]
+        seen = {item.pk}
+        while current['supersedes_id'] is not None:
+            previous = history.get(current['supersedes_id'])
+            if (previous is None or previous['pk'] in seen or previous['is_active']
+                    or previous['parent_id'] != item.parent_id):
+                break
+            previous_owners = owners.get(previous['pk'], set())
+            if previous_owners and previous_owners != target_owners:
+                break
+            seen.add(previous['pk'])
+            candidates.setdefault(previous['pk'], set()).add(item.pk)
+            current = previous
+    return {historical_id: accepted_sources[next(iter(target_ids))]
+            for historical_id, target_ids in candidates.items() if len(target_ids) == 1}
 
 
 def active_calculation_items(tender: Tender) -> list[TenderSourceItem]:
