@@ -197,7 +197,15 @@ def notification_source_fingerprint(source):
     from .source_memory import signature
     national = source.metadata.get('notification_national_regime') or {}
     quantity = source.quantity.normalize() if source.quantity is not None else None
-    return signature([source.original_text, str(quantity), source.unit, source.requirements,
+    requirements = source.requirements
+    if isinstance(requirements, dict) and isinstance(requirements.get('characteristics'), list):
+        # normalized_value is a derived parser annotation, not a change to
+        # the original notice. Older accepted rows have no such annotation.
+        # Keep all original names, values and evidence, including order.
+        requirements = {**requirements, 'characteristics': [
+            {key: value for key, value in fact.items() if key != 'normalized_value'}
+            if isinstance(fact, dict) else fact for fact in requirements['characteristics']]}
+    return signature([source.original_text, str(quantity), source.unit, requirements,
                       source.metadata.get('code') or '',
                       national.get('status', 'unknown'), national.get('basis') or []])
 
