@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.event.head_commit.message == 'Inspect native Claude cache policy and model availability on TEST'
+    if: github.event.head_commit.message == 'Verify native cache policy and Timeweb Anthropic route without inference'
     runs-on: ubuntu-22.04
     timeout-minutes: 4
     steps:
@@ -30,30 +30,23 @@ jobs:
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           docker exec -i psadmin-test-hermes /opt/hermes/.venv/bin/python - <<'PY'
-          import pathlib,re,json,urllib.request
+          import pathlib,re,json,urllib.request,urllib.error
           root=pathlib.Path("/opt/hermes")
-          def hits(name,pat,n=4,limit=120):
-              p=root/name
-              if not p.is_file():return
+          for p in (root/"agent").rglob("*.py"):
               lines=p.read_text().splitlines()
-              ix={j for i,l in enumerate(lines) if re.search(pat,l) for j in range(max(0,i-n),min(len(lines),i+n+1))}
-              if ix:print("SOURCE",name)
-              for j in sorted(ix)[:limit]:print(f"{j+1}: {lines[j]}")
-          hits("agent/agent_init.py",r'_anthropic_prompt_cache_policy|def _init_prompt_cache_config',12,120)
-          hits("agent/prompt_caching.py",r'def .*policy|def .*cache.*config|def .*enabled|custom|anthropic_messages',5,150)
-          hits("agent/conversation_loop.py",r'_use_prompt_caching|def _redecorate_prompt_cache_for_provider',4,100)
-          hits("hermes_cli/config_defaults.py",r'prompt_cach|cache_ttl|background_review|warmup_timeout',2,85)
-          hits("agent/transports/chat_completions.py",r'cache_control|prompt_cach',5,90)
-          hits("agent/transports/anthropic_messages.py",r'cache_control|prompt_cach',4,85)
-          # Only GET model catalogue; no inference or key output.
+              for i,l in enumerate(lines):
+                  if "def _anthropic_prompt_cache_policy(" in l:
+                      print("SOURCE",str(p.relative_to(root)))
+                      for j in range(i,min(i+85,len(lines))):print(f"{j+1}: {lines[j]}")
+          # An empty invalid request cannot generate an answer; avoid even that:
+          # GET and OPTIONS only, status codes are evidence of routing, not auth/model acceptance.
           c=json.loads(pathlib.Path("/profile/config.yaml").read_text())
-          provider=c["providers"]["timeweb-test"]
-          try:
-              req=urllib.request.Request(provider["base_url"]+"/models",headers={"Authorization":"Bearer "+provider["api_key"]})
-              with urllib.request.urlopen(req,timeout=10) as resp: models=json.load(resp)
-              for m in models.get("data",[]):
-                  if m.get("id") in {"anthropic/claude-haiku-5-5","openai/gpt-6-luna"}:
-                      print("PROVIDER_MODEL",json.dumps({k:v for k,v in m.items() if k in {"id","pricing","price","cost_in","cost_out","context_length","supported_parameters"}}))
-          except Exception as e:print("MODEL_LIST_ERROR",type(e).__name__)
+          key=c["providers"]["timeweb-test"]["api_key"]
+          for path in ("/v1/messages","/v1/models"):
+              try:
+                  req=urllib.request.Request("https://api.timeweb.ai"+path,headers={"Authorization":"Bearer "+key,"x-api-key":key,"anthropic-version":"2023-06-01"})
+                  with urllib.request.urlopen(req,timeout=10) as r:print("ROUTE_GET",path,r.status)
+              except urllib.error.HTTPError as e:print("ROUTE_GET",path,e.code)
+              except Exception as e:print("ROUTE_ERROR",path,type(e).__name__)
           PY
           REMOTE
