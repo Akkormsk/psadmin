@@ -13,7 +13,7 @@ import unicodedata
 from django.db.models.signals import post_delete, post_save
 from .models import UnitAlias
 
-VERSION = "requirement-values-v1"
+VERSION = "requirement-values-v2"
 
 _UNIT_ALIAS_SEED = {
     "г/м2": "г/м²", "г/м²": "г/м²", "гм2": "г/м²", "гм²": "г/м²", "г м2": "г/м²", "г м²": "г/м²",
@@ -96,7 +96,7 @@ class Value:
         return {'version': VERSION, 'unit_registry': registry_signature(aliases), **result}
 
 _NUMBER = r"[+-]?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
-_OPS = {"не менее": ">=", "не более": "<=", "более": ">", "менее": "<", "≥": ">=", "≤": "<=", "=": "=", ">=": ">=", "<=": "<=", ">": ">", "<": "<"}
+_OPS = {"равно": "=", "от": ">=", "до": "<=", "не менее": ">=", "не более": "<=", "более": ">", "менее": "<", "≥": ">=", "≤": "<=", "=": "=", ">=": ">=", "<=": "<=", ">": ">", "<": "<"}
 
 def _number(text):
     return Decimal(re.sub(r"[ \u00a0\u202f]", "", text).replace(",", "."))
@@ -125,7 +125,7 @@ def normalize(value, *, unit="", aliases=None):
         return Value('object', text=json.dumps(value, sort_keys=True, ensure_ascii=False, default=str))
     if isinstance(value, (list, tuple)):
         return Value('sequence', members=tuple(normalize(x, unit=unit, aliases=aliases) for x in value))
-    text = ' '.join(unicodedata.normalize('NFC', str(value)).casefold().split())
+    text = ' '.join(unicodedata.normalize('NFKC', str(value)).casefold().split()).translate(str.maketrans({'⩽': '≤', '≦': '≤', '⩾': '≥', '≧': '≥'}))
     if text in {'да', 'true'}:
         return Value('boolean', text='True')
     if text in {'нет', 'false'}:
@@ -140,12 +140,19 @@ def normalize(value, *, unit="", aliases=None):
         if spread >= 0 and not (first_unit and last_unit and last_unit != '%'):
             spread = abs(center) * spread / 100 if last_unit == '%' else spread
             return interval(center - spread, center + spread, unit=first_unit or (last_unit if last_unit != '%' else '') or unit, aliases=aliases)
-    dimensions = re.fullmatch(r'(' + _NUMBER + r'(?:\s*[xх×*]\s*' + _NUMBER + r')+)\s*([a-zа-яё/²³0-9]*)', text)
+    dimensions = re.fullmatch(r'(?:(не менее|не более|более|менее|>=|<=|≥|≤|>|<|=)\s*)?(' + _NUMBER + r'(?:\s*[xх×*]\s*' + _NUMBER + r')+)\s*([a-zа-яё/²³0-9]*)', text)
     if dimensions:
-        values, inline_unit = dimensions.groups()
-        return Value('dimensions', members=tuple(normalize(n.strip(), unit=inline_unit or unit, aliases=aliases) for n in re.split(r'[xх×*]', values)))
+        operator, values, inline_unit = dimensions.groups()
+        return Value('dimensions', members=tuple(normalize((operator or '') + ' ' + n.strip(), unit=inline_unit or unit, aliases=aliases) for n in re.split(r'[xх×*]', values)))
+    # Explicit interval notation; never assume zero or infinity for an absent bound.
+    bracket = re.fullmatch(r'(?:range\s*)?(\[|\()\s*([+-]?\d+(?:\.\d+)?)?\s*[,;]\s*([+-]?\d+(?:\.\d+)?)?\s*(\]|\))\s*([a-zа-яё%/²³0-9]*)', text)
+    if bracket and (bracket[2] is not None or bracket[3] is not None):
+        return interval(_number(bracket[2]) if bracket[2] else None,
+            _number(bracket[3]) if bracket[3] else None, unit=bracket[5] or unit,
+            lower_closed=bracket[1] == '[' if bracket[2] is not None else True,
+            upper_closed=bracket[4] == ']' if bracket[3] is not None else True, aliases=aliases)
     # Match complete expressions: unrelated numbers in prose are never extracted.
-    expression = re.fullmatch(r'(?:(не менее|не более|более|менее|>=|<=|≥|≤|>|<|=)\s*)?(' + _NUMBER + r')\s*([^\d,;()]+(?:[²³23])?)?', text)
+    expression = re.fullmatch(r'(?:(не менее|не более|более|менее|равно|от|до|>=|<=|≥|≤|>|<|=)\s*)?(' + _NUMBER + r')\s*([^\d,;()]+(?:[²³23])?)?', text)
     if expression:
         op, number, inline_unit = expression.groups()
         inline_unit = (inline_unit or '').strip()
@@ -155,7 +162,7 @@ def normalize(value, *, unit="", aliases=None):
             op = _OPS.get(op or '=', '=')
             return interval(n if op in ('=', '>=', '>') else None, n if op in ('=', '<=', '<') else None,
                 unit=inline_unit or unit, lower_closed=op != '>', upper_closed=op != '<', aliases=aliases)
-    both = re.fullmatch(r'(не менее|более|>=|≥|>)\s*(' + _NUMBER + r')\s*(?:;|и)\s*(не более|менее|<=|≤|<)\s*(' + _NUMBER + r')\s*([a-zа-яё%/²³0-9]*)', text)
+    both = re.fullmatch(r'(не менее|более|от|>=|≥|>)\s*(' + _NUMBER + r')\s*(?:;|и)\s*(не более|менее|до|<=|≤|<)\s*(' + _NUMBER + r')\s*([a-zа-яё%/²³0-9]*)', text)
     if both:
         low_op, low, high_op, high, inline_unit = both.groups()
         if _number(low) <= _number(high):
@@ -172,6 +179,24 @@ def normalize(value, *, unit="", aliases=None):
         if _number(low) <= _number(high):
             return interval(_number(low), _number(high), unit=inline_unit or unit, aliases=aliases)
     return Value('text', text=text)
+
+def fact_attribute(fact, *, aliases=None):
+    """One conservative property identity; recognize only explicit known units."""
+    label = str(fact.get('name') or fact.get('label') or fact.get('characteristicName') or '').strip()
+    normalized = ' '.join(unicodedata.normalize('NFKC', label).casefold().split())
+    unit = unit_from_label(label)
+    if unit and canonical_unit(unit, aliases) in _SCALES:
+        normalized = re.sub(r'\s*(?:,|\()\s*[^(),]+\)?$', '', normalized).strip()
+    return normalized, fact.get('scope') or 'product'
+
+
+def fact_identity(fact, *, aliases=None):
+    """Stable semantic identity, independent of formatting and evidence revision."""
+    label = fact.get('name') or fact.get('label') or fact.get('characteristicName') or ''
+    value = fact.get('value') if fact.get('value') is not None else fact.get('characteristicValue')
+    parsed = normalize(value, unit=unit_from_label(label), aliases=aliases)
+    return (*fact_attribute(fact, aliases=aliases), json.dumps(parsed.snapshot(aliases), ensure_ascii=False, sort_keys=True))
+
 
 def equivalent(left, right, *, unit="", aliases=None):
     left_value = normalize(left, unit=unit, aliases=aliases)

@@ -2172,6 +2172,10 @@ def _staged_document_analysis(job, enricher):
                 job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
                 _publish_intake(job)
 
+    # Conditions are independent of item composition and specification.
+    # Do not wait for a potentially expensive or unsuccessful item stage.
+    _refresh_shared_risk(job, enricher)
+
     def ask(name, label, instruction, task, validator, limit, fallback):
         from tenders.services import TenderAIError
         _refresh_phase(job, name, label)
@@ -2229,17 +2233,22 @@ def _staged_document_analysis(job, enricher):
             if hasattr(enricher, 'source_memory'):
                 # Addressed requests reuse their own content fingerprints in ask_stage.
                 history = type(job).objects.filter(tender=job.tender).exclude(pk=job.pk).order_by('-pk')
+            current_document_fingerprint = _document_input_fingerprint(job.tender)
             for prior in history:
                 old_stages = prior.diagnostics.get('stages', {})
                 parent_stage = old_stages.get(name, {})
+                legacy_bridge = (hasattr(enricher, 'source_memory') and name in {'structure', 'tz'}
+                    and prior.diagnostics.get('document_input_fingerprint') == current_document_fingerprint
+                    and prior.diagnostics.get('intake_contract') == 'intake-steps-v4-anchored-specification')
                 compatible_sources = None
                 if name != 'structure':
                     old_structure = old_stages.get('structure', {})
                     if old_structure.get('state') != 'complete' or old_structure.get('outcome') == 'source_only':
                         continue
                     def structures(rows):
-                        return {row['source_id']: (row.get('kind'), row.get('goods')) for row in (rows if isinstance(rows, list) else [])
-                            if isinstance(row, dict) and type(row.get('source_id')) is int}
+                        normalized = [enricher.rebase_cached_structure(row, accepted_only=legacy_bridge)
+                                      for row in (rows if isinstance(rows, list) else [])]
+                        return {row['source_id']: (row.get('kind'), row.get('goods')) for row in normalized if row is not None}
                     structure_gaps = [gap for gap in prior.diagnostics.get('analysis_gaps', []) if gap.get('stage') == 'structure']
                     if any(type(gap.get('source_id')) is not int for gap in structure_gaps):
                         continue
@@ -2250,7 +2259,9 @@ def _staged_document_analysis(job, enricher):
                         if good['source_id'] not in invalid_sources and before.get(good['source_id']) == after.get(good['source_id'])
                         and before.get(good['source_id'], (None,))[0] == good['kind']}
                 # Source-only fallback gaps describe missing replies, not the intact saved pieces.
-                invalid = [gap for gap in prior.diagnostics.get('analysis_gaps', []) if gap.get('stage') == name] if parent_stage.get('outcome') != 'source_only' else []
+                invalid = [gap for gap in prior.diagnostics.get('analysis_gaps', []) if gap.get('stage') == name
+                           and gap.get('affects_specification') is not False
+                           and not (name == 'tz' and enricher.commercial_specification_field(gap.get('name')))] if parent_stage.get('outcome') != 'source_only' else []
                 if any(type(gap.get(field)) is not (int if name == 'structure' else str) for gap in invalid):
                     continue
                 rejected = {gap[field] for gap in invalid}
@@ -2265,11 +2276,19 @@ def _staged_document_analysis(job, enricher):
                     records = segment.get('result') if segment.get('state') in {'complete', 'pending_validation'} else recovered_records(segment)
                     if not isinstance(records, list):
                         continue
-                    expected_fingerprints = enricher.record_fingerprints(name, instruction, task, segment.get('dependencies', [])) if hasattr(enricher, 'source_memory') else {}
+                    expected_fingerprints = enricher.record_fingerprints(name, instruction, task, segment.get('dependencies', [])) if hasattr(enricher, 'source_memory') and not legacy_bridge else {}
                     for row in records:
                         identity_key = record_id(row)
-                        if hasattr(enricher, 'source_memory'):
+                        if hasattr(enricher, 'source_memory') and not legacy_bridge:
                             if segment.get('record_fingerprints', {}).get(str(identity_key)) != expected_fingerprints.get(str(identity_key)) or str(identity_key) not in expected_fingerprints:
+                                continue
+                        if name == 'structure':
+                            row = enricher.rebase_cached_structure(row, accepted_only=legacy_bridge)
+                            if row is None:
+                                continue
+                        elif legacy_bridge and name == 'tz':
+                            row = enricher.adapt_legacy_specification(row)
+                            if row is None:
                                 continue
                         scope = segment.get('requested_keys')
                         if scope is not None and identity_key not in scope:
@@ -2409,7 +2428,7 @@ def _staged_document_analysis(job, enricher):
     instruction += "\n" + enricher.PRODUCT_NAMING_RULE + (
         "\nДля товара с accepted_source_item_id baseline_facts — его собственное принятое ТЗ, "
         "а не свойства набора. Сохраняй его; предлагай только факты, реально дополняющие или меняющие известные. "
-        "Не дублируй в ТЗ сведения, уже представленные в отдельных полях карточки. "
+        "Не дублируй в ТЗ сведения, уже представленные в отдельных полях карточки. Цена за единицу и стоимость позиции — поля экономики, не характеристики ТЗ; не возвращай их. "
         "Если дополнений нет, верни пустой characteristics. Не добавляй новые сведения без подтверждения в источнике."
     )
     baseline_task = {good['key']: [{'id': index, 'name': fact['name'], 'value': fact['value']}
@@ -2453,6 +2472,22 @@ def _refresh_intake_profile(job, *, stage='profile', max_cost_rub=None):
         job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'profile', 'reason': metrics['warning']})
     _publish_intake(job)
     return profile_disposition(job.tender)
+
+
+def _refresh_shared_risk(job, enricher):
+    from .risk_assessment import refresh_risk_from_conditions
+    from tenders.services import TenderAIError
+    if job.tender.law != 'fz44' or job.tender.source != Tender.EIS:
+        return
+    _refresh_phase(job, 'risk', 'Оцениваем условия закупки…')
+    try:
+        refresh_risk_from_conditions(job, enricher)
+    except (ValueError, TenderAIError) as exc:
+        job.diagnostics.setdefault('stages', {}).setdefault('risk', {}).update(state='partial', warning=str(exc))
+        job.tender.risk_error = str(exc)[:300]
+        job.tender.save(update_fields=['risk_error'])
+        job.diagnostics.setdefault('analysis_gaps', []).append({'stage': 'risk', 'reason': str(exc)})
+    _publish_intake(job)
 
 
 def _run_document_analysis(job_id, *, enricher=None, router=None):
@@ -2566,18 +2601,8 @@ def _run_document_analysis(job_id, *, enricher=None, router=None):
         if not routes_only:
             from .risk_assessment import save_preliminary_risk
             save_preliminary_risk(job.tender)
-            if isinstance(enricher, GatewayDocumentEnricher) and job.tender.law == "fz44" and job.tender.source == Tender.EIS:
-                _refresh_phase(job, "risk", "Оцениваем условия закупки…")
-                from .risk_assessment import refresh_risk_from_conditions
-                from tenders.services import TenderAIError
-                try:
-                    refresh_risk_from_conditions(job, enricher)
-                except (ValueError, TenderAIError) as exc:
-                    job.diagnostics.setdefault("stages", {}).setdefault("risk", {}).update(state="partial", warning=str(exc))
-                    job.tender.risk_error = str(exc)[:300]
-                    job.tender.save(update_fields=["risk_error"])
-                    job.diagnostics.setdefault("analysis_gaps", []).append({"stage": "risk", "reason": str(exc)})
-                _publish_intake(job)
+            if isinstance(enricher, GatewayDocumentEnricher) and 'risk' not in job.diagnostics.get('stages', {}):
+                _refresh_shared_risk(job, enricher)
         if items_only and not routes_only:
             job.diagnostics['items_only'] = True
             job.diagnostics.setdefault('stages', {})['routing'] = {'state': 'deferred', 'cost_rub': '0'}

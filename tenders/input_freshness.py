@@ -19,8 +19,10 @@ def specification(requirements):
     rows = requirements.get('characteristics')
     if not isinstance(rows, list):
         return None
-    return {'characteristics': sorted([{'name': row.get('name'), 'value': row.get('value'), 'scope': row.get('scope', 'product'),
-                    'conflict': bool(row.get('conflict'))} for row in rows if isinstance(row, dict)], key=signature),
+    from .requirement_values import fact_identity, _unit_aliases
+    aliases = _unit_aliases()
+    facts = sorted({(*fact_identity(row, aliases=aliases), bool(row.get('conflict'))) for row in rows if isinstance(row, dict)})
+    return {'characteristics': [list(fact) for fact in facts],
             'other': {key: value for key, value in requirements.items() if key not in SPECIFICATION_METADATA}}
 
 
@@ -32,7 +34,7 @@ def estimate_input_status(estimate, *, financial_only=False):
         return {'state': 'unknown', 'financial_state': 'unknown', 'label': labels['unknown'], 'lines': rows}
     from django.db.models import Prefetch
     from .models import TenderSourceItem
-    sources = TenderSourceItem.objects.only('pk', 'is_active')
+    sources = TenderSourceItem.objects.select_related('supersedes', 'parent')
     lines = estimate.lines.select_related('commercial_item', 'component__commercial_item').prefetch_related(
         Prefetch('commercial_item__source_items', queryset=sources), Prefetch('component__commercial_item__source_items', queryset=sources))
     for line in lines:
@@ -43,7 +45,9 @@ def estimate_input_status(estimate, *, financial_only=False):
         if good and good.tender_id == estimate.tender_id:
             requirements = line.requirements if isinstance(line.requirements, dict) else {}
             source_id = requirements.get('source_item_id')
-            source_ids = {component.source_item_id} if component else {source.pk for source in good.source_items.all() if source.is_active}
+            from .document_enrichment import source_revisions
+            current_sources = [component.source_item] if component else [source for source in good.source_items.all() if source.is_active]
+            source_ids = set().union(*(source_revisions(source).keys() for source in current_sources if source is not None))
             current_spec = component.requirements if component else good.requirements
             old_spec = specification(line.requirements)
             unit = component.unit if component else good.unit

@@ -67,4 +67,4 @@ jobs:
           PY
       - name: Verify shared evidence, risk calculation and cached repeat
         run: |
-          python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests tender_selection.test_risk_policy tenders.test_input_dependencies tenders.test_source_memory --noinput -v 2
+          python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests tender_selection.test_risk_policy tenders.test_input_dependencies tenders.test_source_memory tenders.test_requirement_values tender_selection.test_intake_refresh --noinput -v 2

@@ -64,7 +64,6 @@ def classify_risk(facts: dict | None, *, warning_days: int = 14, critical_days: 
     for key in level_of:
         if (levels or {}).get(key) in {"low", "medium", "high"}:
             level_of[key] = levels[key]
-    sufficient = str(facts.get("documents_sufficient")).lower() == "true"
     factors = []
     categories = dict.fromkeys(CATEGORIES, "unknown")
     sublevels = {}
@@ -73,7 +72,7 @@ def classify_risk(facts: dict | None, *, warning_days: int = 14, critical_days: 
         factors.append({"level": level, "code": code, "text": text})
 
     def days(value, critical, warning, code, label):
-        if not sufficient or type(value) is not int or value < 0:
+        if type(value) is not int or value < 0:
             return "unknown"
         level = "high" if value <= critical else "medium" if value <= warning else "low"
         if level != "low":
@@ -81,7 +80,7 @@ def classify_risk(facts: dict | None, *, warning_days: int = 14, critical_days: 
         return level
 
     def choice(value, mapping, code):
-        if not sufficient or not isinstance(value, str) or value not in mapping:
+        if not isinstance(value, str) or value not in mapping:
             return "unknown"
         key, text = mapping[value]
         level = level_of[key]
@@ -127,8 +126,6 @@ def classify_risk(facts: dict | None, *, warning_days: int = 14, critical_days: 
                      "medium" if value <= thresholds[kind + "_medium_max"] else "high")
             if level != "low":
                 add(level, kind + "_security", f"{label}: {value.normalize():f}% по подтверждённым сведениям.")
-            elif not sufficient:
-                level = "unknown"
         sublevels[kind + "_security"] = level
     categories["security"] = maximum_risk([sublevels["application_security"], sublevels["contract_security"]])
     return {"risk_level": maximum_risk(categories.values()), "risk_factors": factors,

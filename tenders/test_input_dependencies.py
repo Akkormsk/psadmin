@@ -66,7 +66,7 @@ class InputDependenciesSmokeTests(TestCase):
             response = self.client.get(reverse('tender_selection:detail', args=[self.tender.pk]))
         self.assertNotContains(response, 'Сохранённые товары и суммы')
         self.assertEqual(response.context['product_calculation']['input_status']['state'], 'stale')
-        self.assertFalse(response.context['product_calculation']['editable'])
+        self.assertEqual(response.context['product_calculation']['editable'], financial_state == 'current')
 
     def test_route_refresh_keeps_existing_operations_and_saved_work_unit(self):
         self.prepare()
@@ -176,3 +176,37 @@ class InputDependenciesSmokeTests(TestCase):
         self.assertEqual(estimate_input_status(self.estimate)['state'], 'stale')
         self.assertTrue(any('прежним требованиям' in gap.get('reason', '')
                             for gap in job.diagnostics.get('analysis_gaps', [])))
+
+    def test_verified_absence_requires_full_coverage_and_keeps_notice_facts(self):
+        from tender_selection.risk_assessment import refresh_risk_from_conditions
+        self.tender.refresh_from_db()
+        self.tender.conditions = {'conditions': [{'document': {'name': 'ТЗ'}, 'facts': [{'quote': 'Срок — 30 дней.'}], 'risk_values': {'execution_days': {'value': 30, 'quote': 'Срок — 30 дней.'}}}]}
+        self.tender.save(update_fields=['conditions'])
+        no_ai = Mock()
+        no_ai.ask_stage.side_effect = AssertionError('Saved typed evidence should not be read again')
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}, 'stages': {'source_binding': {'state': 'partial'}}})
+        refresh_risk_from_conditions(job, no_ai)
+        self.tender.refresh_from_db()
+        self.assertNotIn('samples', self.tender.risk_assessment['risk_facts'])
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}, 'stages': {'source_binding': {'state': 'complete'}}})
+        refresh_risk_from_conditions(job, no_ai)
+        self.tender.refresh_from_db()
+        self.assertEqual(self.tender.risk_assessment['risk_facts']['samples'], 'none')
+        self.assertEqual(self.tender.risk_assessment['risk_absence']['samples'], 'not_found_in_checked_documents')
+        self.assertEqual(self.tender.risk_error, '')
+        no_ai.ask_stage.assert_not_called()
+
+
+    def test_accepted_document_revision_does_not_change_working_ids_or_financial_identity(self):
+        self.prepare()
+        old_source = self.parents[0]
+        line = self.estimate.lines.get(commercial_item=self.old_plan.commercial_item)
+        original = (line.pk, line.commercial_item_id, self.old_plan.component_id, self.old_plan.pk, self.old_step.pk)
+        self.stage([self.row(old_source, relationship='enrich', quantity=100)])
+        decide_document_proposals(self.admin, self.tender.pk, old_source.pk, 'accept', schedule_routes=False)
+        line.refresh_from_db()
+        self.old_plan.refresh_from_db()
+        self.assertEqual((line.pk, line.commercial_item_id, self.old_plan.component_id, self.old_plan.pk, self.old_plan.steps.get().pk), original)
+        self.assertNotEqual(self.old_plan.component.source_item_id, old_source.pk)
+        self.assertEqual(estimate_input_status(self.estimate, financial_only=True)['financial_state'], 'current')
+        self.assertEqual(self.estimate.lines.get(pk=line.pk).quantity, line.quantity)

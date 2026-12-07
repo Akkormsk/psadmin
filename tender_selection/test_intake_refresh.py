@@ -524,3 +524,39 @@ class LargeIntakeStageTests(TestCase):
             return value
         self.assertEqual({key: expand(packed[key]) for key in original}, original)
         self.assertLess(len(encoded), len(json.dumps(original, ensure_ascii=False)) / 2)
+
+
+class AcceptedRevisionCacheTests(TestCase):
+    def test_cached_accepted_ids_follow_only_unambiguous_supersession(self):
+        from tenders.models import TenderSourceItem
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, ingest_source_items
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+        from .models import Tender
+        tender = Tender.objects.create(purchase_number='lineage-cache', notification_raw=notification([raw_item('Набор', '1'), raw_item('Другой набор', '1')]))
+        a, b = ingest_source_items(tender)
+        def item(key, parent, active, older=None):
+            return TenderSourceItem.objects.create(tender=tender, parent=parent, supersedes=older, source_key=key,
+                source_type='document_extraction', original_text='Короб', quantity=1, unit='шт', is_active=active)
+        old = item('old', a, False)
+        current = item('new', a, True, old)
+        other = item('other', b, True)
+        engine = GatewayDocumentEnricher()
+        engine.stage_sources = {a.pk: a, b.pk: b}
+        engine.accepted_sources = {current.pk: current, other.pk: other}
+        engine.accepted_lineage = engine._accepted_lineage(tender)
+        row = {'source_id': a.pk, 'kind': 'finished', 'goods': [{'accepted_source_item_id': old.pk}]}
+        self.assertEqual(engine.rebase_cached_structure(row, accepted_only=True)['goods'][0]['accepted_source_item_id'], current.pk)
+        self.assertEqual(row['goods'][0]['accepted_source_item_id'], old.pk)
+        self.assertIsNone(engine.rebase_cached_structure({**row, 'source_id': b.pk}))
+        second = item('ambiguous', a, True, old)
+        engine.accepted_sources[second.pk] = second
+        engine.accepted_lineage = engine._accepted_lineage(tender)
+        self.assertIsNone(engine.rebase_cached_structure(row))
+
+    def test_pricing_columns_are_not_specification_requirements(self):
+        from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
+        engine = GatewayDocumentEnricher()
+        self.assertTrue(engine.commercial_specification_field('Цена за единицу, руб.'))
+        self.assertTrue(engine.commercial_specification_field('Стоимость позиции, руб.'))
+        self.assertFalse(engine.commercial_specification_field('Материал'))
+        self.assertFalse(engine.commercial_specification_field('Толщина, мм'))

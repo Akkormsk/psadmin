@@ -809,3 +809,21 @@ class WordOutlineTests(SimpleTestCase):
         self.assertNotIn('<h1', html)
         blocks = document_blocks({1: {'url': 'word', 'source_html': html, 'tables': []}})
         self.assertEqual(blocks[-1]['structure']['headings'], ['Техническое задание', 'Спецификация'])
+
+
+@override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 12000, 'max_output_tokens': 4096}})
+class SharedRequestSizingTests(SimpleTestCase):
+    def test_plan_and_send_share_real_model_limits_without_monetary_cap(self):
+        from .source_memory import RequestLimits, request_input_bound, plan_packets
+        limits = RequestLimits('anthropic/claude-haiku-5-5', None, 32000)
+        def bound(batch):
+            return request_input_bound(''.join(batch), 'context')
+        rows = ['x' * 2000] * 4
+        batches = list(plan_packets(rows, lambda batch: limits.fits(bound(batch), 2048)))
+        self.assertEqual(sum(map(len, batches)), 4)
+        self.assertGreater(len(batches), 1)
+        for batch in batches:
+            size = bound(batch)
+            actual = limits.available_output(size, 32000)
+            self.assertGreaterEqual(actual, 2048)
+            self.assertTrue(limits.fits(size, actual))

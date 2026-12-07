@@ -119,7 +119,7 @@ def risk_panel(risk):
             prefix and str(f.get("code", "")).startswith(prefix))]
         category = (risk.get("risk_categories") or {}).get(key)
         status = category if category in labels else matching[0]["level"] if matching else "unknown"
-        if risk.get("stale") or (qualified and status == "low"):
+        if risk.get("stale"):
             status = "unknown"
         label = labels[status] if status != "unknown" else "Нет данных" if category is not None else "Нет оценки"
         return {"key": key, "title": title, "value": value or "Нет данных",
@@ -148,7 +148,7 @@ def risk_panel(risk):
              ("Условия обеспечения контракта", risk.get("contract_security")),
              ("Освобождение по ст. 96 44-ФЗ", risk.get("security_exemption"))]),
         row("samples", "Образцы", samples_labels.get(facts.get("samples")) or risk.get("sample_requirements"),
-            [("Требования к образцам", risk.get("sample_requirements"))], ("samples",)),
+            [("Требования к образцам", risk.get("sample_requirements") or ("Не требуются" if facts.get("samples") == "none" else None))], ("samples",)),
         row("penalties", "Пени и штрафы", {"standard": "Стандартные", "enhanced": "Повышенные / дополнительные"}.get(facts.get("penalties_type")) or ("Условия в раскрытии" if risk.get("penalties") else None),
             [("Ответственность по контракту", risk.get("penalties"))]),
     ]

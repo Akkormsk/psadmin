@@ -404,6 +404,12 @@ def token_bound(value):
     return len(json.dumps(value, ensure_ascii=False, default=str).encode())
 
 
+def request_input_bound(prompt, shared_context='', *, image_tokens=0, context_bound=None):
+    """The same conservative full request accounting for planning and sending."""
+    prefix = context_bound if context_bound else len(shared_context.encode('utf-8')) + image_tokens
+    return prefix + len(prompt.encode('utf-8')) + 4096
+
+
 def plan_packets(values, fits):
     """Greedy atomic packets sized by the full request, never by product count."""
     batch = []
@@ -431,8 +437,25 @@ class RequestLimits:
         self.model, self.remaining = model, remaining
 
     def fits(self, input_tokens, output_tokens):
+        if output_tokens <= 0 or output_tokens > self.output_limit or input_tokens + output_tokens > self.input_limit:
+            return False
+        if self.remaining is None:
+            return True
         from decimal import Decimal
         from .gateway_budget import spend_rub
         cost = spend_rub({'prompt_tokens': input_tokens, 'completion_tokens': output_tokens}, self.model)
-        return (output_tokens <= self.output_limit and input_tokens + output_tokens <= self.input_limit
-                and (self.remaining is None or (cost is not None and Decimal(str(cost)) * Decimal('1.25') <= self.remaining)))
+        return cost is not None and Decimal(str(cost)) * Decimal('1.25') <= self.remaining
+
+    def available_output(self, input_tokens, requested):
+        """Respect the provider's actual limit; monetary ceilings are opt-in."""
+        high = max(0, min(requested, self.output_limit, self.input_limit - input_tokens))
+        if self.remaining is None:
+            return high
+        low = 0
+        while low < high:
+            middle = (low + high + 1) // 2
+            if self.fits(input_tokens, middle):
+                low = middle
+            else:
+                high = middle - 1
+        return low

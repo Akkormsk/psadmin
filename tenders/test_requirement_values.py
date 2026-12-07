@@ -55,3 +55,29 @@ class RequirementValueTests(SimpleTestCase):
     def test_unparsed_prose_is_not_reduced_to_its_first_number(self):
         self.assertEqual(normalize('Плотность 380, но возможны варианты').kind, 'text')
         self.assertFalse(equivalent('Плотность 380, но возможны варианты', '380'))
+
+
+    def test_shared_interval_glyphs_and_dimensions(self):
+        self.assertTrue(equivalent('⩾ 100 мм', 'не менее 10 см'))
+        self.assertTrue(equivalent('от 0; до 100 мм', 'range[0,100] мм'))
+        self.assertFalse(equivalent('>=100 мм', 'range[0,100] мм'))
+        self.assertTrue(equivalent('≥ 10 × 20 мм', 'не менее 1 × 2 см'))
+        self.assertFalse(equivalent('>10 мм', '≥10 мм'))
+
+    def test_shared_fact_identity_in_cascade_document_merge_and_freshness(self):
+        from .requirement_values import fact_identity
+        from .document_enrichment import merge_item_requirements
+        from .input_freshness import specification
+        from .services import _collapse_requirements
+        first = {'name': 'Длина, мм', 'value': 'не менее 100'}
+        second = {'name': 'Длина, см', 'value': '≥10'}
+        self.assertEqual(fact_identity(first), fact_identity(second))
+        self.assertEqual(len(_collapse_requirements([{**first, 'label': first['name']}, {**second, 'label': second['name']}])), 1)
+        from unittest.mock import patch
+        with patch('tenders.requirement_values._unit_aliases', return_value={}):
+            self.assertEqual(specification({'characteristics': [first]}), specification({'characteristics': [second]}))
+            rows = merge_item_requirements({'characteristics': [first]}, {'characteristics': [second]})['characteristics']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['value'], first['value'])
+        self.assertFalse(rows[0].get('conflict', False))
+        self.assertEqual(len(rows[0]['source_facts']), 2)
