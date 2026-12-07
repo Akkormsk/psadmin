@@ -87,6 +87,13 @@ def build_mcp_http_app(bridge, *, credential_file, allowed_hosts,
             await Response(status_code=401, headers={"WWW-Authenticate": "Bearer",
                                                       "Cache-Control": "no-store"})(scope, receive, send)
             return
+        # Stateless JSON-only transport deliberately does not offer a separate SSE
+        # listening stream. MCP permits HTTP 405 for this optional GET endpoint.
+        # A GET stream would otherwise occupy the only slot and block tool calls.
+        if scope.get("method") == "GET":
+            await Response(status_code=405, headers={"Allow": "POST, DELETE",
+                                                      "Cache-Control": "no-store"})(scope, receive, send)
+            return
         # One in-flight request and a shared token bucket per single worker.
         # Reject before scheduling any ORM work; retries cannot create an unbounded queue.
         now = monotonic()

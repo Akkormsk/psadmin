@@ -9,3 +9,5 @@ Offline VDS probe: Hermes health passed but overall FAILURE due TEST HTTP 502 af
 Owner approved Hermes+Timeweb Gateway Luna, initial budget 20 RUB, TEST only. Production is being deployed in parallel. Read-only diagnosis PASS. Prepare first paid synthetic runner pilot (no VDS); gate off pending separate capped key and model ID verification. No actual model requests. Public TEST MCP activation remains separate.
 
 Owner confirmed separate capped key. One paid pilot authorized; model catalog and MCP discovery precede inference. No VDS changes. Report actual output/usage and disable gate after run.
+
+First paid attempt 47804995116: model discovery and MCP discovery PASS, API 400 tool+reasoning, no business tool calls. Prepared none + optional SSE GET 405 fix, offline tests; paid gate disabled. Actual spending unknown; no rerun until agreement.

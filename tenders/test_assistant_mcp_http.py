@@ -97,6 +97,14 @@ class MCPHTTPTests(TransactionTestCase):
         self.assertEqual(self.post(token=new).status_code, 401)
         self.assertEqual(CashTransaction.objects.count(), 3)
 
+    def test_optional_get_stream_rejected_without_blocking_post(self):
+        import httpx2
+        response = httpx2.get(self.url, headers={"Accept": "text/event-stream",
+            "Authorization": "Bearer " + self.token}, timeout=2, trust_env=False, verify=self.verify)
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.post(token=self.token).status_code, 200)
+
     def test_tls_rejects_untrusted_certificate(self):
         if not self.url.startswith("https:"):
             self.skipTest("TLS certificate supplied by VDS pilot")

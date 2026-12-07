@@ -35,6 +35,7 @@ database = Path("/tmp/psadmin-mcp-fixture.sqlite3")
 async def exercise(url):
     async with httpx2.AsyncClient(headers=HEADERS, timeout=10, trust_env=False) as http:
         assert (await http.get(url, headers={"Authorization": "Bearer " + "x"*43})).status_code == 401
+        assert (await http.get(url, headers={"Accept": "text/event-stream"})).status_code == 405
         assert (await http.get(url, headers={"Host": "localhost"})).status_code == 404
         assert (await http.get(url, headers={"Origin": "https://other.example"})).status_code == 403
         assert (await http.post(url, content=b"x"*32769)).status_code == 413
@@ -108,7 +109,8 @@ def exercise_hermes(url, key):
     config = {
         "model": {"provider": "custom", "default": model,
                   "base_url": "https://api.timeweb.ai/v1", "api_key": key},
-        "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0},
+        "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0,
+                  "reasoning_effort": "none"},
         "mcp_servers": {"psadmin": {"url": url, "headers": HEADERS,
             "supports_parallel_tool_calls": False, "timeout": 10, "connect_timeout": 10,
             "tools": {"include": ["describe_read", "read_cash_transactions",
@@ -132,7 +134,7 @@ def exercise_hermes(url, key):
             # Run the bundled CLI as the unprivileged runner UID. No gateway,
             # supervisor, Docker socket, repository mount, or production secrets.
             command = [
-                "docker", "run", "--rm", "--name", name, "--network=host", "--pull=never",
+                "docker", "run", "--init", "--rm", "--name", name, "--network=host", "--pull=never",
                 "--memory=1536m", "--memory-swap=1536m", "--cpus=1", "--pids-limit=256",
                 "--cap-drop=ALL", "--security-opt=no-new-privileges",
                 "--user", f"{os.getuid()}:{os.getgid()}",
