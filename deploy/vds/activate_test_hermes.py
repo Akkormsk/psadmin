@@ -19,7 +19,7 @@ ENV = ROOT / "psadmin-test.env"
 WEB = "psadmin-test-test-web-1"
 AGENT = "psadmin-test-hermes"
 IMAGE = "nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b"
-MODEL = "openai/gpt-6-luna"
+MODEL = "anthropic/claude-haiku-5-5"
 MEMORY = 448
 RESERVE = 256
 os.umask(0o077)
@@ -112,11 +112,13 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
                     "api_key": secrets.token_urlsafe(48), "mcp_key": secrets.token_urlsafe(48)}
         write_private(identity_file, json.dumps(identity))
     config = {
-        "model": {"provider": "custom:timeweb-test", "default": MODEL},
-        "providers": {"timeweb-test": {"base_url": "https://api.timeweb.ai/v1",
-            "api_key": gateway_key, "default_model": MODEL, "transport": "codex_responses"}},
-        "custom_providers": [{"name": "timeweb-test", "base_url": "https://api.timeweb.ai/v1",
-            "api_key": gateway_key, "model": MODEL, "api_mode": "codex_responses"}],
+        # Timeweb documents Claude cache_control on the OpenAI chat wire.
+        # Use Hermes' canonical per-route/per-model capability, not a custom proxy.
+        "model": {"provider": "custom:timeweb-test", "default": MODEL,
+                  "api_mode": "chat_completions"},
+        "providers": {"timeweb-test": {"api": "https://api.timeweb.ai/v1",
+            "api_key": gateway_key, "default_model": MODEL, "transport": "openai_chat",
+            "models": {MODEL: {"prompt_caching": True}}}},
         "agent": {"max_turns": 12, "api_max_retries": 0, "auto_recovery_cycles": 0,
                   "reasoning_effort": "medium"},
         "mcp_servers": {"psadmin": {"url": "http://127.0.0.1:8000/_hermes/mcp",
@@ -129,15 +131,18 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
         "skills": {"project_discovery": False},
         # Let the pinned native agent manage context, deferral and caching
         # using its defaults. No workload-derived limits without evidence.
-        # The observed greeting used no tools but paid for the eager catalogue.
-        # Native bare bridge: retain every deferred capability, discover only on demand.
+        # 388 proved that hiding the manifest caused three searches and a describe
+        # before the first READ. Use the native adaptive short listing again.
         "tools": {"connectors": {"enabled": False},
-                  "tool_search": {"listing": "off"}},
+                  "tool_search": {"listing": "auto"}},
         "plugins": {"enabled": ["psadmin-observer"]},
         "telemetry": {"shared_metrics": {"enabled": False, "send": False}},
         "fallback_providers": [],
         "auxiliary": {"transient_retries": 0, "free_only": True,
-                      "title_generation": {"enabled": False, "model_upgrade_enabled": False}},
+                      "title_generation": {"enabled": False, "model_upgrade_enabled": False},
+                      # 388 launched an unsolicited background model review after the answer.
+                      # Keep explicit skills and memory, not automatic paid reviews.
+                      "background_review": {"enabled": False}},
         "gateway": {"api_server": {"max_concurrent_runs": 1}},
     }
     # The repository-owned extension uses the official Hermes lifecycle API.
@@ -186,13 +191,16 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
                  "--cpus", "0.5", "--pids-limit", "256", "--cap-drop=ALL",
                  "--security-opt=no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}",
                  "-e", "HOME=/profile", "-e", "HERMES_HOME=/profile",
-                 "-v", str(PROFILE)+":/profile", "--entrypoint", "/opt/hermes/.venv/bin/hermes",
-                 IMAGE, "skills", "opt-out", "--remove", "--yes"], timeout=120)
+                 "-v", str(PROFILE)+":/profile",
+                 "-v", str(APP / "deploy/vds/hermes_profile/verify_cache.py")+":/fixture/verify_cache.py:ro",
+                 "--entrypoint", "/bin/sh", IMAGE, "-ec",
+                 "/opt/hermes/.venv/bin/hermes skills opt-out --remove --yes && "
+                 "/opt/hermes/.venv/bin/python /fixture/verify_cache.py"], timeout=120)
         if not (PROFILE / ".no-bundled-skills").is_file():
             raise RuntimeError("Native bundled skills opt-out not verified")
         if available_mib() < MEMORY + RESERVE:
             raise RuntimeError("Insufficient RAM after native profile migration")
-        print("PSADMIN_PROFILE_SPECIALIZED; native skills opt-out verified", flush=True)
+        print("PSADMIN_PROFILE_SPECIALIZED; native skills opt-out and Claude cache policy verified offline", flush=True)
         # Secrets are in private mounted profile and env-file, not command arguments.
         runtime_env = PROFILE / "gateway.env"
         observer_boot = secrets.token_hex(16)

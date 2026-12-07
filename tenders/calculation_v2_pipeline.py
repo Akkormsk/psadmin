@@ -473,6 +473,8 @@ class GatewayDocumentEnricher:
         self.accepted_sources = {item.pk: item for item in active_calculation_items(tender)
             if item.source_type in {'document_extraction', 'document_enrichment'}}
         self.accepted_source_aliases = accepted_document_source_aliases(tender, self.accepted_sources)
+        self.accepted_working_ids = accepted_document_working_ids(tender, self.accepted_sources)
+        self.accepted_working_sources = {pair: self.accepted_sources[source_id] for source_id, pair in self.accepted_working_ids.items()}
         self.stage_documents, considered = self._bounded_documents(documents, compact=True, tender=tender)
         self.input_gaps = [doc for doc in considered if doc['reading_status'] != 'read']
         readable_urls = {doc['url'] for doc in considered if doc['reading_status'] != 'unreadable'}
@@ -504,7 +506,9 @@ class GatewayDocumentEnricher:
             'quantity': format(Decimal(str(source.quantity)).normalize(), 'f') if source.quantity is not None else None, 'unit': source.unit, 'baseline_facts': self.baselines[source.pk]} for source in sources}
         for source in sources:
             self.working_context[source.pk]['accepted_items'] = [
-                {'accepted_source_item_id': item.pk, 'name': item.original_text,
+                {'accepted_source_item_id': item.pk, **({'commercial_item_id': self.accepted_working_ids[item.pk][0],
+                    'component_id': self.accepted_working_ids[item.pk][1]} if item.pk in self.accepted_working_ids else {}),
+                 'name': item.original_text,
                  'quantity': str(item.quantity), 'unit': item.unit,
                  'quantity_per_parent': item.metadata.get('quantity_per_parent'),
                  'characteristics': effective_item_requirements(item).get('characteristics', [])}
@@ -1356,25 +1360,37 @@ class GatewayDocumentEnricher:
                     raise ValueError('В составе пустое или повторяющееся изделие.')
                 names.add(_normal(name))
                 accepted_id = item.get('accepted_source_item_id')
+                commercial_id, component_id = item.get('commercial_item_id'), item.get('component_id')
+                has_working_id = commercial_id is not None or component_id is not None
+                previous = None
                 if accepted_id is not None:
-                    previous = None
                     if type(accepted_id) is int:
                         previous = getattr(self, 'accepted_sources', {}).get(accepted_id)
                         if previous is None:
                             previous = getattr(self, 'accepted_source_aliases', {}).get(accepted_id)
-                    if (previous is None or (previous.parent_id != source_id and previous.pk != source_id)
-                            or previous.pk in accepted_ids):
+                    if previous is None:
                         raise ValueError('Не подтверждена связь с ранее принятым товаром.')
-                    # Only the validated current evidence reference reaches the
-                    # existing proposal writer and current baseline. Keep the
-                    # saved model response unchanged.
+                if has_working_id:
+                    if type(commercial_id) is not int or type(component_id) is not int or item.get('is_new_product') is True:
+                        raise ValueError('Некорректный постоянный ID принятого товара.')
+                    target = getattr(self, 'accepted_working_sources', {}).get((commercial_id, component_id))
+                    if target is None or (previous is not None and previous.pk != target.pk):
+                        raise ValueError('Не подтверждена связь с постоянным ID принятого товара.')
+                    previous = target
+                working_pair = None
+                if previous is not None:
+                    if (previous.parent_id != source_id and previous.pk != source_id) or previous.pk in accepted_ids:
+                        raise ValueError('Не подтверждена связь с ранее принятым товаром.')
+                    # The current evidence is only an adapter to the existing
+                    # writer; historical replies remain immutable.
                     accepted_id = previous.pk
                     accepted_ids.add(accepted_id)
+                    working_pair = getattr(self, 'accepted_working_ids', {}).get(accepted_id)
                 per_parent = _as_decimal(item.get('quantity_per_parent')) if kind == 'kit' else Decimal('1')
                 if per_parent is None or not per_parent.is_finite() or per_parent <= 0:
                     raise ValueError('Набор распознан, но количество составляющей не определено.')
                 component_total_quantity(source.quantity, per_parent)
-                goods.append({'key': f'{source_id}:{index}', 'source_id': source_id, 'accepted_source_item_id': accepted_id, 'is_new_product': item.get('is_new_product') is True, 'name': name, 'kind': kind,
+                goods.append({'key': f'{source_id}:{index}', 'source_id': source_id, 'accepted_source_item_id': accepted_id, **({'commercial_item_id': working_pair[0], 'component_id': working_pair[1]} if working_pair else {}), 'is_new_product': item.get('is_new_product') is True, 'name': name, 'kind': kind,
                     'unit': str(item.get('unit') or source.unit), 'quantity_per_parent': str(per_parent),
                     'parent_name': str(row.get('name') or source.original_text), 'reason': row['reason'], 'provenance': provenance})
         if seen != set(self.stage_sources):
@@ -2357,6 +2373,24 @@ def _active_source_ancestors(tender):
             ancestors.add(parent)
             parent = parents[parent]
     return ancestors
+
+
+def accepted_document_working_ids(tender, accepted_sources):
+    """Only unique, explicitly linked active working goods/components."""
+    candidates = {}
+    owners = {}
+    for source_id, commercial_id in TenderCommercialItem.objects.filter(
+        tender=tender, status='active', source_items__pk__in=accepted_sources,
+    ).values_list('source_items__pk', 'pk'):
+        if source_id in accepted_sources:
+            owners.setdefault(source_id, set()).add(commercial_id)
+    for source_id, commercial_id, component_id in CalculationComponent.objects.filter(
+        commercial_item__tender=tender, commercial_item__status='active',
+        status='active', source_item_id__in=accepted_sources,
+    ).values_list('source_item_id', 'commercial_item_id', 'pk'):
+        if owners.get(source_id) == {commercial_id} and accepted_sources[source_id].tender_id == tender.pk:
+            candidates.setdefault(source_id, set()).add((commercial_id, component_id))
+    return {source_id: next(iter(pairs)) for source_id, pairs in candidates.items() if len(pairs) == 1}
 
 
 def accepted_document_source_aliases(tender, accepted_sources):
