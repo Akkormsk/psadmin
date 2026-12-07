@@ -1,5 +1,7 @@
 from datetime import date
 import hashlib
+import os
+import ssl
 from importlib.util import find_spec
 from pathlib import Path
 import secrets
@@ -38,14 +40,19 @@ class MCPHTTPTests(TransactionTestCase):
         sock.bind(("127.0.0.1", 0))
         self.addCleanup(sock.close)
         self.host = f"127.0.0.1:{sock.getsockname()[1]}"
-        self.url = f"http://{self.host}/mcp"
+        cert = os.environ.get("MCP_TEST_TLS_CERT")
+        key = os.environ.get("MCP_TEST_TLS_KEY")
+        self.assertEqual(bool(cert), bool(key))
+        self.verify = ssl.create_default_context(cafile=cert) if cert else True
+        self.url = f"{'https' if cert else 'http'}://{self.host}/mcp"
         bridge = MCPReadBridge(actor_id=self.owner.pk, scopes={
             "cash.transactions": ReadScope(tuple(self.ids[:2]), ("amount", "direction"))
         })
         app = build_mcp_http_app(bridge, credential_file=self.file,
                                  allowed_hosts=[self.host], max_request_bytes=8192)
         self.server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning",
-                                                    lifespan="on", timeout_graceful_shutdown=3))
+                                                    lifespan="on", timeout_graceful_shutdown=3,
+                                                    ssl_certfile=cert, ssl_keyfile=key))
         self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [sock]}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop_server)
@@ -71,7 +78,7 @@ class MCPHTTPTests(TransactionTestCase):
         headers.update(extra_headers or {})
         if content is None:
             content = b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}'
-        return httpx2.post(self.url, headers=headers, content=content, timeout=5, trust_env=False)
+        return httpx2.post(self.url, headers=headers, content=content, timeout=5, trust_env=False, verify=self.verify)
 
     def test_http_denies_missing_wrong_revoked_credential_host_origin_and_oversize(self):
         self.assertEqual(self.post().status_code, 401)
@@ -90,6 +97,13 @@ class MCPHTTPTests(TransactionTestCase):
         self.assertEqual(self.post(token=new).status_code, 401)
         self.assertEqual(CashTransaction.objects.count(), 3)
 
+    def test_tls_rejects_untrusted_certificate(self):
+        if not self.url.startswith("https:"):
+            self.skipTest("TLS certificate supplied by VDS pilot")
+        import httpx2
+        with self.assertRaises(httpx2.ConnectError):
+            httpx2.get(self.url, timeout=5, trust_env=False)
+
     def test_revoked_owner_denied_even_with_valid_credential(self):
         self.owner.is_active = False
         self.owner.save(update_fields=["is_active"])
@@ -104,7 +118,7 @@ class MCPHTTPTests(TransactionTestCase):
             for mode in ("legacy", "auto"):
                 async with httpx2.AsyncClient(
                     headers={"Authorization": "Bearer " + self.token},
-                    timeout=5, trust_env=False,
+                    timeout=5, trust_env=False, verify=self.verify,
                 ) as http:
                     transport = streamable_http_client(self.url, http_client=http)
                     async with Client(transport, mode=mode, cache=None, read_timeout_seconds=5) as client:

@@ -5,7 +5,7 @@
 Синхронизация ветки с TEST `2928f46bde2bfca0a1993ed40762391f78785ca0`. Независимый клиент и MCP READ bridge; 11/11 offline тестов и strict coverage PASS на `b571325795c1bfe97c4374a6e9e47dd476b321df` ([MCP](https://github.com/Akkormsk/psadmin/actions/runs/47756030803), [coverage](https://github.com/Akkormsk/psadmin/actions/runs/47756030757)). Hermes health на временном runner PASS, VDS-пилот приостановлен. План удаления legacy уточнён владельцем.
 
 # M1
-Подготовлен защищённый Streamable HTTP factory, без публичного адреса. CI проверяет TCP loopback на временном runner; результат фиксируется по завершении.
+Подготовлен защищённый Streamable HTTP factory, без публичного адреса. CI TCP loopback и strict coverage PASS (14/14). Подготовлена одноразовая проверка HTTPS на VDS без Caddy/деплоя/рабочей БД; результат не подтверждён до завершения Actions.
 
 # Current State
 CODE_ONLY. Нет публичного HTTP MCP, ACTION, реального внешнего агента, ключа или платных вызовов. Старый M3 и PROD/TEST не изменены.
