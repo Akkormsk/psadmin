@@ -43,17 +43,28 @@ jobs:
               ls=p.read_text().splitlines()
               ix={j for i,l in enumerate(ls) if re.search(pattern,l) for j in range(max(0,i-n),min(len(ls),i+n+1))}
               for i in sorted(ix)[:limit]: print(f"{i+1}: {ls[i]}")
-          read("agent/turn_api_request.py",55,140)
-          hits("hermes_cli/config_defaults.py",r'"(system_prompt|context_files|context|identity|personality|prompt|skills|memory|platform_toolsets|tool_search|listing|session|agent)"\s*:',3,190)
-          hits("gateway/platforms/api_server.py",r'def _create_agent|system_prompt=|skip_context|toolsets=|enabled_toolsets=|load_agent_config|ephemeral_system_prompt|_get_agent',3,160)
-          for p in root.glob("agent/*.py"):
-              if p.name in {"prompt_builder.py","system_prompt.py","agent_init.py","prompt_assembly.py","context_files.py","prompt_cache.py","prompt.py","agent_config.py"}:
-                  hits(str(p.relative_to(root)),r'def .*prompt|context_files|skip_context|SOUL\.md|skills.*prompt|memory.*prompt|tool.*instructions|system_prompt|listing|bootstrap',2,150)
-          # Inventory persistent session files and DB table names, not private contents.
-          base=pathlib.Path("/profile")
-          for p in sorted(base.iterdir()):
-              if p.is_file(): print("PROFILE_FILE",p.name,p.stat().st_size)
-          for p in base.glob("sessions/*.json*"):
-              if "7dc524459a888768" in p.name: print("SESSION_FILE",p.name,p.stat().st_size)
+          read("agent/system_prompt.py",772,910)
+          read("hermes_cli/config_defaults.py",1394,1448)
+          read("hermes_cli/config_defaults.py",1930,1976)
+          read("gateway/platforms/api_server.py",2190,2260)
+          hits("agent/prompt_builder.py",r'(?i)skill.*disabled|disabled.*skill|skills\.disabled|enabled_skills|#.*skill.*index',3,100)
+          hits("agent/system_prompt.py",r'platform_hint_overrides|_guidance_parts|_default_platform_hint',3,100)
+          # Existing session state read-only, count known component markers, never print content.
+          import sqlite3
+          db=sqlite3.connect("file:/profile/state.db?mode=ro",uri=True,timeout=3)
+          cols=[r[1] for r in db.execute("PRAGMA table_info(sessions)")]
+          print("SESSION_COLUMNS",json.dumps(cols))
+          if "system_prompt" in cols:
+              key="id" if "id" in cols else "session_id"
+              row=db.execute(f"SELECT system_prompt FROM sessions WHERE {key}=?",("response-7dc524459a8887684862b86fff06307b8475e0ab21f1f0d143fe0e7f022d4f14",)).fetchone()
+              if row and row[0]:
+                  p=row[0]
+                  print("STORED_PROMPT_CHARS",len(p))
+                  print("STORED_PROMPT_BYTES",len(p.encode()))
+                  # XML-like headings only; no business strings or secrets.
+                  for m in re.finditer(r"<(/?[a-zA-Z_][a-zA-Z_0-9-]{0,64})[^>]{0,80}>",p):
+                      print("SECTION",m.start(),m.group(1))
+                  print("SKILL_MARKERS",len(re.findall(r"<skill>",p)),len(re.findall(r"(?im)^[-*] .*?:",p)))
+          db.close()
           PY
           REMOTE
