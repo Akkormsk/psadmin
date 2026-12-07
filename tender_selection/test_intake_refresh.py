@@ -49,7 +49,9 @@ class IntakeRefreshTests(TestCase):
         return TenderComputeJob.objects.get(pk=result['job_id'])
 
     def run_job(self, job):
-        with patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw) as notification, patch('tender_selection.services.extras_for'), patch('tenders.calculation_v2_pipeline.enrich_suspicious_tender', return_value={'created': [], 'state': 'no_change', 'diagnostics': []}) as enrich:
+        # This synchronous invocation runs inside TestCase's outer transaction.
+        # The production worker owns its connection; keep the test connection open.
+        with patch('django.db.close_old_connections'), patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw) as notification, patch('tender_selection.services.extras_for'), patch('tenders.calculation_v2_pipeline.enrich_suspicious_tender', return_value={'created': [], 'state': 'no_change', 'diagnostics': []}) as enrich:
             _run_document_analysis(job.pk, enricher=Mock(cost_rub=0, diagnostics={}), router=self.router)
         job.refresh_from_db()
         return notification, enrich
@@ -147,6 +149,43 @@ class IntakeRefreshTests(TestCase):
         notification.assert_called_once()
         enrich.assert_not_called()
         self.assertEqual(self.router.route.call_count, 1)
+
+    def test_update_tender_preserves_working_ids_across_notice_revisions(self):
+        from tenders.models import TenderCommercialItem, CalculationComponent, ComponentRoutePlan
+        from tenders.calculation_v2_pipeline import ingest_source_items
+        from tenders.test_calculation_v2_pipeline import notification, raw_item
+
+        # Begin with identified notice positions before any working goods exist.
+        self.source.delete()
+        rows = [{**raw_item("Изделие", "12", "code"), "sid": "position-a"},
+                {**raw_item("Другое изделие", "24", "code"), "sid": "position-b"}]
+        self.tender.notification_raw = notification(rows)
+        self.tender.save(update_fields=["notification_raw"])
+        ingest_source_items(self.tender)
+
+        def snapshot():
+            return {item.source_item.metadata["external_position_id"]:
+                    (item.commercial_item_id, item.pk, item.route_plans.get().pk,
+                     tuple(item.route_plans.get().steps.values_list("pk", flat=True)))
+                    for item in CalculationComponent.objects.filter(
+                        commercial_item__tender=self.tender, status="active").select_related("source_item")}
+
+        self.run_job(self.create_job())
+        initial = snapshot()
+        self.assertEqual(len(initial), 2)
+        self.run_job(self.create_job())
+        self.assertEqual(snapshot(), initial)
+        self.assertEqual(self.router.route.call_count, 1)
+
+        revised = {**rows[0], "name": "Уточнённое изделие", "quantity": {"value": "48"}}
+        self.tender.notification_raw = notification([rows[1], revised])
+        self.tender.save(update_fields=["notification_raw"])
+        self.run_job(self.create_job())
+        self.assertEqual(snapshot(), initial)
+        self.assertEqual(self.router.route.call_count, 2)
+        self.assertEqual([item.pk for item in self.router.route.call_args.kwargs["items"]], [initial["position-a"][1]])
+        self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 2)
+        self.assertEqual(ComponentRoutePlan.objects.filter(commercial_item__tender=self.tender).count(), 2)
 
     def test_failed_latest_job_does_not_hide_successful_cached_document_analysis(self):
         first = self.create_job()

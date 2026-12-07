@@ -76,18 +76,28 @@ class CommercialItemModelTests(TestCase):
         component = commercial.components.get()
         self.assertEqual(list(component.route_plans.get().steps.values_list("process_id", flat=True)), [first.pk, second.pk])
 
-    def test_conflicting_source_facts_are_preserved_and_request_owner_input(self):
+    def test_conflicting_source_facts_are_preserved_as_optional_route_assumption(self):
         tender = self.tender("Paper item", "1")
-        source = ingest_source_items(tender)[0]
-        source.requirements = {"characteristics": [{"name": "Material", "value": "paper"}]}
-        source.save(update_fields=["requirements"])
+        # The notice itself must contain the baseline fact: materialize re-ingests it.
+        tender.notification_raw = notification([raw_item("Paper item", "1", characteristics=[
+            {"name": "Material", "values": {"value": {"qualityDescription": "paper"}}},
+        ])], [{"fileName": "Spec", "url": "https://example.test/spec"}])
+        tender.save(update_fields=["notification_raw"])
         rows = self.materialize(tender, [ExtractedItem("Paper item", Decimal("1"), "шт", {"Material": "plastic"}, {"document_url": "https://example.test/spec"}, Decimal(".9"), "enrich")])
+        self.assertEqual({fact["value"] for fact in rows[0].requirements["characteristics"] if fact["name"] == "Material"}, {"paper", "plastic"})
         process = ProcessDefinition.objects.create(name="Generic", role=ProcessDefinition.ROLE_SUPPLY)
         class Router:
             def route(self, *, items, **kwargs):
                 return [RouteDecision(item.pk, (process.pk,), Decimal(".9"), {}) for item in items]
-        route_tender_batch(rows[0].job, Router())
-        self.assertTrue(OwnerInteraction.objects.filter(tender=tender, status="open").exists())
+        decisions = route_tender_batch(rows[0].job, Router())
+        self.assertEqual(len(decisions), 1)
+        self.assertTrue(decisions[0].rationale["assumption"])
+        self.assertIn("material", decisions[0].rationale["source_conflicts"])
+        self.assertFalse(OwnerInteraction.objects.filter(tender=tender, status="open").exists())
+        interaction = OwnerInteraction.objects.get(tender=tender, status="suggested")
+        self.assertTrue(interaction.context["optional_route_choice"])
+        self.assertEqual(interaction.context["evidence_state"], "conflicting")
+        self.assertEqual(set(interaction.possible_answers["options"]), {"paper", "plastic"})
 
     def test_turnkey_printing_capability_is_a_complete_one_step_execution_plan(self):
         tender = self.tender("Custom printed forms", "500")

@@ -57,10 +57,27 @@ class DocumentComponentAcceptanceTests(TestCase):
         self.assertEqual([item.parent_id for item in result["created"]], [item.pk for item in self.parents])
         self.assertTrue(all(not item.is_active for item in result["created"]))
         response = self.client.get(reverse("tender_selection:detail", args=[self.tender.pk]), {"workspace": 1})
-        self.assertContains(response, "товар в составе Состав 1")
+        self.assertEqual(response.status_code, 200)
+        # The accepted UI groups proposed goods under the parent heading.
+        # Check each quantity in its own group, not a retired label.
+        import re
         from django.utils.html import strip_tags
-        self.assertIn("200 шт", strip_tags(response.content.decode()))
-        self.assertContains(response, "Состав 1")
+        html = response.content.decode()
+        for group_name, own_quantity, other_quantity in (
+            ("Состав 1", "200 шт", "25 шт"),
+            ("Состав 2", "25 шт", "200 шт"),
+        ):
+            with self.subTest(group=group_name):
+                groups = re.findall(
+                    rf'<section class="ts-review-group" aria-label="{group_name}">(.*?)</section>',
+                    html, re.DOTALL,
+                )
+                self.assertEqual(len(groups), 1)
+                visible = strip_tags(groups[0])
+                self.assertIn(group_name, visible)
+                self.assertIn("Изделие", visible)
+                self.assertIn(f"{own_quantity} · составляющая", visible)
+                self.assertNotIn(f"{other_quantity} · составляющая", visible)
         self.assertContains(response, "data-doc-preview=\"0\"")
 
     def test_accept_updates_card_even_when_old_commercial_projection_exists(self):
