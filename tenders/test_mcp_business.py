@@ -131,6 +131,8 @@ class MCPBusinessTests(TestCase):
     @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
     def test_direct_read_discovery_compact_metadata_and_recoverable_error(self):
         from mcp import Client
+        TenderHistory.objects.create(purchase_number="MCP-labels", archived_at=timezone.now(),
+                                     participation_snapshot={"complete": True, "profit": "100"})
         async def exercise():
             async with Client(build_mcp_read_server(self.bridge)) as client:
                 catalogue = await client.list_tools()
