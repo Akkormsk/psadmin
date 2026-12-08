@@ -204,6 +204,13 @@ class BankPaymentTests(TestCase):
         modulbank.upsert_operation({"id": "op-hidden", "category": "Debet", "amount": 5, "status": "Received"})
         self.assertFalse(BankPayment.objects.get(external_id="op-visible").hidden_from_managers)
         self.assertTrue(BankPayment.objects.get(external_id="op-hidden").hidden_from_managers)
+        modulbank.upsert_operation({"id": "op-hidden", "category": "Debet", "amount": "invalid", "status": "Received"})
+        saved = BankPayment.objects.get(external_id="op-hidden")
+        self.assertEqual(saved.pk, self.hidden.pk)
+        self.assertEqual(saved.amount, Decimal("5"))
+        self.assertEqual(saved.counterparty_name, self.hidden.counterparty_name)
+        self.assertEqual(saved.operation_date, self.hidden.operation_date)
+        self.assertTrue(saved.hidden_from_managers)
 
     def test_internal_transfers_are_flagged_and_hidden_from_the_list(self):
         own = {"7712345678", "40802810170010029231"}
