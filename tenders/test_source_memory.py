@@ -367,8 +367,10 @@ class SourceRetrievalTests(TestCase):
             repeat = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
             with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True), patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid repeat')):
                 _staged_document_analysis(repeat, GatewayDocumentEnricher(max_cost_rub=10))
+            self.assertEqual(repeat.diagnostics['document_analysis_reused'], job.pk)
+            self.assertEqual(repeat.diagnostics['source_reading']['records'], job.diagnostics['source_reading']['records'])
             self.assertEqual(repeat.diagnostics.get('tender_conditions'), job.diagnostics.get('tender_conditions'))
-            self.assertTrue(repeat.diagnostics['source_reading']['complete'])
+            self.assertTrue(repeat.diagnostics['source_reading']['binding_complete'])
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
     def test_contract_risk_is_published_before_structure_and_reused_without_model(self):

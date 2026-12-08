@@ -57,6 +57,11 @@ jobs:
           grep -F 'FAIL: test_quantities_are_computed_and_components_keep_their_own_parent' "$RUNNER_TEMP/original-label.log"
           grep -F "Couldn't find 'товар в составе Состав 1'" "$RUNNER_TEMP/original-label.log" | cut -c 1-240
           test "$status" -eq 1
+      - name: Verify current structural contract with TEST settings
+        env:
+          CALCULATION_V2_SOURCE_MEMORY_ENABLED: '1'
+        run: |
+          python manage.py test tenders.test_document_components.StagedCanonicalAcceptanceTests tenders.test_source_memory.SourceRetrievalTests.test_addressed_document_pipeline_completes_without_repeating_original_documents tenders.test_document_evidence.DocumentEvidenceSmokeTests.test_same_visual_content_in_distinct_merged_product_rows_stays_separate --noinput -v 2
       - name: Verify canonical identities and Update
         run: |
           python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
