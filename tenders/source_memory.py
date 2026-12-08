@@ -584,6 +584,7 @@ class SourceMemory:
             if not row:
                 raise ValueError('Источник ещё не обработан; факты не готовы.')
             yield {'fragment_id': block['id'], 'doc_id': block['doc_id'], 'section': block['location'],
+                   'scope': row['scope'], 'source_ids': row['source_ids'],
                    'facts': row.get('facts', []), 'occurrences': [{key: value for key, value in occurrence.items() if key in {'doc_id', 'location', 'structure'}} for occurrence in block['occurrences']]}
 
 

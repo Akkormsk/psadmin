@@ -263,6 +263,16 @@ class DocumentEvidenceSmokeTests(TestCase):
                 engine.stage_quote({'fragment_id': block['id'], 'quote': 'Синяя обложка'}, source_id=other, purpose='tz')
         self.assertNotEqual(refs[0]['fragment_id'], refs[1]['fragment_id'])
         self.assertNotEqual(refs[0]['cell_id'], refs[1]['cell_id'])
+        text_refs = []
+        for owner in (self.source.pk, second.pk):
+            proof = engine.stage_quote({'quote': '80 листов'}, source_id=owner, purpose='tz')
+            text_refs.append(proof['document_ref'])
+        self.assertNotEqual(text_refs[0]['id'], text_refs[1]['id'])
+        with self.assertRaisesRegex(ValueError, 'не относится к этому товару'):
+            engine.stage_quote({'fragment_id': text_refs[0]['id'], 'quote': '80 листов'},
+                               source_id=second.pk, purpose='tz')
+        with self.assertRaisesRegex(ValueError, 'единственный подтверждённый'):
+            engine.stage_quote({'quote': 'Текст отсутствует'}, source_id=self.source.pk, purpose='tz')
         repeat = TenderComputeJob.objects.create(tender=self.tender)
         restored = engine_for_job()
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid repeat')):
