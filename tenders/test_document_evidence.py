@@ -115,14 +115,19 @@ class DocumentEvidenceSmokeTests(TestCase):
         self.assertTrue(all(row['source_ids'] == [self.source.pk] for row in historical.snapshot()['records'].values()))
         current = SourceMemory(list(memory.blocks.values()), memory.inventory, 'model')
         DocumentEvidence(TenderComputeJob.objects.create(tender=self.tender), current, engine.document_lookup).restore()
-        # Initial reading is immutable; the effective product assignment is separate.
-        self.assertEqual(current.snapshot()['records'], historical.snapshot()['records'])
+        # The current record and every consumer agree on the corrected product.
+        self.assertEqual({tuple(row['source_ids']) for row in current.snapshot()['records'].values()}, {(other.pk,)})
         self.assertEqual(set(current.assignments), set(current.snapshot()['records']))
         self.assertEqual({tuple(row['source_ids']) for row in current.assignments.values()}, {(other.pk,)})
+        self.assertEqual(list(current.context({self.source.pk}, 'tz')), [])
+        self.assertTrue(list(current.context({other.pk}, 'tz')))
+        self.assertEqual({key: row['facts'] for key, row in current.snapshot()['records'].items()},
+                         {key: row['facts'] for key, row in historical.snapshot()['records'].items()})
+        self.assertEqual({tuple(current.initial_reading(key)['source_ids']) for key in current.records}, {(self.source.pk,)})
         historical_store.publish()
         unchanged = SourceMemory(list(memory.blocks.values()), memory.inventory, 'model')
         DocumentEvidence(TenderComputeJob.objects.create(tender=self.tender), unchanged, engine.document_lookup).restore()
-        self.assertEqual(unchanged.snapshot()['records'], historical.snapshot()['records'])
+        self.assertEqual(unchanged.snapshot()['records'], current.snapshot()['records'])
         self.assertEqual(set(unchanged.assignments), set(current.assignments))
         self.assertEqual({tuple(row['source_ids']) for row in unchanged.assignments.values()}, {(other.pk,)})
         # Returning to a previous address changes the current choice, not the facts.

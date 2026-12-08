@@ -243,51 +243,97 @@ class SourceMemory:
         # A single compact inventory, never blocks × inventory pages.
         self.pages = [inventory]
         self.page_keys = [signature([VERSION, model, inventory, source_versions or {}])]
+        # One current record per fragment. Assignment marks contain policy IDs only.
+        # The initial reading metadata is immutable audit history, not a second address.
         self.records = {}
         self.inventory = inventory
-        self.assignment_states = []
         self.assignment_policy = None
-        self.assignments = {}
+        self._assignment_policies = {}
+        self._reading_history = {}
+
+    @staticmethod
+    def _metadata(row):
+        return {field: value for field, value in row.items() if field != 'facts'}
+
+    def initial_reading(self, key):
+        """Historical first-pass classification; never used for current applicability."""
+        return self._reading_history.get(key, self._metadata(self.records[key]))
+
+    def assignment_for(self, key):
+        if key not in self._assignment_policies or key not in self.records:
+            return None
+        return self._metadata(self.records[key])
+
+    def assignment_policy_for(self, key):
+        return self._assignment_policies.get(key)
+
+    def is_assigned(self, key):
+        return key in self._assignment_policies
+
+    @property
+    def assignments(self):
+        """Compatibility projection of canonical records, not another mutable store."""
+        return {key: self.assignment_for(key) for key in self._assignment_policies
+                if key in self.records}
+
+    def clear_assignment_marks(self):
+        """Reset replay progress without altering extracted evidence or its address."""
+        self._assignment_policies.clear()
+
+    def _apply_assignment(self, key, row, policy):
+        # Replace applicability, never append or merge in the previous product address.
+        record = self.records[key]
+        self.records[key] = {**row, **({'facts': record['facts']} if 'facts' in record else {})}
+        self._assignment_policies[key] = policy
 
     def restore(self, state):
-        if state.get('storage') == 'documents':
-            # References are resolved by DocumentEvidence against the exact document version.
+        if state.get('storage') == 'documents' or state.get('version') != VERSION:
             return
-        if state.get('version') == VERSION:
-            self.records.update({key: row for key, row in state.get('records', {}).items() if key not in self.records})
-            source_ids = {row['source_id'] for row in self.inventory}
-            # Reading facts survive an inventory correction; applicability is checked separately.
-            for row in state.get('records', {}).values():
-                identity = row.get('id')
-                block = self.blocks.get(identity)
-                if block is None or state.get('fragments', {}).get(identity) != block:
-                    continue
-                key = self.key(identity, self.page_keys[0])
-                if key in self.records:
-                    continue
-                row = normalize_reading_scope(row, source_ids)
-                try:
-                    validate_reading([row], [block], source_ids)
+        source_ids = {row['source_id'] for row in self.inventory}
+        for saved_key, row in state.get('records', {}).items():
+            identity = row.get('id')
+            block = self.blocks.get(identity)
+            if block is None or state.get('fragments', {}).get(identity) != block:
+                continue
+            key = self.key(identity, self.page_keys[0])
+            if key in self.records:
+                continue
+            original = state.get('reading_history', {}).get(saved_key, self._metadata(row))
+            row = normalize_reading_scope(row, source_ids)
+            try:
+                validate_reading([row], [block], source_ids)
+                # Old exact-key snapshots may predate extracted facts; changed inputs
+                # are reusable only with verified evidence.
+                if key != saved_key or 'facts' in row:
                     validate_extracted_facts([row], [block])
-                except ValueError:
-                    continue
-                self.records[key] = row
-            if state.get('assignment_policy'):
-                rows = {}
-                for row in state.get('assignments', {}).values():
-                    identity = row.get('id')
-                    block = self.blocks.get(identity)
-                    if block is None or state.get('fragments', {}).get(identity) != block:
-                        continue
-                    try:
-                        validate_reading([row], [block], source_ids)
-                    except ValueError:
-                        continue
-                    rows[self.key(identity, self.page_keys[0])] = row
-                self.assignment_states.append((state['assignment_policy'], rows))
-                if self.assignment_policy is None:
-                    self.assignment_policy = state['assignment_policy']
-                    self.assignments = dict(state.get('assignments', {}))
+            except ValueError:
+                continue
+            self.records[key] = row
+            self._reading_history.setdefault(key, original)
+
+        policy = state.get('assignment_policy')
+        if policy is not None and self.assignment_policy is None:
+            self.assignment_policy = policy
+        for saved_key, row in state.get('assignments', {}).items():
+            identity = row.get('id')
+            block = self.blocks.get(identity)
+            if block is None or state.get('fragments', {}).get(identity) != block:
+                continue
+            key = self.key(identity, self.page_keys[0])
+            if key not in self.records or self.is_assigned(key):
+                continue
+            normalized = normalize_reading_scope(row, source_ids)
+            try:
+                normalized = validate_assignment(normalized, block, source_ids)
+            except ValueError:
+                continue
+            # A removed product must not revive the earlier reading's product ID.
+            if normalized.get('scope') != row.get('scope') or normalized.get('source_ids') != row.get('source_ids'):
+                record = self.records[key]
+                self.records[key] = {**normalized, **({'facts': record['facts']} if 'facts' in record else {})}
+                continue
+            self._apply_assignment(key, normalized,
+                                   state.get('assignment_policies', {}).get(saved_key, policy))
 
     def key(self, block_id, page_key):
         block = self.blocks[block_id]
@@ -303,7 +349,10 @@ class SourceMemory:
     def save(self, rows, blocks, page, page_key):
         validate_reading(rows, blocks, {source['source_id'] for source in page})
         for row in rows:
-            self.records[self.key(row['id'], page_key)] = row
+            key = self.key(row['id'], page_key)
+            if key not in self.records:
+                self.records[key] = row
+                self._reading_history.setdefault(key, self._metadata(row))
 
     def snapshot(self):
         current = {self.key(block_id, self.page_keys[0]) for block_id in self.blocks}
@@ -311,40 +360,36 @@ class SourceMemory:
         return {'version': VERSION, 'fragments': self.blocks, 'source_map': getattr(self, 'source_map', {}),
             'records': records, 'total': len(current), 'read': len(records),
             'complete': len(current) == len(records), 'sources': len(self.blocks),
-                'assignment_policy': self.assignment_policy, 'assignments': self.assignments}
+            'assignment_policy': self.assignment_policy, 'assignments': self.assignments,
+            'assignment_policies': dict(self._assignment_policies),
+            'reading_history': dict(self._reading_history)}
 
     def begin_assignment(self, policy):
+        previous = self._assignment_policies
         self.assignment_policy = signature(['item-evidence-v1', policy])
-        self.assignments = {}
-        for saved_policy, rows in self.assignment_states:
-            for key, row in rows.items():
-                if saved_policy == self.assignment_policy or row.get('scope') in {'item', 'global'}:
-                    self.assignments.setdefault(key, row)
-        current = {self.key(identity, self.page_keys[0]) for identity in self.blocks}
-        restored = self.assignments
-        self.assignments = {}
+        self._assignment_policies = {}
         source_ids = {row['source_id'] for row in self.inventory}
-        for key, row in restored.items():
-            if key not in current:
+        for identity, block in self.blocks.items():
+            key = self.key(identity, self.page_keys[0])
+            row = self.records.get(key)
+            if not row:
+                continue
+            # Verified current item/global addresses survive a policy change.
+            # Unknown addresses are reconsidered under a different policy.
+            if row.get('scope') not in {'item', 'global'} and (
+                    key not in previous or previous[key] != self.assignment_policy):
                 continue
             try:
-                self.assignments[key] = validate_assignment(row, self.blocks[row['id']], source_ids)
+                binding = validate_assignment(self._metadata(row), block, source_ids)
             except ValueError:
                 continue
-        for identity in self.blocks:
-            key = self.key(identity, self.page_keys[0])
-            row = self.records.get(key, {})
-            if row.get('scope') in {'item', 'global'}:
-                try:
-                    self.assignments.setdefault(key, validate_assignment(row, self.blocks[identity], source_ids))
-                except ValueError:
-                    continue
+            self._apply_assignment(key, binding, previous.get(key) or self.assignment_policy)
 
     def pending_assignments(self):
         return [block for identity, block in self.blocks.items()
                 if self.key(identity, self.page_keys[0]) in self.records
                 and self.records[self.key(identity, self.page_keys[0])].get('scope') != 'irrelevant'
-                and self.key(identity, self.page_keys[0]) not in self.assignments]
+                and not self.is_assigned(self.key(identity, self.page_keys[0]))]
 
     def assign(self, rows, blocks):
         if not isinstance(rows, list):
@@ -366,7 +411,12 @@ class SourceMemory:
             try:
                 row = validate_assignment(variants[0], block, source_ids)
                 key = self.key(identity, self.page_keys[0])
-                self.assignments[key] = row
+                if key not in self.records:
+                    raise ValueError('Источник ещё не обработан.')
+                # Preserve the current policy for an identical confirmed binding.
+                existing = self.assignment_for(key)
+                policy = self.assignment_policy_for(key) if existing == row else self.assignment_policy
+                self._apply_assignment(key, row, policy)
             except ValueError as exc:
                 errors.append(f'{identity}: {exc}')
         if errors:
@@ -374,13 +424,11 @@ class SourceMemory:
 
     def relevant(self, source_ids, purpose=None):
         for block_id, block in self.blocks.items():
-            row = self.records.get(self.key(block_id, self.page_keys[0]))
-            if not row:
-                # Partial context contains verified facts only; coverage is reported separately.
+            key = self.key(block_id, self.page_keys[0])
+            row = self.records.get(key)
+            if not row or (self.assignment_policy is not None and not self.is_assigned(key)):
                 continue
-            if self.assignment_policy is not None:
-                row = self.assignments.get(self.key(block_id, self.page_keys[0]))
-            if not row or row['scope'] not in {'item', 'global'}:
+            if row['scope'] not in {'item', 'global'}:
                 continue
             if row['scope'] == 'global' and row['source_ids']:
                 continue
