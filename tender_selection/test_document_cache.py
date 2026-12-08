@@ -159,6 +159,39 @@ class RiskAssessmentDocumentsTests(TestCase):
         self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 5)
         self.assertTrue(job.diagnostics["stages"]["risk"]["first_pass"])
 
+    def test_bad_fact_does_not_erase_valid_facts_and_numeric_reference_is_exact(self):
+        from types import SimpleNamespace
+        from tenders.models import TenderComputeJob
+        from .risk_assessment import refresh_risk_from_conditions
+        tender = Tender.objects.create(purchase_number="risk-partial", notification_raw=_notification())
+        job = TenderComputeJob.objects.create(tender=tender, diagnostics={"source_reading": {"complete": True}})
+        excerpts = [{"id": "1", "document": "Контракт", "section": "5", "quote": "Срок — 5 календарных дней."},
+                    {"id": "2", "document": "Контракт", "section": "6", "quote": "Поставка по заявкам."}]
+        reply = [{"facts": {"execution_days": 5, "delivery_mode": "requests_open_ended", "samples": "required"},
+                  "basis": {"execution_days": [1], "delivery_mode": ["2"], "samples": ["99"]}}]
+        enricher = SimpleNamespace(_use_context=lambda *args: None, ask_stage=lambda *args, **kwargs: (reply, {"cost_rub": "0"}))
+        with patch("tender_selection.risk_assessment.condition_excerpts", return_value=excerpts):
+            refresh_risk_from_conditions(job, enricher)
+        tender.refresh_from_db()
+        facts = tender.risk_assessment["risk_facts"]
+        self.assertEqual(facts["execution_days"], 5)
+        self.assertEqual(facts["delivery_mode"], "requests_open_ended")
+        self.assertNotIn("samples", facts)
+        self.assertFalse(facts["documents_sufficient"])
+        self.assertEqual(tender.risk_assessment["risk_level"], "high")
+        self.assertEqual(job.diagnostics["stages"]["risk"]["state"], "partial")
+        self.assertEqual([row["field"] for row in tender.risk_assessment["risk_unresolved"]], ["samples"])
+
+    def test_inline_bad_quote_does_not_erase_valid_deadline(self):
+        from .risk_assessment import normalize_inline_risk
+        row = normalize_inline_risk({"scope": "global", "purposes": ["conditions"], "risk_values": {
+            "execution_days": {"value": 5, "quote": "5 календарных дней"},
+            "samples": {"value": "required", "quote": "выдуманная цитата"}}},
+            {"text": "Срок исполнения — 5 календарных дней."})
+        self.assertEqual(row["risk_values"]["execution_days"]["value"], 5)
+        self.assertNotIn("samples", row["risk_values"])
+        self.assertEqual(row["risk_unresolved_fields"], ["samples"])
+
     def test_unreadable_conditions_keep_saved_assessment(self):
         from types import SimpleNamespace
         from tenders.models import TenderComputeJob
