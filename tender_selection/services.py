@@ -2425,8 +2425,14 @@ def _staged_document_analysis(job, enricher):
                             raise ValueError('Некорректный формат основания 1875.')
                         evidence = []
                         for basis in row['basis']:
-                            doc = enricher.document_lookup.get(basis.get('doc_id'))
-                            evidence.append({**basis, 'source_url': doc['url'] if doc else ''})
+                            if hasattr(enricher, 'source_memory'):
+                                proof = enricher.stage_quote(basis, source_id=good['source_id'], purpose='national_regime')
+                                evidence.append({**basis, 'source_url': proof['document_url'],
+                                                 'page_or_section': proof['page_or_section'],
+                                                 'document_ref': proof.get('document_ref')})
+                            else:
+                                doc = enricher.document_lookup.get(basis.get('doc_id'))
+                                evidence.append({**basis, 'source_url': doc['url'] if doc else ''})
                         result[good['key']] = document_item({'status': row['status'], 'basis': evidence}, documents,
                                                            name=good['name'], component=good['kind']=='kit')
                     except (ValueError, TypeError, KeyError) as exc:
@@ -2435,7 +2441,9 @@ def _staged_document_analysis(job, enricher):
                 return result
             national = ask('national_regime', 'Проверяем требования 1875…',
                 '''Определи только подтверждённые требования заказчика по ПП1875 для каждого переданного товара. Не делай вывод по коду/названию или общему знанию закона. Если явного требования нет — unknown. Формат {"items":[{"key":"ключ товара","status":"ban|restriction|advantage|none|unknown","basis":[{"doc_id":integer,"quote":"точная цитата с требованием, 1875 и названием товара либо явным применением ко всем товарам","page_or_section":"раздел","scope":"item|all_items"}]}]}. Не переноси требование к набору автоматически на части. Для unknown basis пустой.''',
-                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}}, verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
+                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked},
+                 'evidence_rule': 'Для каждого основания верни fragment_id подтверждённого источника, если источники имеют такие адреса.'},
+                verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
         else:
             stages['national_regime'] = {'state': 'complete', 'result': [], 'cost_rub': '0'}
         # Confirmed 1875 facts travel through the final shared proposal writer,

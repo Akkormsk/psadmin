@@ -663,6 +663,7 @@ class GatewayDocumentEnricher:
         self.source_memory = memory
         self.source_fragments = {key: {'doc_id': block['doc_id'], 'text': block['text'], 'section': block['location'],
             'cell_addresses': block.get('structure', {}).get('cell_addresses', []),
+            'cells': [cell if isinstance(cell, str) else cell.get('text', '') for cell in (block.get('table_context') or {}).get('row_cells', [])],
             'containing_cell_id': block.get('structure', {}).get('containing_cell_id'),
             **({'visual': True} if block.get('image_index') else {})} for key, block in memory.blocks.items()}
         def publish():
@@ -1231,13 +1232,13 @@ class GatewayDocumentEnricher:
             'reserved_cost_rub': str(Decimal(str(reserve)) * Decimal('1.25')), 'input_token_bound': input_bound,
             'requested_output_tokens': requested_output_tokens, 'output_token_limit': output_tokens, 'budget_limited_output': output_tokens < requested_output_tokens, 'result': rows}
 
-    def stage_quote(self, row, *, required=True):
+    def stage_quote(self, row, *, required=True, source_id=None, purpose=None):
         if isinstance(row.get('evidence'), list):
             if not row['evidence']:
                 if required:
                     raise ValueError('Не указаны подтверждающие фрагменты документа.')
                 return {}
-            sources = [self.stage_quote(part) for part in row['evidence']]
+            sources = [self.stage_quote(part, source_id=source_id, purpose=purpose) for part in row['evidence']]
             return {**sources[0], 'evidence': '\n'.join(source['evidence'] for source in sources), 'evidence_sources': sources}
         anchor = row.get('fragment_id')
         if anchor is not None:
@@ -1249,10 +1250,24 @@ class GatewayDocumentEnricher:
             fragment = None
             doc = self.document_lookup.get(row.get('doc_id'))
         document_ref = None
+        if source_id is not None and hasattr(self, 'source_memory'):
+            memory = self.source_memory
+            if not fragment or anchor not in memory.blocks:
+                if required or row.get('quote'):
+                    raise ValueError('Не указан адрес подтверждённого фрагмента для товара.')
+            else:
+                key = memory.key(anchor, memory.page_keys[0])
+                binding = memory.records.get(key) or {}
+                if (binding.get('scope') not in {'item', 'global'}
+                        or (binding['scope'] == 'item' and source_id not in binding.get('source_ids', []))
+                        or (purpose and purpose not in binding.get('purposes', []))
+                        or (memory.assignment_policy is not None and not memory.is_assigned(key))):
+                    raise ValueError('Фрагмент не относится к этому товару или назначению сведений.')
         if fragment and hasattr(self, 'document_evidence'):
             memory = self.document_evidence.memory
             key = memory.key(anchor, memory.page_keys[0])
             document_ref = self.document_evidence.job.diagnostics.get('source_reading', {}).get('records', {}).get(key)
+            document_ref = dict(document_ref) if document_ref else None
         quote = str(row.get('quote') or '').strip()
         def normalize(value):
             # Document converters and LLM output use equivalent mathematical glyphs.
@@ -1281,6 +1296,13 @@ class GatewayDocumentEnricher:
             if fragment.get('visual'):
                 if not quote:
                     raise ValueError('Для изображения не указан подтверждающий текст.')
+                if hasattr(self, 'source_memory') and anchor in self.source_memory.blocks:
+                    memory = self.source_memory
+                    facts = memory.records.get(memory.key(anchor, memory.page_keys[0]), {}).get('facts', [])
+                    if not any(normalize(quote) in normalize(fact.get('quote', '')) for fact in facts):
+                        raise ValueError('Цитата не содержится в сохранённом чтении изображения.')
+                if document_ref and fragment.get('containing_cell_id'):
+                    document_ref['cell_id'] = fragment['containing_cell_id']
                 return {'document_url': doc['url'], 'page_or_section': section, 'evidence': quote[:1000],
                     'extraction_model': self.model, 'extraction_version': self.STAGED_CONTRACT,
                     **({'document_ref': document_ref} if document_ref else {}),
@@ -1288,6 +1310,11 @@ class GatewayDocumentEnricher:
             source_text = normalize(fragment['text'])
             if not quote or normalize(quote) not in source_text:
                 raise ValueError('Цитата отсутствует в выбранном фрагменте источника.')
+            if document_ref:
+                matching_cells = [cell['id'] for cell in fragment.get('cell_addresses', [])
+                                  if cell['end'] <= len(fragment['text']) and normalize(quote) in normalize(fragment['text'][cell['start']:cell['end']])]
+                if len(matching_cells) == 1:
+                    document_ref['cell_id'] = matching_cells[0]
             value = row.get('value')
             source_value = None
             if value not in (None, '', [], {}) and (not isinstance(value, (str, int, float)) or normalize(value) not in source_text):
@@ -1470,7 +1497,7 @@ class GatewayDocumentEnricher:
             if kind == 'kit' and len(content) < 2:
                 raise ValueError('Набор распознан, но его составляющие не перечислены.')
             source = self.stage_sources[source_id]
-            provenance = self.stage_quote(row, required=kind != 'unclear')
+            provenance = self.stage_quote(row, required=kind != 'unclear', source_id=source_id, purpose='structure')
             names, accepted_ids = set(), set()
             for index, item in enumerate(content):
                 name = str(item.get('name') or '').strip()
@@ -1710,7 +1737,7 @@ class GatewayDocumentEnricher:
                     if proof.get('doc_id') is None:
                         proof['doc_id'] = next((index for index, doc in self.document_lookup.items() if doc['url'] == proof.get('source_url')), None)
                     proof['quote'] = proof.get('quote') or proof.get('evidence')
-                    evidence = self.stage_quote(proof)
+                    evidence = self.stage_quote(proof, source_id=good['source_id'], purpose='tz')
                     verified_documents.append({'value': evidence.get('source_value') or supplied.get('value') or evidence['evidence'], '_source_provenance': evidence})
                 if verified_documents:
                     fact['document_facts'] = verified_documents
@@ -1752,7 +1779,7 @@ class GatewayDocumentEnricher:
                         mode = fact['resolution'] = 'merge'
                         fact['reason'] = fact.get('reason') or 'Документ уточняет исходные сведения.'
                     if has_document:
-                        evidence = self.stage_quote(fact) if has_primary_document else verified_documents[0]['_source_provenance']
+                        evidence = self.stage_quote(fact, source_id=good['source_id'], purpose='tz') if has_primary_document else verified_documents[0]['_source_provenance']
                         if evidence.get('source_value'):
                             fact['value'] = evidence['source_value']
                         fact['source_url'] = evidence['document_url']

@@ -107,6 +107,31 @@ def cell_text(cell):
     return cell if isinstance(cell, str) else str(cell.get('text', ''))
 
 
+def physical_table_rows(table):
+    """Read the actual DOM cells, including empty/image-only and nested tables' addresses."""
+    import re
+
+    def cell_content(node):
+        result = node.text or ''
+        for child in node:
+            if child.tag != 'table':
+                result += cell_content(child)
+            result += child.tail or ''
+        return result
+
+    rows = []
+    for row in table.xpath('.//tr'):
+        if row.xpath('ancestor::table[1]')[0] is not table:
+            continue
+        cells = []
+        for cell in row.xpath('./td | ./th'):
+            text = re.sub(r'\s+', ' ', cell_content(cell)).strip()
+            spans = {key: max(1, int(cell.get(key, '1') or '1')) for key in ('rowspan', 'colspan')}
+            cells.append(text if spans == {'rowspan': 1, 'colspan': 1} else {'text': text, **{k: v for k, v in spans.items() if v != 1}})
+        rows.append(cells)
+    return rows
+
+
 def logical_table_rows(rows, address):
     """Resolve merged cells to their original coordinates without inventing new facts."""
     active = {}
@@ -174,28 +199,44 @@ def apply_structural_address(row, block):
 def document_blocks(documents, images=()):
     """Keep content addresses; a changed document invalidates its dependent reading."""
     from lxml import html
-    blocks, occurrences = [], {}
+    blocks = []
     for doc_id, doc in documents.items():
         version = signature([doc.get('source_html'), doc.get('evidence_text'), doc.get('tables'), [signature(images[i - 1]) for i in doc.get('image_indexes', [])]])
         root = html.fragment_fromstring(doc.get('source_html') or '<div/>', create_parent='div')
         entries, section, paragraph_no, table_no = [], '', 0, 0
         table_contexts, structures, headings, table_rows = {}, {}, [], {}
-        tables = doc.get('tables', [])
+        # The compact text payload trims empty cells. Use DOM topology for the physical
+        # addresses, so an image in an otherwise empty final cell has a real parent.
+        physical = root.xpath('.//table')
+        tables = [{'rows': physical_table_rows(table)} for table in physical] if physical else doc.get('tables', [])
+        visited_tables = set()
         def add_table(number, heading):
-            table = tables[number - 1]
-            rows = table.get('rows', [])
+            visited_tables.add(number)
+            rows = tables[number - 1].get('rows', [])
             layout = logical_table_rows(rows, [doc['url'], version, number])
-            for row_no, (row, cell_layout) in enumerate(zip(rows, layout), 1):
+            def compact(row):
+                # Keep physical cells in the layout; preserve the exact prior text format.
+                row = list(row)
+                while row and row[-1] == '':
+                    row.pop()
+                return row
+            header = [compact(rows[0])] if rows else []
+            for row_no, (physical_row, cell_layout) in enumerate(zip(rows, layout), 1):
+                row = compact(physical_row)
                 location = f'{heading} / Таблица {number}, строка {row_no}'
-                table_contexts[location] = {'table_start': table.get('rows', [])[:1], 'row_cells': row}
+                table_contexts[location] = {'table_start': header, 'row_cells': row}
                 structures[location] = {'headings': [label for _, label in headings], 'table': number, 'row': row_no, **cell_layout}
                 table_rows[number, row_no] = structures[location]
-                entries.append(('table', location, ' | '.join(cell if isinstance(cell, str) else str(cell.get('text', '')) for cell in row)))
+                if any(cell_text(cell) for cell in row):
+                    entries.append(('table', location, ' | '.join(cell_text(cell) for cell in row)))
         for node in root.xpath('.//p[not(ancestor::table)] | .//li[not(ancestor::table) and not(.//p)] | .//h1 | .//h2 | .//h3 | .//h4 | .//table[not(ancestor::table)]'):
             if node.tag == 'table':
-                table_no += 1
+                table_no = physical.index(node) + 1 if physical else table_no + 1
                 if table_no <= len(tables):
                     add_table(table_no, section)
+                    if physical:
+                        for nested in node.xpath('.//table'):
+                            add_table(physical.index(nested) + 1, section)
                 continue
             text = ' '.join(node.itertext()).strip()
             level = int(node.tag[1]) if node.tag in {'h1', 'h2', 'h3', 'h4'} else int(node.get('data-outline-level')) if node.get('data-outline-level', '').isdigit() else None
@@ -212,15 +253,14 @@ def document_blocks(documents, images=()):
             entries.append(('paragraph', 'Прочий текст документа', outside))
         if not entries and doc.get('text'):
             entries.append(('paragraph', 'Абзац 1', doc['text']))
-        for number in range(table_no + 1, len(tables) + 1):
-            add_table(number, section)
+        for number in range(1, len(tables) + 1):
+            if number not in visited_tables:
+                add_table(number, section)
         for kind, location, text in entries:
             parts = [text] if kind == 'table' else text_parts(text)
             for part, fragment in enumerate(parts, 1):
-                anchor = signature([doc['url'], kind, fragment])
-                occurrence = occurrences.get(anchor, 0)
-                occurrences[anchor] = occurrence + 1
-                blocks.append({'id': f'{anchor}:{occurrence}', 'version': version, 'doc_id': doc_id, 'location': f'{location}, часть {part}', 'text': fragment, 'structure': structures.get(location, {}), **({'table_context': table_contexts[location]} if location in table_contexts else {})})
+                anchor = signature([doc['url'], kind, location, part])
+                blocks.append({'id': anchor, 'version': version, 'doc_id': doc_id, 'location': f'{location}, часть {part}', 'text': fragment, 'structure': structures.get(location, {}), **({'table_context': table_contexts[location]} if location in table_contexts else {})})
         image_indexes = doc.get('image_indexes', [])
         image_contexts = doc.get('image_contexts', [])
         pages = doc.get('visual_pages', [])

@@ -349,7 +349,7 @@ class SourceRetrievalTests(TestCase):
                 task = json.loads(prompt.rsplit('\n', 1)[1])
                 calls.append((task, kwargs['shared_context']))
                 if 'blocks' in task:
-                    return {'items': [{'id': block['id'], 'scope': 'item', 'source_ids': [source.pk for source in current_sources],
+                    return {'items': [{'id': block['id'], 'scope': 'global', 'source_ids': [],
                         'purposes': ['structure', 'tz', 'national_regime'],
                         'facts': [{'quote': block['text']}]} for block in task['blocks']]}, {}
                 if 'requested_source_ids' in task:
