@@ -284,12 +284,6 @@ def refresh_risk_from_conditions(job, enricher):
     reading = job.diagnostics.get("source_reading") or {}
     gaps = job.diagnostics.get("analysis_gaps", [])
     reading_complete = bool(reading.get("complete")) and not any(gap.get("stage") in {"documents", "source_reading"} for gap in gaps)
-    binding_complete = stages.get("source_binding", {}).get("state") == "complete" or (
-        reading.get("storage") == "documents" and reading.get("total", 0) > 0
-        and len(reading.get("assignments") or []) == reading.get("total"))
-    coverage = reading_complete and binding_complete and not any(gap.get("stage") == "source_binding" for gap in gaps)
-    if reading.get("storage") == "documents" and not reading.get("total"):
-        coverage = False
     if not reading and "tender_conditions" not in job.diagnostics:
         unavailable("Общий разбор документов не завершён.")
         return
@@ -299,7 +293,14 @@ def refresh_risk_from_conditions(job, enricher):
         context, classified = independent
         coverage = reading_complete and classified
         excerpts = condition_excerpts(tender, job, context=context)
+    elif reading.get("storage") == "documents":
+        # Current storage must not fall back to stale historical conditions.
+        coverage, excerpts = False, []
     else:
+        # Compatibility for historical inline snapshots only. Current document
+        # storage uses the independent reader above, not item-binding coverage.
+        coverage = reading_complete and stages.get("source_binding", {}).get("state") == "complete" and not any(
+            gap.get("stage") == "source_binding" for gap in gaps)
         excerpts = condition_excerpts(tender, job if "tender_conditions" in job.diagnostics else None)
     if not reading_complete and not excerpts:
         unavailable("Общий разбор документов не завершён.")
