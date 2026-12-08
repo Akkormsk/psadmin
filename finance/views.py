@@ -91,7 +91,7 @@ def period_financials(code):
         design_pay = line.design_amount * line.design_percent / Decimal("100")
         manager_payroll += base + line.kpi_bonus + design_pay - line.deductions
     order_total = OrderRecord.objects.filter(accounting_period=code).aggregate(total=Sum("gross_profit"))["total"] or Decimal("0")
-    expense_total = period.expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    expense_total = period.expenses.filter(is_active=True).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     return {
         "period": period,
         "order_total": order_total,
@@ -271,10 +271,16 @@ def expenses(request):
             except FinanceActionError:
                 pass
             return redirect(f"{request.path}?period={period_code}")
-        save_operating_expenses(request.user, {
-            "updates": [{"id": expense.pk, "name": request.POST.get(f"name_{expense.pk}", expense.name), "amount": request.POST.get(f"amount_{expense.pk}") or 0} for expense in OperatingExpense.objects.all()],
-            "new": {"name": request.POST.get("new_name", ""), "amount": request.POST.get("new_amount") or 0},
-        })
+        try:
+            save_operating_expenses(request.user, {
+                "updates": [{"id": expense.pk, "name": request.POST[f"name_{expense.pk}"],
+                             "amount": request.POST.get(f"amount_{expense.pk}") or 0,
+                             "is_active": f"active_{expense.pk}" in request.POST}
+                            for expense in OperatingExpense.objects.all() if f"name_{expense.pk}" in request.POST],
+                "new": {"name": request.POST.get("new_name", ""), "amount": request.POST.get("new_amount") or 0},
+            })
+        except FinanceActionError as error:
+            messages.error(request, str(error))
         return redirect(f"{request.path}?period={period_code}")
     _sync_open_period_expenses(period)
     return render(request, "finance/expenses.html", {"period": period, "expenses": OperatingExpense.objects.all()})

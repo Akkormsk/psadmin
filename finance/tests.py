@@ -47,19 +47,32 @@ class OperatingExpenseActionTests(TestCase):
     def setUp(self):
         self.admin = get_user_model().objects.create_superuser(username="expense-admin", password="password")
 
-    def test_shared_expense_actions_update_open_periods_and_delete_only_open_copies(self):
+    def test_shared_expense_actions_preserve_period_ids_and_closed_values(self):
         open_period = FinancialPeriod.objects.create(code="2026-10")
         closed_period = FinancialPeriod.objects.create(code="2026-09", is_closed=True)
         created = save_operating_expenses(self.admin, {"new": {"name": "Аренда", "amount": "10000"}})
         expense_id = created["created_id"]
-        self.assertEqual(open_period.expenses.get(template_id=expense_id).amount, Decimal("10000"))
+        original = open_period.expenses.get(template_id=expense_id)
+        self.assertEqual(original.amount, Decimal("10000"))
         save_operating_expenses(self.admin, {"updates": [{"id": expense_id, "name": "Аренда офиса", "amount": "12000"}]})
         self.assertEqual(open_period.expenses.get(template_id=expense_id).amount, Decimal("12000"))
         from .models import PeriodExpense
-        PeriodExpense.objects.create(period=closed_period, template_id=expense_id, name="Аренда офиса", amount="12000")
+        closed = PeriodExpense.objects.create(period=closed_period, template_id=expense_id, name="Аренда офиса", amount="12000")
         delete_operating_expense(self.admin, expense_id)
-        self.assertFalse(open_period.expenses.filter(template_id=expense_id).exists())
-        self.assertTrue(PeriodExpense.objects.filter(period=closed_period, template_id=None, name="Аренда офиса").exists())
+        original.refresh_from_db(); closed.refresh_from_db()
+        self.assertFalse(original.is_active)
+        self.assertTrue(closed.is_active)
+        self.assertEqual(closed.template_id, expense_id)
+        self.assertEqual(closed.amount, Decimal("12000"))
+        from .views import period_financials
+        self.assertEqual(period_financials(open_period.code)["expense_total"], Decimal("0"))
+        save_operating_expenses(self.admin, {"updates": [{"id": expense_id, "is_active": True, "amount": "13000"}]})
+        original.refresh_from_db(); closed.refresh_from_db()
+        self.assertTrue(original.is_active)
+        self.assertEqual(original.amount, Decimal("13000"))
+        self.assertEqual(closed.amount, Decimal("12000"))
+        self.assertEqual(open_period.expenses.get(template_id=expense_id).pk, original.pk)
+        self.assertEqual(period_financials(open_period.code)["expense_total"], Decimal("13000"))
 
 
 class CalculationPeriodOptionsTests(TestCase):

@@ -557,8 +557,8 @@ class TenderHistory(models.Model):
     updated_at = models.DateTimeField("История обновлена", default=timezone.now, editable=False)
 
     # Compact direct-EIS search index. Never retains raw XML or attachments.
-    eis_index = models.JSONField(default=dict, blank=True)
-    eis_observed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    eis_index = models.JSONField("Индекс ЕИС", default=dict, blank=True)
+    eis_observed_at = models.DateTimeField("Дата наблюдения в ЕИС", null=True, blank=True, db_index=True)
 
     class Meta:
         db_table = "tender_selection_incomingtrace"

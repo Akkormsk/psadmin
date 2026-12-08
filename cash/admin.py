@@ -9,7 +9,13 @@ class BankPaymentAdmin(admin.ModelAdmin):
     list_filter = ("hidden_from_managers", "status", "operation_date")
     search_fields = ("counterparty_name", "counterparty_inn", "payment_purpose", "doc_number", "external_id")
     actions = ("hide_from_managers", "show_to_managers")
-    readonly_fields = ("external_id", "raw", "created_at", "updated_at")
+    readonly_fields = tuple(field.name for field in BankPayment._meta.fields if field.name != "hidden_from_managers")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     @admin.action(description="Скрыть от менеджеров")
     def hide_from_managers(self, request, queryset):

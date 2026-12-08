@@ -59,7 +59,8 @@ class OperatingExpense(models.Model):
 
 class PeriodExpense(models.Model):
     period = models.ForeignKey(FinancialPeriod, verbose_name="Учётный период", on_delete=models.CASCADE, related_name="expenses")
-    template = models.ForeignKey(OperatingExpense, verbose_name="Постоянный расход", null=True, blank=True, on_delete=models.SET_NULL)
+    template = models.ForeignKey(OperatingExpense, verbose_name="Постоянный расход", null=True, blank=True, on_delete=models.PROTECT)
+    is_active = models.BooleanField("Учитывать в периоде", default=True)
     name = models.CharField("Название расхода", max_length=120)
     amount = models.DecimalField("Сумма", max_digits=12, decimal_places=2)
 

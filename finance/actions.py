@@ -3,6 +3,7 @@ from .forms import OrderRecordCreateForm
 from .models import FinancialPeriod, KpiTier, ManagerKpiRate, ManagerSettings, OperatingExpense, PayrollLine, PeriodExpense
 from django.contrib.auth import get_user_model
 from django.db.models import Sum
+from django.db import transaction
 from payroll.models import OrderRecord
 
 
@@ -111,20 +112,21 @@ def save_manager_settings(actor, values):
 def _sync_open_period_expenses(period, refresh_values=False):
     if period.is_closed:
         return
-    if refresh_values:
-        PeriodExpense.objects.filter(period=period, template__is_active=False).delete()
+    PeriodExpense.objects.filter(period=period, template__is_active=False, is_active=True).update(is_active=False)
     for template in OperatingExpense.objects.filter(is_active=True):
         expense, created = PeriodExpense.objects.get_or_create(
             period=period,
             template=template,
             defaults={"name": template.name, "amount": template.amount},
         )
-        if refresh_values and not created:
+        if not created and (refresh_values or not expense.is_active):
             expense.name = template.name
             expense.amount = template.amount
-            expense.save(update_fields=("name", "amount"))
+            expense.is_active = True
+            expense.save(update_fields=("name", "amount", "is_active"))
 
 
+@transaction.atomic
 def save_operating_expenses(actor, values):
     if not actor.is_superuser:
         raise FinanceActionError("Недостаточно прав для изменения постоянных расходов")
@@ -138,8 +140,14 @@ def save_operating_expenses(actor, values):
         if expense is None:
             raise FinanceActionError("Постоянный расход не найден")
         expense.name = str(item.get("name", expense.name)).strip() or expense.name
-        expense.amount = item.get("amount") or 0
-        expense.is_active = True
+        if "amount" in item:
+            expense.amount = item["amount"] or 0
+        if "is_active" in item:
+            if type(item["is_active"]) is not bool:
+                raise FinanceActionError("Некорректное состояние расхода")
+            expense.is_active = item["is_active"]
+        if OperatingExpense.objects.exclude(pk=expense.pk).filter(name=expense.name).exists():
+            raise FinanceActionError("Расход с таким названием уже существует; укажите его ID")
         expense.save()
         updated += 1
     created_id = None
@@ -148,25 +156,26 @@ def save_operating_expenses(actor, values):
         raise FinanceActionError("Некорректные параметры нового расхода")
     new_name = str(new.get("name", "")).strip()
     if new_name:
-        expense, _created = OperatingExpense.objects.update_or_create(
-            name=new_name,
-            defaults={"amount": new.get("amount") or 0, "is_active": True},
-        )
+        if OperatingExpense.objects.filter(name=new_name).exists():
+            raise FinanceActionError("Расход с таким названием уже существует; измените или восстановите его по ID")
+        expense = OperatingExpense.objects.create(name=new_name, amount=new.get("amount") or 0)
         created_id = expense.pk
     for period in FinancialPeriod.objects.filter(is_closed=False):
         _sync_open_period_expenses(period, refresh_values=True)
     return {"updated": updated, "created_id": created_id}
 
 
+@transaction.atomic
 def delete_operating_expense(actor, expense_id):
     if not actor.is_superuser:
         raise FinanceActionError("Недостаточно прав для изменения постоянных расходов")
     expense = OperatingExpense.objects.filter(pk=expense_id).first()
     if expense is None:
         raise FinanceActionError("Постоянный расход не найден")
-    PeriodExpense.objects.filter(template=expense, period__is_closed=False).delete()
-    expense.delete()
-    return {"expense_id": expense_id, "deleted": True}
+    expense.is_active = False
+    expense.save(update_fields=["is_active"])
+    PeriodExpense.objects.filter(template=expense, period__is_closed=False).update(is_active=False)
+    return {"expense_id": expense.pk, "is_active": False}
 
 
 def create_order_record(actor, values):

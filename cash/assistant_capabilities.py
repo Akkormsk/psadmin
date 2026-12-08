@@ -23,7 +23,7 @@ register_resource(AssistantResource(
 ))
 register_resource(AssistantResource(
     "cash.bank_payments", "Банковские платежи",
-    "Платежи, полученные из банка, и их видимость в кассе.",
+    "Платежи из банка, включая историю отключённых счетов. Для текущей кассы фильтруй is_in_scope=true.",
     "cash.BankPayment", ("cash",),
 ))
 register_resource(AssistantResource(

@@ -220,10 +220,11 @@ class BankPaymentTests(TestCase):
         self.assertContains(with_internal, "ИП Я Сам")
 
     @override_settings(MODULBANK_ACCOUNT_ID="acc-typo")
-    def test_sync_drops_payments_from_no_longer_configured_accounts(self):
-        BankPayment.objects.create(
+    def test_sync_keeps_payment_identity_and_visibility_when_account_scope_changes(self):
+        old = BankPayment.objects.create(
             external_id="old-other-account", status="Received", direction="Debet", amount=Decimal("5"),
             account_number="40802810999999999999", operation_date=self.today - timedelta(days=1),
+            hidden_from_managers=True,
         )
         companies = [{"Inn": "7712345678", "bankAccounts": [
             {"id": "acc-typo", "number": "40802810170010029231", "bankInn": "2204000595"},
@@ -240,5 +241,21 @@ class BankPaymentTests(TestCase):
 
         self.assertEqual(touched, 1)
         self.assertTrue(BankPayment.objects.filter(external_id="fresh-client").exists())
-        self.assertFalse(BankPayment.objects.filter(external_id="old-other-account").exists())
+        old.refresh_from_db()
+        self.assertFalse(old.is_in_scope)
+        self.assertTrue(old.hidden_from_managers)
+        self.assertEqual(old.amount, Decimal("5"))
+        with self.settings(MODULBANK_ACCOUNT_ID="acc-other"), \
+             mock.patch.object(modulbank, "list_accounts", return_value=companies), \
+             mock.patch.object(modulbank, "fetch_incoming", return_value=[]):
+            modulbank.sync()
+        old.refresh_from_db()
+        self.assertTrue(old.is_in_scope)
+        self.assertTrue(old.hidden_from_managers)
+        self.assertEqual(BankPayment.objects.get(external_id="old-other-account").pk, old.pk)
+        with self.settings(MODULBANK_ACCOUNT_ID="unknown"), mock.patch.object(modulbank, "list_accounts", return_value=companies):
+            with self.assertRaises(modulbank.ModulbankError):
+                modulbank.sync()
+        old.refresh_from_db()
+        self.assertTrue(old.is_in_scope)
         self.assertIn("2204000595", BankSyncState.load().own_identifiers)

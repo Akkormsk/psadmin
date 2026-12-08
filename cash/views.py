@@ -40,7 +40,7 @@ def _bank_context(request):
     query = (request.GET.get("bank_q") or "").strip()
     show_internal = is_admin and request.GET.get("bank_internal") == "1"
 
-    base = BankPayment.objects.filter(operation_date__gte=date_from, operation_date__lte=date_to)
+    base = BankPayment.objects.filter(is_in_scope=True, operation_date__gte=date_from, operation_date__lte=date_to)
     if not is_admin:
         base = base.filter(hidden_from_managers=False)
 

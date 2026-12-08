@@ -105,6 +105,7 @@ class BankPayment(models.Model):
     operation_date = models.DateField("Дата операции", db_index=True)
     is_internal = models.BooleanField("Перевод между своими счетами", default=False, db_index=True)
     hidden_from_managers = models.BooleanField("Скрыт от менеджеров", default=False)
+    is_in_scope = models.BooleanField("Счёт включён в синхронизацию", default=True)
     raw = models.JSONField("Ответ банка", default=dict, blank=True)
     created_at = models.DateTimeField("Загружен", auto_now_add=True)
     updated_at = models.DateTimeField("Обновлён", auto_now=True)
@@ -125,6 +126,7 @@ class BankSyncState(models.Model):
     last_status = models.CharField("Результат", max_length=255, blank=True)
     # ИНН своих компаний, ИНН банка и номера своих счетов — чтобы отличать переводы между своими счетами.
     own_identifiers = models.JSONField("Свои реквизиты", default=list, blank=True)
+    synced_accounts = models.JSONField("Счета последней успешной синхронизации", default=dict, blank=True)
 
     class Meta:
         verbose_name = "Состояние синхронизации с банком"
