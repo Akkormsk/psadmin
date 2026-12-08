@@ -2,7 +2,7 @@ from django.urls import path
 
 from orders import views as order_views
 
-from . import assistant_ui, views, workboard_views
+from . import chat_ui, views, workboard_views
 
 urlpatterns = [
     path("boards/", workboard_views.workboard_list, name="workboard_list"),
@@ -18,17 +18,17 @@ urlpatterns = [
     path("boards/cards/<int:card_id>/transfer/", workboard_views.workboard_card_transfer, name="workboard_card_transfer"),
     path("boards/cards/<int:card_id>/move/", workboard_views.workboard_card_move, name="workboard_card_move"),
     path("boards/cards/<int:card_id>/delete/", workboard_views.workboard_card_delete, name="workboard_card_delete"),
-    path("assistant/", assistant_ui.console, name="assistant_console"),
-    path("assistant/conversations/", assistant_ui.conversations, name="assistant_conversations"),
-    path("assistant/conversations/clear/", assistant_ui.conversations_clear, name="assistant_conversations_clear"),
-    path("assistant/conversations/new/", assistant_ui.conversation_new, name="assistant_conversation_new"),
-    path("assistant/conversations/<int:conversation_id>/", assistant_ui.conversation_detail, name="assistant_conversation_detail"),
-    path("assistant/conversations/<int:conversation_id>/link/", assistant_ui.conversation_link, name="assistant_conversation_link"),
-    path("assistant/conversations/<int:conversation_id>/export/", assistant_ui.conversation_export, name="assistant_conversation_export"),
-    path("assistant/conversations/<int:conversation_id>/debug/", assistant_ui.conversation_debug, name="assistant_conversation_debug"),
-    path("assistant/conversations/<int:conversation_id>/message/", assistant_ui.conversation_message, name="assistant_conversation_message"),
-    path("assistant/conversations/<int:conversation_id>/attachments/", assistant_ui.conversation_attachment, name="assistant_conversation_attachment"),
-    path("assistant/conversations/<int:conversation_id>/actions/<int:event_id>/confirm/", assistant_ui.conversation_action_confirm, name="assistant_conversation_action_confirm"),
+    path("assistant/", chat_ui.console, name="assistant_console"),
+    path("assistant/conversations/", chat_ui.conversations, name="assistant_conversations"),
+    path("assistant/conversations/clear/", chat_ui.conversations_clear, name="assistant_conversations_clear"),
+    path("assistant/conversations/new/", chat_ui.conversation_new, name="assistant_conversation_new"),
+    path("assistant/conversations/<int:conversation_id>/", chat_ui.conversation_detail, name="assistant_conversation_detail"),
+    path("assistant/conversations/<int:conversation_id>/link/", chat_ui.conversation_link, name="assistant_conversation_link"),
+    path("assistant/conversations/<int:conversation_id>/export/", chat_ui.conversation_export, name="assistant_conversation_export"),
+    path("assistant/conversations/<int:conversation_id>/debug/", chat_ui.conversation_debug, name="assistant_conversation_debug"),
+    path("assistant/conversations/<int:conversation_id>/message/", chat_ui.conversation_message, name="assistant_conversation_message"),
+    path("assistant/conversations/<int:conversation_id>/attachments/", chat_ui.conversation_attachment, name="assistant_conversation_attachment"),
+    path("assistant/conversations/<int:conversation_id>/actions/<int:event_id>/confirm/", chat_ui.conversation_action_confirm, name="assistant_conversation_action_confirm"),
     path("", order_views.old_home, name="previous_calculations"),
     path("cascade-lab/", views.cascade_lab, name="cascade_lab"),
     path("cascade-lab/execute/", views.cascade_lab_execute, name="cascade_lab_execute"),

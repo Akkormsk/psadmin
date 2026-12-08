@@ -117,7 +117,7 @@ class WholeProposalDecisionTests(TestCase):
         self.assertEqual(response['Location'], reverse('tender_selection:detail', args=[self.tender.pk]) + '?workspace=1#tender-items')
 
     def test_assistant_uses_same_whole_list_executor_and_requires_confirmation(self):
-        from .assistant_tools import execute_tool, AssistantToolConfirmationRequired
+        from .business_registry import execute_tool, AssistantToolConfirmationRequired
         proposals = self.stage([self.row(parent) for parent in self.parents])['created']
         args = {'tender_id': self.tender.pk, 'decision': 'accept', 'proposal_ids': [row.pk for row in proposals]}
         with self.assertRaises(AssistantToolConfirmationRequired):

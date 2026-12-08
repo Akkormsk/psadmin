@@ -968,6 +968,12 @@ class TenderComputePreparation(models.Model):
     work_unit=models.ForeignKey(TenderComputeWorkUnit,on_delete=models.CASCADE,related_name="preparations"); engine_key=models.CharField(max_length=100); preparation_key=models.CharField(max_length=100); status=models.CharField(max_length=32,default="queued"); payload=models.JSONField(default=dict,blank=True); freshness=models.CharField(max_length=64,blank=True); cost=models.DecimalField(max_digits=12,decimal_places=4,default=0); attempt_count=models.PositiveIntegerField(default=0); started_at=models.DateTimeField(null=True,blank=True); completed_at=models.DateTimeField(null=True,blank=True); error=models.JSONField(default=dict,blank=True)
     class Meta: constraints=[models.UniqueConstraint(fields=["work_unit","engine_key","preparation_key"],name="unique_v2_preparation")]
 
+class ChatEngineControl(models.Model):
+    """TEST-only operator mode and cross-worker chat-write guard; not business data."""
+    mode = models.CharField(max_length=8, blank=True, default="")
+    busy_token = models.CharField(max_length=32, blank=True, default="")
+
+
 class OwnerInteraction(models.Model):
     tender=models.ForeignKey("tender_selection.Tender",null=True,blank=True,on_delete=models.SET_NULL); source_item=models.ForeignKey(TenderSourceItem,null=True,blank=True,on_delete=models.SET_NULL); compute_line=models.ForeignKey(TenderComputeLine,null=True,blank=True,on_delete=models.SET_NULL); work_unit=models.ForeignKey(TenderComputeWorkUnit,null=True,blank=True,on_delete=models.SET_NULL)
     status=models.CharField(max_length=24,default="open"); engine_key=models.CharField(max_length=100,blank=True); question=models.TextField(); reason=models.TextField(blank=True); confidence=models.DecimalField(max_digits=5,decimal_places=4,null=True,blank=True); context=models.JSONField(default=dict,blank=True); possible_answers=models.JSONField(default=dict,blank=True); created_at=models.DateTimeField(auto_now_add=True); answered_at=models.DateTimeField(null=True,blank=True)

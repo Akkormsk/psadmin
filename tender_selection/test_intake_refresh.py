@@ -26,7 +26,7 @@ class IntakeRefreshTests(TestCase):
         self.assertEqual(data['cost']['amount_rub'], '3.774303')
         self.assertIn('3,77', data['cost']['label'])
         self.assertNotIn('private partial', str(data))
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         self.assertEqual(execute_tool('tender.refresh_status', self.user, {'tender_id': self.tender.pk})['cost'], data['cost'])
         state = self.client.get(reverse('tender_selection:analysis_status'), {'ids': self.tender.pk}).json()['statuses'][0]
         self.assertEqual(state['cost'], data['cost'])
@@ -300,7 +300,7 @@ class IntakeRefreshTests(TestCase):
             response = self.client.get(url)
         gateway.assert_not_called()
         self.assertEqual(response.json(), source_route_for(self.user, self.tender.pk, self.source.pk))
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         self.assertEqual(execute_tool('tender.item_route', self.user, {'tender_id': self.tender.pk, 'source_item_id': self.source.pk}), response.json())
         from scripts.inspect_tender_analysis import inspect_card_routes
         card = inspect_card_routes(self.tender)

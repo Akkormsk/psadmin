@@ -299,8 +299,8 @@ jobs:
           if [ "${{ github.event_name }}" != "push" ] || [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
             base_ref="HEAD^"
           fi
-          python manage.py audit_assistant_capabilities --coverage --base-ref "$base_ref" --strict
-          python manage.py audit_assistant_capabilities --coverage --strict
+          python manage.py audit_business_capabilities --coverage --base-ref "$base_ref" --strict
+          python manage.py audit_business_capabilities --coverage --strict
 
       - name: Configure strict SSH
         shell: bash
@@ -486,15 +486,15 @@ jobs:
             tenders.test_intake_worker \
             tenders.test_workboards \
             tenders.test_task_routes \
-            tenders.test_assistant_board_access \
-            tenders.test_assistant_admin_gate \
-            tenders.test_assistant_sharing \
-            tenders.test_assistant_history \
+            tenders.test_board_access \
+            tenders.test_chat_admin_gate \
+            tenders.test_chat_sharing \
+            tenders.test_chat_history \
             tenders.test_workboard_capabilities \
             core.test_navigation \
             tender_selection.test_import_number \
             tender_selection.test_workspace_navigation --noinput -v 1 </dev/null
-          docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
+          docker compose -f compose.test.yml exec -T -e PSADMIN_AGENT_MODE=legacy -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
           test "$(sed -n 's/^sha=//p' ../../.twin-version)" = "$deploy_sha"
           docker compose -f compose.test.yml exec -T test-web python - <<'PY'
           import json
@@ -917,7 +917,7 @@ jobs:
           print('import os')
           print('os.environ["ASSISTANT_TEST_REQUEST"] = ' + repr(json.dumps(request)))
           print('os.environ["ASSISTANT_RUN_URL"] = ' + repr(os.environ['GITHUB_SERVER_URL'] + '/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + os.environ['GITHUB_RUN_ID']))
-          print(Path('scripts/assistant_test_access.py').read_text())
+          print(Path('scripts/board_test_access.py').read_text())
           PYCODE
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \

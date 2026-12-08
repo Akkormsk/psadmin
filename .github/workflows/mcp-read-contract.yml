@@ -3,34 +3,46 @@ on:
   push:
     branches: [feature/hermes-implementation, feature/identity-hermes-test-integration]
     paths:
-      - 'tenders/assistant_mcp.py'
+      - 'tenders/mcp_bridge.py'
       - 'templates/base.html'
       - 'calculator/actions.py'
-      - 'calculator/assistant_capabilities.py'
-      - 'tenders/assistant_conversations.py'
-      - 'tenders/test_assistant_mcp.py'
-      - 'tenders/test_assistant_mcp_business.py'
-      - 'tenders/test_assistant_confirmations.py'
-      - 'tenders/test_assistant_read_sources.py'
-      - 'orders/assistant_capabilities.py'
-      - 'tenders/management/commands/audit_assistant_capabilities.py'
-      - 'tenders/assistant_action_requests.py'
-      - 'tenders/assistant_tools.py'
+      - 'calculator/business_capabilities.py'
+      - 'tenders/chat_conversations.py'
+      - 'tenders/agent_mode.py'
+      - 'tenders/models.py'
+      - 'tenders/migrations/0069_chat_engine_control.py'
+      - 'static/core/chat-mode.css'
+      - 'tenders/test_chat_admin_gate.py'
+      - 'tenders/test_agent_mode.py'
+      - 'mysite/hermes_private_mcp.py'
+      - 'tenders/hermes_chat.py'
+      - 'deploy/vds/activate_test_hermes.py'
+      - 'tenders/test_mcp_bridge.py'
+      - 'tenders/test_mcp_business.py'
+      - 'legacy_agent/test_assistant_confirmations.py'
+      - 'legacy_agent/test_assistant_read_sources.py'
+      - 'orders/business_capabilities.py'
+      - 'tenders/management/commands/audit_business_capabilities.py'
+      - 'tenders/business_action_requests.py'
+      - 'tenders/business_registry.py'
+      - 'legacy_agent/**'
+      - 'tenders/test_agent_boundaries.py'
+      - 'tenders/board_access.py'
       - 'tenders/model_call_policy.py'
       - 'tenders/services.py'
       - 'tender_selection/ai_gateway.py'
       - 'tender_selection/services.py'
       - 'tenders/views.py'
-      - 'tenders/assistant_capabilities.py'
+      - 'tenders/business_capabilities.py'
       - 'tenders/provider_knowledge.py'
       - 'tenders/production_actions.py'
-      - 'tender_selection/assistant_capabilities.py'
-      - 'tenders/test_assistant_tools.py'
-      - 'tenders/assistant_read.py'
-      - 'tenders/assistant_ui.py'
+      - 'tender_selection/business_capabilities.py'
+      - 'legacy_agent/test_assistant_tools.py'
+      - 'tenders/business_read.py'
+      - 'tenders/chat_ui.py'
       - 'tender_selection/models.py'
-      - 'tenders/assistant_mcp_http.py'
-      - 'tenders/test_assistant_mcp_http.py'
+      - 'tenders/mcp_http.py'
+      - 'tenders/test_mcp_http.py'
       - 'requirements-mcp.txt'
       - 'mysite/mcp_test_proxy.py'
       - 'mysite/mcp_pilot_settings.py'
@@ -57,9 +69,9 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - name: MCP SDK, shared READ and real loopback HTTP tests
-        run: python manage.py test tenders.test_assistant_mcp tenders.test_assistant_mcp_http tenders.test_assistant_external tenders.test_assistant_mcp_business tenders.test_assistant_confirmations tenders.test_assistant_read_sources --noinput -v 2
+        run: python manage.py test tenders.test_agent_boundaries tenders.test_agent_mode tenders.test_chat_admin_gate tenders.test_mcp_bridge tenders.test_mcp_http legacy_agent.test_assistant_external tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
       - name: Structured business operations must not call a second model
-        run: python manage.py test tenders.test_assistant_tools.AssistantToolRegistryTests.test_counterparty_creation_reuses_the_provider_form_workflow tenders.test_assistant_tools.AssistantToolRegistryTests.test_production_counterparty_draft_uses_the_shared_executor tenders.test_assistant_tools.AssistantToolRegistryTests.test_feedback_draft_is_reviewable_before_global_mutation --noinput -v 2
+        run: python manage.py test legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_counterparty_creation_reuses_the_provider_form_workflow legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_production_counterparty_draft_uses_the_shared_executor legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_feedback_draft_is_reviewable_before_global_mutation --noinput -v 2
       - name: Verify monitor regressions under TEST manual environment
         env:
           PSADMIN_MANUAL_SYNC_UI: '1'
@@ -103,4 +115,22 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - name: Verify the shared registry, real SQL ranking and confirmation on PostgreSQL
-        run: python manage.py test tenders.test_assistant_mcp_business tenders.test_assistant_confirmations tenders.test_assistant_read_sources --noinput -v 2
+        run: python manage.py test tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
+
+  legacy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: sqlite
+      PSADMIN_AGENT_MODE: legacy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: Legacy and shared regression suite (offline)
+        run: python manage.py test legacy_agent tenders.test_chat_history tenders.test_chat_sharing tenders.test_business_read_presentation tenders.test_board_access --noinput -v 1

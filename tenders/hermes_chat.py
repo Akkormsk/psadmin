@@ -27,7 +27,9 @@ USAGE_FIELDS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tok
 
 
 def owner_enabled(user):
-    return (os.getenv("PSADMIN_HERMES_CHAT_ENABLED") == "1"
+    from .agent_mode import hermes_mode_enabled
+    return (hermes_mode_enabled()
+            and os.getenv("PSADMIN_HERMES_CHAT_ENABLED") == "1"
             and os.getenv("PSADMIN_HERMES_PILOT_READY") == "1"
             and os.getenv("PSADMIN_HERMES_ENVIRONMENT") == "test"
             and os.getenv("PSADMIN_HERMES_PILOT_OWNER_ID") == str(user.pk)
@@ -113,7 +115,7 @@ def _locked_conversation(conversation, user):
 
 
 def respond_native(conversation, user, text, context, attachments):
-    from .assistant_conversations import (_add_message, serialize_attachment,
+    from .chat_conversations import (_add_message, serialize_attachment,
         attachment_image_urls, serialize_messages)
 
     endpoint, api_key, profile, expected_model = _configuration(user)

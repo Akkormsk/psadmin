@@ -3,8 +3,8 @@ on:
   push:
     branches: [feature/hermes-implementation]
     paths:
-      - 'tenders/assistant_external.py'
-      - 'tenders/test_assistant_external.py'
+      - 'legacy_agent/external.py'
+      - 'legacy_agent/test_assistant_external.py'
       - '.github/workflows/external-agent-contract.yml'
 permissions:
   contents: read
@@ -18,4 +18,4 @@ jobs:
         with:
           python-version: '3.11'
       - name: Offline transport contract (no API keys, model calls or VDS)
-        run: python -m unittest tenders.test_assistant_external -v
+        run: python -m unittest legacy_agent.test_assistant_external -v

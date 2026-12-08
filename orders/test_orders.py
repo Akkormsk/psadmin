@@ -9,8 +9,8 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from tender_selection.models import Tender
-from tenders.assistant_read import ReadPlanError, execute
-from tenders.assistant_tools import available_resources, available_tools
+from tenders.business_read import ReadPlanError, execute
+from tenders.business_registry import available_resources, available_tools
 from tenders.models import Task, TenderEstimate, TenderLine, WorkBoardCard
 from tenders.workboards import create_board, create_task_card
 

@@ -31,7 +31,7 @@ class TaskRouteTests(TestCase):
         edit_task_work(self.card, self.owner, "toggle_check", {"checkpoint_id": check.pk, "completed": value})
 
     def test_rename_check_keeps_completion_identity_and_history(self):
-        from .assistant_tools import execute_tool
+        from .business_registry import execute_tool
         checkpoint = self.checks[0]
         self.toggle(checkpoint, True)
         checkpoint.refresh_from_db()
@@ -56,8 +56,8 @@ class TaskRouteTests(TestCase):
             edit_task_work(self.card, self.owner, "edit_check", {"checkpoint_id": self.checks[0].pk, "name": " "})
 
     def test_archive_and_restore_keep_route_checks_and_completion_history(self):
-        from .assistant_board_access import board_snapshot
-        from .assistant_tools import execute_tool
+        from .board_access import board_snapshot
+        from .business_registry import execute_tool
         checkpoint = self.checks[0]
         self.toggle(checkpoint, True)
         checkpoint.refresh_from_db()

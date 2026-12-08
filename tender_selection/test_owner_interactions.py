@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from tenders.assistant_tools import execute_tool
+from tenders.business_registry import execute_tool
 from tenders.models import OwnerFeedbackEvent, OwnerInteraction, TenderSourceItem
 
 from .models import Tender

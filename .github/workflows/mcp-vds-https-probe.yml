@@ -41,7 +41,7 @@ jobs:
             -addext subjectAltName=IP:127.0.0.1 -addext basicConstraints=critical,CA:TRUE \
             -keyout probe/key.pem -out probe/cert.pem 2>/dev/null
           MCP_TEST_TLS_CERT="$PWD/probe/cert.pem" MCP_TEST_TLS_KEY="$PWD/probe/key.pem" \
-            PYTHONPATH="$PWD/probe/deps" python manage.py test tenders.test_assistant_mcp_http --noinput -v 2
+            PYTHONPATH="$PWD/probe/deps" python manage.py test tenders.test_mcp_http --noinput -v 2
           tar -czf probe.tar.gz -C probe .
       - name: Configure strict SSH
         env:

@@ -40,8 +40,8 @@ class Command(BaseCommand):
         from cash.models import CashTransaction
         from tender_selection.models import TenderHistory
         from tenders.models import OwnerInteraction
-        from tenders.assistant_mcp import MCPReadBridge
-        from tenders.assistant_mcp_http import build_mcp_http_app
+        from tenders.mcp_bridge import MCPReadBridge
+        from tenders.mcp_http import build_mcp_http_app
 
         for amount in (100, 200, 300):
             CashTransaction.objects.create(operation_date=timezone.localdate(), account="cash",

@@ -167,7 +167,7 @@ class DocumentComponentAcceptanceTests(TestCase):
                 component_total_quantity(Decimal("1"), per_parent)
 
     def test_assistant_uses_the_same_quantity_executor(self):
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         proposal = self.stage([self.row(self.parents[0])])["created"][0]
         result = execute_tool("tender.document_proposals", self.admin, {"tender_id": self.tender.pk, "parent_id": self.parents[0].pk, "decision": "accept"}, confirmed=True)
         self.assertEqual(result["changed"], 1)

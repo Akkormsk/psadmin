@@ -31,8 +31,8 @@ def _actor_id():
 
 
 def _grant(actor_id):
-    from tenders.assistant_mcp import MCPReadBridge
-    from tenders.assistant_tools import (AssistantToolError, available_resources,
+    from tenders.mcp_bridge import MCPReadBridge
+    from tenders.business_registry import (AssistantToolError, available_resources,
                                          published_business_actions, tool_name)
     from tenders.models import OwnerInteraction
 
@@ -40,8 +40,9 @@ def _grant(actor_id):
         def _allowed(self, actor):
             return frozenset(["describe_read", "action_status"] +
                 [tool_name("read:" + r["id"]) for r in available_resources(actor)] +
-                [tool_name("action:" + t["id"]) for t in published_business_actions(actor)
-                 if not t["model_effect"]])
+                # A declared specialist job is only a proposal here.
+                # The existing confirmation endpoint is the sole executor.
+                [tool_name("action:" + t["id"]) for t in published_business_actions(actor)])
 
         def list_tools(self):
             actor = self._actor()
@@ -75,7 +76,7 @@ def _grant(actor_id):
 async def _dispatch(actor_id, method, body, headers):
     import httpx2
     from mcp.server.transport_security import TransportSecuritySettings
-    from tenders.assistant_mcp import build_mcp_read_server
+    from tenders.mcp_bridge import build_mcp_read_server
 
     app = build_mcp_read_server(_grant(actor_id)).streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
@@ -97,7 +98,9 @@ class HermesPrivateMCPMiddleware:
     def __call__(self, request):
         if request.path != "/_hermes/mcp":
             return self.get_response(request)
-        if (os.getenv("PSADMIN_HERMES_ENVIRONMENT") != "test"
+        from tenders.agent_mode import hermes_mode_enabled
+        if (not hermes_mode_enabled()
+                or os.getenv("PSADMIN_HERMES_ENVIRONMENT") != "test"
                 or os.getenv("PSADMIN_HERMES_CHAT_ENABLED") != "1"
                 or os.getenv("PSADMIN_HERMES_PILOT_READY") != "1"
                 or request.META.get("REMOTE_ADDR") not in {"127.0.0.1", "::1"}
