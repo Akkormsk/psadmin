@@ -190,6 +190,8 @@ def conversation_attachment(request, conversation_id):
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
     try:
         ensure_engine_allowed(conversation.engine_key)
+        if conversation.engine_key == "openclaw":
+            raise ChatEngineError("В тестовом режиме OpenClaw поддерживает только текст.")
         attachment = upload_attachment(conversation, request.user, request.FILES.get("file"))
     except ChatEngineError as exc:
         return JsonResponse({"detail": str(exc)}, status=409)
@@ -212,6 +214,8 @@ def conversation_action_confirm(request, conversation_id, event_id):
             ensure_engine_allowed(conversation.engine_key)
         except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
+        if conversation.engine_key == "openclaw":
+            return JsonResponse({"detail": "OpenClaw подключён только для чтения."}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
