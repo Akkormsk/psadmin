@@ -25,6 +25,8 @@ def resolve_provider_candidates(component, operation_step: ComponentOperationSte
     The link, rather than a new provider registry, remains the source of
     provider-specific restrictions and future pricing/source configuration.
     """
+    if operation_step.status == ComponentOperationStep.SUPERSEDED:
+        return ()
     links = (
         StageCounterpartyLink.objects.filter(
             stage_id=operation_step.process_id,

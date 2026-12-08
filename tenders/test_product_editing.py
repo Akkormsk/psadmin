@@ -636,7 +636,7 @@ class ProductEditingTests(TestCase):
         self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
         other.refresh_from_db()
         self.assertEqual((other.pk, other.material_unit, other.nmck_unit, other.requirements), before)
-        reconcile_working_route_prices(plan, plan.component, [])
+        reconcile_working_route_prices(plan, plan.component)
         self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
         other.refresh_from_db()
         self.assertEqual((other.pk, other.material_unit, other.nmck_unit, other.requirements), before)
@@ -703,6 +703,7 @@ class ProductEditingTests(TestCase):
         new = source_route_snapshots(self.tender)[self.source.pk]
         self.assertEqual(new['steps'][0]['id'], a['id'])
         self.assertNotEqual(new['steps'][1]['id'], b['id'])
+        self.assertEqual(ComponentOperationStep.objects.get(pk=b['id']).status, 'superseded')
         self.assertEqual(new['steps'][0]['price_total'], '1000.00')
         self.assertNotIn('price_total', new['steps'][1])
         line = self.tender.estimates.get().lines.get()
@@ -723,6 +724,7 @@ class ProductEditingTests(TestCase):
         response = self.client.post(url, payload, content_type='application/json', secure=True)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(len(source_route_snapshots(self.tender)[self.source.pk]['steps']), 1)
+        self.assertEqual(ComponentOperationStep.objects.get(pk=a['id']).status, 'superseded')
         self.assertFalse(self.tender.estimates.get().lines.get().requirements['card_edit']['known'])
 
         # An additional step uses the same registry and remains unpriced.

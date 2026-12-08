@@ -33,7 +33,6 @@ from .models import (
     TenderCommercialItem,
     CalculationComponent,
     ComponentRoutePlan,
-    ComponentOperationStep,
 )
 
 
@@ -3002,7 +3001,7 @@ def _question_evidence_state(item: CalculationComponent, decision: RouteDecision
 
 def _saved_route_decision(component_id, plan):
     data = plan.metadata
-    return RouteDecision(component_id, tuple(step.process_id for step in sorted(plan.steps.all(), key=lambda step: step.position)),
+    return RouteDecision(component_id, tuple(step.process_id for step in sorted(plan.current_steps(), key=lambda step: step.position)),
         _as_decimal(data.get('confidence')), {key: data[key] for key in ('reason', 'alternatives', 'missing_inputs', 'assumption', 'source_conflicts') if key in data},
         bool(data.get('assumption')) or plan.status == 'needs_review', data.get('question', ''), data.get('question_kind', 'unspecified'),
         tuple(data.get('missing_requirement_names', [])), tuple(data.get('choices', [])), data.get('selected_choice', ''))
@@ -3041,13 +3040,13 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
     cached, pending, reused_decisions = [], [], []
     for item in items:
         plan = plans.get(item.pk)
-        if plan and (plan.steps.exists() or not processes) and (
+        if plan and (plan.current_steps() or not processes) and (
                 plan.metadata.get('manual_structure') or (
                 _route_input_matches(plan, item.source_item, processes, knowledge, answers[item.source_item_id])
                 and plan.status in {"planned", "ready", "needs_review"})):
             cached.append(_saved_route_decision(item.pk, plan))
         elif (item.source_item.is_active and (draft := draft_plans.get(item.source_item_id))
-              and draft.steps.exists() and _route_input_matches(draft, item.source_item, processes, knowledge, answers[item.source_item_id])):
+              and draft.current_steps() and _route_input_matches(draft, item.source_item, processes, knowledge, answers[item.source_item_id])):
             reused_decisions.append(_saved_route_decision(item.pk, draft))
         else:
             pending.append(item)
@@ -3214,7 +3213,7 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
                           "input_snapshot": {"name": item.name, "quantity": str(item.effective_quantity), "requirements": item.requirements, "input_fingerprint": fingerprints[item.pk]}},
             )
             plan = plans.get(item.pk)
-            if item.pk not in cached_ids and plan and not effective.process_ids and plan.steps.exists():
+            if item.pk not in cached_ids and plan and not effective.process_ids and plan.current_steps():
                 # Failed refresh never replaces a usable route or its prices.
                 plan.status = "stale"
                 plan.save(update_fields=["status", "updated_at"])
@@ -3231,29 +3230,9 @@ def route_tender_batch(job: TenderComputeJob, router: BatchRouter, *, _items=Non
                 else:
                     plan.status, plan.metadata = status, metadata
                     plan.save(update_fields=['status', 'metadata', 'updated_at'])
-                previous_steps = list(plan.steps.order_by('position', 'pk'))
-                by_process = {}
-                for step in previous_steps:
-                    by_process.setdefault(step.process_id, []).append(step)
-                # Move positions temporarily to avoid the unique plan/position constraint.
-                offset = max([step.position for step in previous_steps] + [0]) + len(effective.process_ids) + 1
-                for step in previous_steps:
-                    ComponentOperationStep.objects.filter(pk=step.pk).update(position=step.position + offset)
-                retained = []
-                for position, process_id in enumerate(effective.process_ids, start=1):
-                    matches = by_process.get(process_id, [])
-                    if matches:
-                        step = matches.pop(0)
-                        step.position = position
-                        step.save(update_fields=['position'])
-                    else:
-                        step = ComponentOperationStep.objects.create(route_plan=plan, process_id=process_id, position=position)
-                    retained.append(step.pk)
-                removed = [step.pk for step in previous_steps if step.pk not in retained]
-                if removed:
-                    plan.steps.filter(pk__in=removed).delete()
-                from .product_editing import reconcile_working_route_prices
-                reconcile_working_route_prices(plan, item, removed)
+                from .product_editing import reconcile_route_steps, reconcile_working_route_prices
+                reconcile_route_steps(plan, effective.process_ids)
+                reconcile_working_route_prices(plan, item)
             # Optional working assumptions live inside the route, never as blocking customer questions.
             owned_interactions = OwnerInteraction.objects.filter(tender=job.tender, context__component_id=item.pk).filter(
                 Q(compute_line__component_id=item.pk) | Q(compute_line__component_id__isnull=True)
@@ -3325,9 +3304,9 @@ def source_route_snapshots(tender, sources=None):
     result = {}
     for source in sources:
         plan = plans.get(source.pk)
-        current = bool(plan and plan.status in {"planned", "ready", "needs_review"} and (plan.status == "needs_review" or plan.steps.all()) and (not plan.metadata.get("working_input_fingerprint") or _route_input_matches(plan, source, processes, knowledge, answers[source.pk])))
+        current = bool(plan and plan.status in {"planned", "ready", "needs_review"} and (plan.status == "needs_review" or plan.current_steps()) and (not plan.metadata.get("working_input_fingerprint") or _route_input_matches(plan, source, processes, knowledge, answers[source.pk])))
         state = ("needs_review" if plan.status == "needs_review" else "ready") if current else "building" if active else "stale" if plan else "pending"
-        steps = [{"id": step.pk, "process_id": step.process_id, "name": step.process.name, "description": step.process.description, "details": step.details, "position": step.position} for step in sorted(plan.steps.all(), key=lambda step: step.position)] if plan else []
+        steps = [{"id": step.pk, "process_id": step.process_id, "name": step.process.name, "description": step.process.description, "details": step.details, "position": step.position} for step in sorted(plan.current_steps(), key=lambda step: step.position)] if plan else []
         if plan and plan.component_id:
             from .product_editing import manual_step_prices
             subject = plan.commercial_item if plan.commercial_item.structure == TenderCommercialItem.Structure.SIMPLE else plan.component

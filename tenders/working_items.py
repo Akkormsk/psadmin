@@ -98,8 +98,8 @@ def tender_working_items(tender):
                          'steps': []}
             plan_nodes[plan.pk] = projected
             for step in plan.steps.all():
-                step_node = {'id': step.pk, 'route_id': plan.pk, 'process_id': step.process_id, 'name': step.process.name,
-                             'position': step.position, 'status': step.status, 'details': deepcopy(step.details),
+                step_node = {'id': step.pk, 'route_id': plan.pk, 'process_id': step.process_id, 'name': step.display_name,
+                             'position': step.position, 'status': step.status, 'historical': projected['historical'] or step.status == 'superseded', 'details': deepcopy(step.details),
                              'calculations': _buckets()}
                 projected['steps'].append(step_node)
                 step_nodes[step.pk] = step_node
@@ -215,7 +215,7 @@ def tender_working_items(tender):
             retain_unattached(f'work_unit:{unit.pk}', unit, 'work_unit')
             continue
         key = (unit.engine_key, unit.dedupe_key, unit.component_id, tuple(sorted(step_ids)))
-        historical = key in seen or bool(owners and all(owner.get('route_id') and plan_nodes[owner['route_id']]['historical'] for owner in owners))
+        historical = key in seen or bool(owners and all(owner.get('historical', False) for owner in owners))
         seen.add(key)
         attach(f'work_unit:{unit.pk}', {'id': unit.pk, 'kind': 'work_unit', 'job_id': unit.job_id,
             'status': unit.status, 'freshness': 'unknown', 'usable': False,
@@ -231,7 +231,7 @@ def tender_working_items(tender):
         for child in children:
             assess(child, child['routes'])
         active_routes = [r for r in routes if not r['historical']]
-        steps = [step for route in active_routes for step in route['steps']]
+        steps = [step for route in active_routes for step in route['steps'] if not step['historical']]
         for step in steps:
             step['state'] = 'ready' if ready_calculations(step) else 'stale' if step['calculations']['stale'] else 'needs_review' if step['calculations']['unverified'] else 'not_calculated'
         complete = (not node['issues'] and not any(node['calculations'][k] for k in ('pending', 'stale', 'unverified')) and all(c['state'] == 'ready' for c in children) and

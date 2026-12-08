@@ -92,7 +92,7 @@ def _create_item(registry, using, task, *, key, name, position, quantity=None,
         unit=unit or "", requirements=requirements, provenance={"execution_snapshot": evidence},
     )
     planned = [(plan, step) for plan in plans
-               for step in plan.steps.select_related("process").order_by("position", "pk")]
+               for step in plan.steps.exclude(status="superseded").select_related("process").order_by("position", "pk")]
     if not planned:
         return item
     # The current task editor has one editable route per product. Flatten

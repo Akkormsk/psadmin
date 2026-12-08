@@ -1339,6 +1339,10 @@ class ComponentRoutePlan(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def current_steps(self):
+        """Working operations in order; superseded operations retain their original records."""
+        return [step for step in self.steps.all() if step.status != ComponentOperationStep.SUPERSEDED]
+
 
 class ComponentOperationStep(models.Model):
     """Одно внешнее execution requirement в плане.
@@ -1346,6 +1350,8 @@ class ComponentOperationStep(models.Model):
     `position` задаёт порядок только если несколько providers действительно
     должны исполняться последовательно; один step является полным valid route.
     """
+    SUPERSEDED = "superseded"
+
     route_plan = models.ForeignKey(ComponentRoutePlan, on_delete=models.CASCADE, related_name="steps")
     process = models.ForeignKey(ProcessDefinition, on_delete=models.PROTECT, related_name="v2_operation_steps", null=True, blank=True)
     manual_name = models.CharField("Название ручного этапа", max_length=300, blank=True, default="")
@@ -1356,7 +1362,7 @@ class ComponentOperationStep(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["route_plan", "position"], name="unique_v2_route_step_position"),
+            models.UniqueConstraint(fields=["route_plan", "position"], condition=~models.Q(status="superseded"), name="unique_v2_route_step_position"),
             models.CheckConstraint(condition=(
                 models.Q(process__isnull=False, manual_name="") |
                 (models.Q(process__isnull=True) & ~models.Q(manual_name=""))
