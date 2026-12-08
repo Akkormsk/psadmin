@@ -139,7 +139,7 @@ register_tool(AssistantTool(
 ))
 register_tool(AssistantTool(
     "tender.start_evaluation", "Взять тендер в работу",
-    "Точно повторяет кнопку «В работу»: переводит входящий тендер на оценку и запускает штатную фоновую оценку рисков. Не даёт произвольно менять технический статус.",
+    "Точно повторяет кнопку «В работу»: переводит входящий тендер на оценку. Не даёт произвольно менять технический статус.",
     {'tender_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tender_selection.Tender', 'label': ['purchase_number', 'title']}}}, False, True, True, _start_evaluation,
     source="tender_selection.services.update_tender_review",
 ))

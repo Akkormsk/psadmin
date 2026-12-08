@@ -1,5 +1,6 @@
 import json
 from copy import deepcopy
+from decimal import Decimal
 from datetime import datetime
 from importlib import import_module
 from django.db import models
@@ -168,7 +169,7 @@ class AssistantToolRegistryTests(TestCase):
         self.assertNotIn("schema", areas)
         self.assertNotIn("action", areas)
         expected_resources = {
-            "calculator": {"calculator.estimate_groups", "calculator.estimates", "calculator.price_items", "calculator.production_rules", "calculator.settings"},
+            "calculator": {"calculator.estimate_groups", "calculator.estimate_lines", "calculator.estimates", "calculator.price_items", "calculator.production_rules", "calculator.settings"},
             "cash": {"cash.bank_payments", "cash.reconciliations", "cash.transactions"},
             "finance": {"finance.kpi_rates", "finance.kpi_tiers", "finance.manager_settings", "finance.operating_expenses", "finance.payroll_lines", "finance.period_expenses", "finance.periods"},
             "payroll": {"finance.kpi_rates", "finance.kpi_tiers", "finance.manager_settings", "finance.payroll_lines", "payroll.order_records"},
@@ -867,11 +868,9 @@ class AssistantToolRegistryTests(TestCase):
         from tender_selection.models import Tender
 
         tender = Tender.objects.create(purchase_number="assistant-review")
-        from unittest.mock import patch
-        with patch("tender_selection.services.start_risk_assessment_in_background"):
-            result = execute_tool("tender.start_evaluation", self.admin, {
-                "tender_id": tender.pk,
-            }, confirmed=True)
+        result = execute_tool("tender.start_evaluation", self.admin, {
+            "tender_id": tender.pk,
+        }, confirmed=True)
 
         tender.refresh_from_db()
         self.assertEqual(result["review"], Tender.INTERESTING)
@@ -1091,7 +1090,7 @@ class AssistantToolRegistryTests(TestCase):
         result = execute_tool("read", self.admin, {"plan": {"entity": "cash.CashTransaction", "fields": ["id", "amount"], "limit": 1, "aggregates": [{"op": "sum", "field": "amount"}]}})
         self.assertEqual(result["total_count"], 3)
         self.assertEqual(result["returned_count"], 1)
-        self.assertEqual(str(result["aggregates"]["sum_amount"]), "60")
+        self.assertEqual(Decimal(str(result["aggregates"]["sum_amount"])), Decimal("60"))
 
     def test_read_uses_multiple_order_fields_and_a_primary_key_tiebreaker(self):
         from cash.models import CashTransaction
@@ -1139,7 +1138,7 @@ class AssistantToolRegistryTests(TestCase):
         descending = execute_tool("read", self.admin, {"plan": {**base, "order_by": "-id"}})
 
         self.assertEqual(ascending["aggregates"], descending["aggregates"])
-        self.assertEqual(str(ascending["aggregates"]["sum_amount"]), "60")
+        self.assertEqual(Decimal(str(ascending["aggregates"]["sum_amount"])), Decimal("60"))
 
     def test_read_groups_dates_by_month_and_reports_empty_periods_and_comparison(self):
         from cash.models import CashTransaction
@@ -1161,12 +1160,12 @@ class AssistantToolRegistryTests(TestCase):
         }})
 
         self.assertEqual(
-            [(row["operation_date:month"], str(row["sum_amount"])) for row in result["records"]],
-            [("2026-07-01", "0"), ("2026-08-01", "100"), ("2026-09-01", "350")],
+            [(row["operation_date:month"], Decimal(str(row["sum_amount"]))) for row in result["records"]],
+            [("2026-07-01", Decimal("0")), ("2026-08-01", Decimal("100")), ("2026-09-01", Decimal("350"))],
         )
         self.assertTrue(result["records"][0]["empty_period"])
-        self.assertEqual(result["comparisons"]["sum_amount"]["maximum"]["value"], "350")
-        self.assertEqual(result["comparisons"]["sum_amount"]["maximum"]["difference_to_next"], "250")
+        self.assertEqual(Decimal(str(result["comparisons"]["sum_amount"]["maximum"]["value"])), Decimal("350"))
+        self.assertEqual(Decimal(str(result["comparisons"]["sum_amount"]["maximum"]["difference_to_next"])), Decimal("250"))
 
     def test_read_rejects_period_grouping_for_non_date_fields(self):
         from .assistant_read import ReadPlanError, validate_plan
@@ -1195,7 +1194,7 @@ class AssistantToolRegistryTests(TestCase):
         }})
 
         self.assertTrue(result["records"][0]["created_at:month"].startswith("2026-09-01"))
-        self.assertEqual(str(result["records"][0]["sum_amount"]), "10")
+        self.assertEqual(Decimal(str(result["records"][0]["sum_amount"])), Decimal("10"))
 
     def test_complete_read_result_can_be_reused_for_a_narrower_aggregate(self):
         from cash.models import CashTransaction
@@ -1290,11 +1289,11 @@ class AssistantToolRegistryTests(TestCase):
         tenders = execute_tool("read", self.admin, {"plan": {"entity": "tender_selection.Tender", "fields": ["purchase_number", "collecting_finished_at"], "order_by": "-collecting_finished_at", "limit": 10}})
         self.assertEqual(tenders["records"][0]["id"], first.pk)
         cash = execute_tool("read", self.admin, {"plan": {"entity": "cash.CashTransaction", "filters": [{"field": "operation_date", "op": "gte", "value": "2026-09-01"}, {"field": "operation_date", "op": "lt", "value": "2026-10-01"}], "group_by": ["direction"], "aggregates": [{"op": "sum", "field": "amount"}]}})
-        self.assertEqual({row["direction"]: str(row["sum_amount"]) for row in cash["records"]}, {"income": "100", "expense": "40"})
+        self.assertEqual({row["direction"]: Decimal(str(row["sum_amount"])) for row in cash["records"]}, {"income": Decimal("100"), "expense": Decimal("40")})
         bank = execute_tool("read", self.admin, {"plan": {"entity": "cash.BankPayment", "fields": ["operation_date", "amount", "counterparty_name"], "filters": [{"field": "operation_date", "op": "gte", "value": "2026-09-01"}, {"field": "operation_date", "op": "lt", "value": "2026-10-01"}]}})
         self.assertEqual(bank["records"][0]["id"], BankPayment.objects.get(external_id="read-bank").pk)
         lost = execute_tool("read", self.admin, {"plan": {"entity": "tender_selection.Tender", "fields": ["purchase_number"], "filters": [{"field": "outcome_status", "op": "eq", "value": "lost"}], "aggregates": [{"op": "avg", "field": "contract_reduction_percent"}]}})
-        self.assertEqual(str(lost["aggregates"]["avg_contract_reduction_percent"]), "20")
+        self.assertEqual(Decimal(str(lost["aggregates"]["avg_contract_reduction_percent"])), Decimal("20"))
         risk = execute_tool("read", self.admin, {"plan": {"entity": "tender_selection.Tender", "fields": ["risk_assessment"], "filters": [{"field": "id", "op": "eq", "value": first.pk}]}})
         self.assertEqual(risk["records"][0]["risk_assessment"]["risk_level"], "high")
         self.assertNotIn("secret_token", risk["records"][0]["risk_assessment"])
