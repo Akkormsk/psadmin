@@ -273,7 +273,7 @@ print(json.dumps({'native_gateway':True,'private_mcp_tools':len(names),'idle_den
             subprocess.run(["docker", "rm", "-f", AGENT], capture_output=True, timeout=20)
             set_env({})
             compose("up", "-d", "--no-deps", "--force-recreate", "test-web")
-            print("Hermes disabled; previous TEST chat restored", flush=True)
+            print("Hermes unavailable; operator-selected PSADMIN_AGENT_MODE preserved", flush=True)
 
 
 if __name__ == "__main__":

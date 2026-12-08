@@ -301,3 +301,20 @@ class MCPBusinessTests(TestCase):
         self.assertEqual(empty.list_tools(), [])
         with self.assertRaises(AssistantToolError):
             empty.call_tool("read_cash_transactions", {"plan": {"fields": ["amount"]}})
+
+    def test_live_grant_contains_both_tender_refresh_buttons_and_proposes_only(self):
+        from mysite.hermes_private_mcp import _grant
+        names = {item["name"] for item in _grant(self.actor.pk).list_tools()}
+        self.assertIn("action_tender_pull_incoming", names)
+        self.assertIn("action_tender_analyze", names)
+        with patch("tender_selection.assistant_capabilities.pull_tenders_now",
+                   return_value={"ok": True, "started": True, "background": True}) as executor:
+            proposal = self.bridge.call_tool("action_tender_pull_incoming", {})
+            executor.assert_not_called()
+            self.assertEqual(proposal["status"], "waiting_confirmation")
+            url = reverse("assistant_conversation_action_confirm",
+                          args=[self.conversation.pk, proposal["request_id"]])
+            self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
+            executor.assert_called_once()
+            self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
+            executor.assert_called_once()

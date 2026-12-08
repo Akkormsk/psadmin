@@ -9,13 +9,20 @@ from .services import (
     answer_tender_owner_question, change_forecast_inclusion, create_tender_estimate, hide_tender,
     decide_document_proposals, list_tender_documents, preview_tender_document, record_tender_outcome,
     restore_hidden_tender, save_evaluation_settings, save_selection_settings, save_tender_bid,
-    update_tender_review, refresh_document_analysis, decide_all_document_proposals, import_tender_by_number, source_route_for, tender_refresh_status_for, intake_readiness_for,
+    update_tender_review, refresh_document_analysis, decide_all_document_proposals, import_tender_by_number, source_route_for, tender_refresh_status_for, intake_readiness_for, pull_tenders_now,
 )
 
 
 register_capability_exclusion("tender_selection.services.upload_tender_document_preview", "Binary browser upload is handled through saved documents and assistant attachments.")
 register_capability_exclusion("tender_selection.services.run_profile_triage", "Bulk paid profile triage remains an explicit administrator workflow.")
-register_capability_exclusion("tender_selection.services.pull_tenders_now", "External source synchronization is a background technical operation.")
+register_tool(AssistantTool(
+    "tender.pull_incoming", "Обновить список входящих тендеров",
+    "Запускает штатный сбор закупок той же кнопкой, что во Входящих. Не обещает новые записи или завершение, если сбор запущен в фоне; возвращает фактический статус и ошибку источника.",
+    {}, False, True, True,
+    lambda user, payload: _tender_action(pull_tenders_now, user, payload),
+    source="tender_selection.services.pull_tenders_now",
+    model_effect="Сбор может поставить новые закупки в штатную очередь предметной обработки; выполняется только после подтверждения владельцем.",
+))
 
 
 register_resource(AssistantResource(

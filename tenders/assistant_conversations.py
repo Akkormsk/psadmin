@@ -16,7 +16,6 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from django.db import transaction
 
-from .assistant_agent import reply
 from .models import ConversationAttachment, OwnerFeedbackEvent, OwnerInteraction
 from .services import TenderAIError, extract_tender_source
 
@@ -159,10 +158,10 @@ def create_conversation(user, title="", context=None):
     title = title.strip() or "Новая рабочая беседа"
     context = context if isinstance(context, dict) else {}
     context = {key: str(value)[:240] for key, value in context.items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
-    from .hermes_chat import ENGINE, owner_enabled
+    from .agent_mode import new_engine
     return OwnerInteraction.objects.create(
         status="open",
-        engine_key=ENGINE if owner_enabled(user) else "",
+        engine_key=new_engine(user),
         question=title,
         context={"kind": CONVERSATION_KIND, "title": title, "owner_id": user.pk, "business_context": context},
     )
@@ -276,12 +275,12 @@ def add_assistant_message(conversation, text, kind="text", data=None):
 
 
 def respond(conversation, user, text, context=None, attachments=None):
-    from .hermes_chat import ENGINE, owner_enabled, respond_native
-    from .hermes_transport import HermesError
-    if conversation.engine_key == ENGINE:
+    from .agent_mode import ensure_engine_allowed
+    if ensure_engine_allowed(conversation.engine_key) == "hermes":
+        from .hermes_chat import respond_native
         return respond_native(conversation, user, text, context, attachments)
-    if owner_enabled(user):
-        raise HermesError("Это старая беседа. Начните новую беседу Hermes.")
+    # Do not import Legacy during Hermes startup or a Hermes turn.
+    from .assistant_agent import reply
     text = text.strip()
     context = {key: str(value)[:240] for key, value in (context or {}).items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
     attachments = attachments or active_attachments(conversation, user)

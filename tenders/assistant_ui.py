@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from .assistant_agent import continue_after_cancellation, continue_after_confirmation
+from .agent_mode import ensure_engine_allowed
 from .assistant_tools import AssistantToolError, execute_tool
 from .assistant_conversations import add_assistant_message, clear_conversations, conversation_for_user, create_conversation, message_attachments, respond, serialize_conversation, serialize_debug_journal, serialize_messages, upload_attachment
 from .services import TenderAIError
@@ -63,7 +63,10 @@ def conversation_new(request):
     for field in ("page", "label", "tender_id", "line_id"):
         if request.POST.get(field):
             context[field] = request.POST[field]
-    conversation = create_conversation(request.user, request.POST.get("title", ""), context)
+    try:
+        conversation = create_conversation(request.user, request.POST.get("title", ""), context)
+    except HermesError as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
     return JsonResponse({"conversation": serialize_conversation(conversation)}, status=201)
 
 
@@ -186,6 +189,10 @@ def conversation_action_confirm(request, conversation_id, event_id):
         if not conversation:
             return JsonResponse({"detail": "Беседа не найдена"}, status=404)
         conversation = type(conversation).objects.select_for_update().get(pk=conversation.pk)
+        try:
+            ensure_engine_allowed(conversation.engine_key)
+        except HermesError as exc:
+            return JsonResponse({"detail": str(exc)}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
@@ -203,6 +210,7 @@ def conversation_action_confirm(request, conversation_id, event_id):
                                  "receipt": receipt, "replayed": replayed})
         if conversation.engine_key == "hermes":
             return JsonResponse({"detail": "Недействительное подтверждение Hermes"}, status=409)
+        from .assistant_agent import continue_after_cancellation, continue_after_confirmation
         used = list(conversation.context.get("confirmed_action_events", []))
         run = conversation.context.get("agent_run", {})
         waiting = run.get("waiting_confirmation", {})
