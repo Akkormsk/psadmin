@@ -69,7 +69,10 @@ class CardNavigationTests(TestCase):
         self.assertNotIn('https://example.org/notice', html[:header_end])
         self.assertIn('https://example.org/notice', html[header_end:])
         self.assertEqual(html.count('href="https://example.org/print"'), 1)
-        self.assertLess(html.index('Электронный аукцион'), html.index('data-copy-notice="001"'))
+        # The standalone mobile close bar has its own copy button above the card.
+        card_header = html[html.index('<section class="panel ts-sheet ts-detail__card">'):header_end]
+        self.assertLess(card_header.index('Электронный аукцион'), card_header.index('data-copy-notice="001"'))
+        self.assertIn('id="ts-mobile-close-row"', html[:html.index(card_header)])
         self.assertEqual(html.count('class="ts-processing-step"'), 6)
         self.assertEqual(html.count('role="tab"'), 5)
         self.assertIn('Частичный', html)
