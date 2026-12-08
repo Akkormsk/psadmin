@@ -74,7 +74,15 @@ class MCPReadBridge:
                 properties = declaration["plan"]["properties"]
                 properties.pop("entity", None)
                 metadata = compact_read_fields(resource["entity"])
-                labels = "; ".join(f"{field['name']} — {field['label']}" for field in metadata["fields"])
+                def describe_field(field):
+                    label = f"{field['name']} — {field['label']}"
+                    choices = field.get("choices", [])
+                    if choices and len(choices) <= 12:
+                        values = "; ".join(f"{choice['value']} = {choice['label']}" for choice in choices)
+                        if len(values) <= 400:
+                            label += " (" + values + ")"
+                    return label
+                labels = "; ".join(describe_field(field) for field in metadata["fields"])
                 properties["fields"]["description"] = "Имена полей: " + labels + ". Для полей связей используйте describe_read с relation."
                 properties["view"]["description"] = "Представление (необязательно): " + ("; ".join(f"{v['id']} — {v['label']}" for v in metadata["views"]) or "нет; оставьте пустым")
                 properties["group_by"] = {"type": "array", "required": False, "item": {
@@ -89,7 +97,7 @@ class MCPReadBridge:
                 if name in result:
                     raise AssistantToolError("MCP tool name collision")
                 result[name] = (resource, None, {"name": name, "description": resource["description"]
-                    + " Чтение и аналитика: выбери поля из параметра fields; фильтры, сортировка, суммы и группировка выполняются в базе.",
+                    + " Чтение и аналитика: выбери поля из fields; фильтры, сортировка, суммы и группировка выполняются в базе. В ответе пользователю используй деловые названия, не внутренние ID и коды; учитывай область агрегатов.",
                     "input_schema": schema})
                 continue
             # Reuse the existing READ declaration/schema converter. Limit the
@@ -242,8 +250,21 @@ class MCPReadBridge:
 
 
 def model_read_payload(result):
-    """Omit UI presentation only; preserve records, stable IDs, query and provenance."""
-    return {key: value for key, value in result.items() if key != "display"} if isinstance(result, dict) else result
+    """Keep canonical values and provenance; expose only nonduplicated presentation."""
+    if not isinstance(result, dict):
+        return result
+    payload = {key: value for key, value in result.items() if key != "display"}
+    display = result.get("display") or {}
+    if display.get("fields"):
+        payload["field_labels"] = {field["name"]: field["label"] for field in display["fields"]}
+    records = result.get("records") or []
+    shown = display.get("records") or []
+    if shown and len(shown) == len(records):
+        changed = [{key: value for key, value in row.items()
+                    if key in raw and value != raw[key]} for raw, row in zip(records, shown)]
+        if any(changed):
+            payload["display_values"] = changed
+    return payload
 
 
 def build_mcp_read_server(bridge):
@@ -260,7 +281,7 @@ def build_mcp_read_server(bridge):
             result = await sync_to_async(bridge.call_tool, thread_sensitive=True)(
                 params.name, params.arguments or {})
             if params.name.startswith("read_") and isinstance(result, dict):
-                # Display duplicates every record for the web UI; the agent uses raw values.
+                # Preserve canonical values and compact human-facing labels without duplicated rows.
                 # Retain provenance, count, comparisons and aggregate scope.
                 result = model_read_payload(result)
             encoded = json.dumps(result, cls=DjangoJSONEncoder, ensure_ascii=False, separators=(",", ":"))

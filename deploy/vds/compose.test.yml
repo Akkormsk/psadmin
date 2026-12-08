@@ -12,6 +12,8 @@ services:
     env_file: ../../../psadmin-test.env
     environment:
       PSADMIN_MANUAL_SYNC_UI: "1"
+      PSADMIN_LOCAL_HERMES_RETIRED: "1"
+      PSADMIN_HERMES_CHAT_ENABLED: "0"
       PSADMIN_MCP_TEST_PROXY: "1"
       GOSPLAN_API_DISABLED: "1"
       EIS_DIRECT_INTAKE: "1"

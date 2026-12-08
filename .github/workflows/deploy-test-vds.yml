@@ -580,18 +580,13 @@ jobs:
           echo "Rollback source directory: $rollback_dir"
           REMOTE
 
-      - name: Activate owner Hermes on TEST only (no inference)
+      - name: Retire local TEST Hermes (preserve history, no inference)
         if: github.ref == 'refs/heads/test-server'
-        env:
-          HERMES_KEY: ${{ secrets.PSADMIN_HERMES_TEST_GATEWAY_KEY }}
-          OWNER_ID: ${{ vars.PSADMIN_HERMES_PILOT_OWNER_ID }}
         run: |
           set -euo pipefail
-          [[ -z "$OWNER_ID" || "$OWNER_ID" =~ ^[0-9]+$ ]]
-          if [ -z "$HERMES_KEY" ]; then echo "::error::Dedicated Hermes TEST key missing"; exit 1; fi
-          printf '%s' "$HERMES_KEY" | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && python3 activate_test_hermes.py '$OWNER_ID'"
+            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && python3 retire_test_hermes.py"
           for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
             code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url")
             printf '%s HTTP %s\n' "$url" "$code"

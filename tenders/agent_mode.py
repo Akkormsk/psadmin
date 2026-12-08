@@ -18,6 +18,8 @@ def switching_enabled():
 
 def configured_mode():
     """Persisted TEST choice takes precedence over the startup default."""
+    if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
+        return "legacy"
     default = "hermes" if switching_enabled() else "legacy"
     mode = os.getenv("PSADMIN_AGENT_MODE", default).strip().lower()
     if switching_enabled():
@@ -79,7 +81,8 @@ def ensure_engine_allowed(engine_key):
 
 
 def mode_state():
-    return {"mode": configured_mode(), "switchable": switching_enabled()}
+    return {"mode": configured_mode(), "switchable": switching_enabled()
+            and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") != "1"}
 
 
 def _locked_control():
@@ -111,6 +114,8 @@ def chat_operation():
 def create_with_mode(user, title, context, requested=None):
     from .chat_conversations import create_conversation
     from .models import OwnerInteraction
+    if requested not in (None, "legacy") and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
+        raise ChatEngineError("Локальный Hermes отключён.")
     if requested is not None and (not switching_enabled() or requested not in MODES):
         raise ChatEngineError("Выбор этого режима недоступен.")
     if switching_enabled():

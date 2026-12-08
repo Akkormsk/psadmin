@@ -81,6 +81,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "mysite.hermes_private_mcp.HermesPrivateMCPMiddleware",
     "mysite.mcp_test_proxy.MCPTestProxyMiddleware",
+    "mysite.external_mcp.ExternalMCPMiddleware",
     "mysite.middleware.InternalHealthCheckMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
