@@ -52,16 +52,32 @@ class OrderWorkflowTests(TestCase):
         data["lines"][0]["id"] = a.pk
         data["lines"][1]["id"] = b.pk
         data["lines"].reverse()
+        data["revision"] = saved.updated_at.isoformat()
         self.assertEqual(self.post(data, saved.pk).status_code, 200)
         self.assertEqual(list(saved.lines.values_list("pk", "sale_unit", "manual_price")),
                          [(b.pk, Decimal("150"), False), (a.pk, Decimal("150"), True)])
         data["lines"][1]["manual"] = False
+        saved.refresh_from_db()
+        data["revision"] = saved.updated_at.isoformat()
         self.assertEqual(self.post(data, saved.pk).status_code, 200)
         a.refresh_from_db()
         self.assertEqual(a.sale_unit, Decimal("300"))
         self.assertFalse(a.manual_price)
         saved.refresh_from_db()
         self.assertEqual(saved.summary_snapshot["vat"], "0.00")
+        # A partial request cannot silently remove a position; explicit exclusion retains its PK.
+        data["revision"] = saved.updated_at.isoformat()
+        data["lines"].pop()
+        self.assertEqual(self.post(data, saved.pk).status_code, 400)
+        self.assertEqual(saved.lines.filter(is_active=True).count(), 2)
+        data["removed_line_ids"] = [a.pk]
+        self.assertEqual(self.post(data, saved.pk).status_code, 200)
+        a.refresh_from_db()
+        self.assertFalse(a.is_active)
+        self.assertEqual(a.sale_unit, Decimal("300"))
+        self.assertEqual(saved.lines.get(pk=a.pk).pk, a.pk)
+        self.assertEqual(self.post(data, saved.pk).status_code, 400)
+        self.assertEqual([row["id"] for row in self.client.get(reverse("orders:detail", args=[saved.pk])).context["initial"]["lines"]], [b.pk])
 
     def test_polished_order_page_preserves_values_and_comment(self):
         data = self.payload() | {"notes": "Доставка после согласования"}
@@ -182,6 +198,7 @@ class OrderWorkflowTests(TestCase):
         self.assertEqual(saved.summary_snapshot["vat"], "3.50")
         self.assertEqual(saved.lines.get().pk, line.pk)
         data["vat"] = "0"
+        data["revision"] = saved.updated_at.isoformat()
         self.assertEqual(self.post(data, saved.pk).status_code, 200)
         saved.refresh_from_db()
         self.assertFalse(saved.legacy_pricing)

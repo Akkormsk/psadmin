@@ -7,7 +7,7 @@ register_resource(AssistantResource(
     "orders.estimates", "Расчёты заказов", "Сохранённые цены и итоги заказов.", "orders.OrderEstimate", ("orders",),
 ))
 register_resource(AssistantResource(
-    "orders.lines", "Товары заказов", "Цены, себестоимость и порядок товаров.", "orders.OrderLine", ("orders",),
+    "orders.lines", "Товары заказов", "Цены, себестоимость и порядок товаров; для текущего состава фильтруй is_active=true.", "orders.OrderLine", ("orders",),
 ))
 
 register_capability_exclusion(

@@ -83,6 +83,7 @@ class OrderLine(models.Model):
     sale_unit = models.DecimalField("Цена продажи за единицу", max_digits=14, decimal_places=2, null=True, blank=True)
     manual_price = models.BooleanField("Ручная цена", default=False)
     sort_order = models.PositiveIntegerField("Порядок", default=0)
+    is_active = models.BooleanField("Включена в расчёт", default=True)
 
     class Meta:
         db_table = "tenders_orderline"
