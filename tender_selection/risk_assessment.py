@@ -205,6 +205,9 @@ def condition_excerpts(tender, job=None, *, context=None):
                         and _normalized_quote(value["quote"]) in _normalized_quote(quote)}
                 if row not in rows:
                     rows.append(row)
+    # JSONB object order is not stable across persistence. Excerpt numbers
+    # are transport-only; order by the immutable source and actual contents.
+    rows.sort(key=lambda row: signature(row))
     return [{"id": str(i + 1), **row} for i, row in enumerate(rows)]
 
 
@@ -306,13 +309,31 @@ def refresh_risk_from_conditions(job, enricher):
         unavailable("Общий разбор документов не завершён.")
         return
     card = parse_notification(tender.notification_raw or {})
-    key = signature(["shared-risk-v4-independent-facts", excerpts, _card_summary(card), coverage, reading_complete])
+    key = signature(["shared-risk-v5-stable-evidence",
+                     sorted(signature({k: v for k, v in row.items() if k != "id"}) for row in excerpts),
+                     _card_summary(card), coverage, reading_complete])
     previous = tender.risk_assessment or {}
     expected = _risk_input_fingerprint(tender)
-    if previous.get("conditions_key") == key and not previous.get("degraded") and previous.get("risk_facts", {}).get("documents_sufficient") is True:
+    verified = (previous.get("risk_input_key") == expected and not previous.get("degraded")
+                and previous.get("risk_facts", {}).get("documents_sufficient") is True)
+    same_evidence = False
+    if verified and coverage and reading.get("storage") == "documents" and reading.get("records") and previous.get("conditions_key") and previous["conditions_key"] != key:
+        # A historical completed assessment may have an order-dependent key.
+        # Adopt only the result whose exact immutable document and binding
+        # references match the current job, not merely a similar old score.
+        from tenders.models import TenderComputeJob
+        same_evidence = TenderComputeJob.objects.filter(
+            tender=tender, diagnostics__stages__risk__state="complete",
+            diagnostics__stages__risk__conditions_key=previous["conditions_key"],
+            diagnostics__source_reading__storage="documents",
+            diagnostics__source_reading__complete=True,
+            diagnostics__source_reading__records=reading["records"],
+        ).exclude(pk=job.pk).exists()
+    if verified and (previous.get("conditions_key") == key or same_evidence):
         data = dict(previous)
         data.pop("stale", None)
-        if previous.get("stale") or tender.risk_error:
+        data["conditions_key"] = key
+        if previous.get("stale") or tender.risk_error or previous.get("conditions_key") != key:
             if not _save_risk_result(tender, data, tender.risk_assessment_docs, expected_inputs=expected):
                 unavailable("Условия изменились во время общего обновления.")
                 return

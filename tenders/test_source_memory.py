@@ -470,6 +470,75 @@ class SourceRetrievalTests(TestCase):
             refresh_risk_from_conditions(repeated, resumed)
         self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
 
+    @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
+    def test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs(self):
+        from tender_selection.risk_assessment import refresh_risk_from_conditions, condition_excerpts, _card_summary
+        from tender_selection.notification import parse_notification
+        from tender_selection.services import _save_risk_result, _risk_input_fingerprint
+        from .document_evidence import risk_reading_context
+        from .source_memory import signature
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw = {'source': {'attachmentsInfo': {'attachmentInfo': [
+            {'url': self.documents[0]['url'], 'fileName': 'Проект контракта'}]}}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(
+            html='<p>Срок исполнения договора — 5 календарных дней.</p><p>Поставка одной партией.</p>')
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        engine = self.engine()
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            rows = []
+            for block in task['blocks']:
+                values = ({'execution_days': {'value': 5, 'quote': '5 календарных дней'}}
+                          if '5 календарных' in block['text'] else
+                          {'delivery_mode': {'value': 'one_time', 'quote': 'Поставка одной партией'}})
+                rows.append({'id': block['id'], 'scope': 'global', 'source_ids': [], 'purposes': ['conditions'],
+                             'facts': [{'quote': block['text']}], 'risk_values': values})
+            return {'items': rows}, {}
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.read_source_memory(job)
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Risk needs no model')):
+            refresh_risk_from_conditions(job, engine)
+        self.tender.refresh_from_db()
+        self.assertTrue(self.tender.risk_assessment['risk_facts']['documents_sufficient'])
+        # Reproduce a pre-fix stored completed job, with the old order-sensitive
+        # key. Both old and new jobs reference exactly the same stored evidence.
+        context, classified = risk_reading_context(self.tender, job)
+        self.assertTrue(classified)
+        excerpts = condition_excerpts(self.tender, job, context=context)
+        old_key = signature(['shared-risk-v4-independent-facts', excerpts,
+                             _card_summary(parse_notification(self.tender.notification_raw)), True, True])
+        previous = dict(self.tender.risk_assessment, conditions_key=old_key)
+        self.assertTrue(_save_risk_result(self.tender, previous, self.tender.risk_assessment_docs,
+                                        expected_inputs=_risk_input_fingerprint(self.tender)))
+        job.diagnostics['stages']['risk']['conditions_key'] = old_key
+        job.save(update_fields=['diagnostics'])
+        # Deliberately reverse the stored evidence on reuse. In PostgreSQL a
+        # JSONB reload is also free to reorder the dictionary keys.
+        job.refresh_from_db()
+        reading = job.diagnostics['source_reading']
+        self.assertGreaterEqual(len(reading['records']), 2)
+        repeated = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {
+            **reading, 'records': dict(reversed(list(reading['records'].items())))}})
+        with patch('tender_selection.risk_assessment.condition_excerpts',
+                   return_value=[{**row, 'id': str(index + 1)} for index, row in enumerate(reversed(excerpts))]), \
+                patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No paid repeat')):
+            refresh_risk_from_conditions(repeated, GatewayDocumentEnricher())
+        self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
+        self.assertEqual(repeated.diagnostics['stages']['risk']['state'], 'complete')
+        self.tender.refresh_from_db()
+        self.assertFalse(self.tender.risk_error)
+        self.assertEqual(self.tender.risk_assessment['risk_facts'], previous['risk_facts'])
+        self.assertEqual(self.tender.risk_assessment['risk_basis'], previous['risk_basis'])
+        # Same facts in either order have the same new key, without a second
+        # history-dependent migration.
+        third = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': reading})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No paid repeat')):
+            refresh_risk_from_conditions(third, GatewayDocumentEnricher())
+        self.assertTrue(third.diagnostics['stages']['risk']['reused'])
+        self.assertEqual(third.diagnostics['stages']['risk']['conditions_key'],
+                         repeated.diagnostics['stages']['risk']['conditions_key'])
+
     def test_item_fingerprint_survives_repartition_and_changes_with_its_source(self):
         engine = self.engine()
         memory = SourceMemory([{'id': 'a', 'doc_id': 1, 'version': 'v', 'location': '1', 'text': 'Цвет синий'}],

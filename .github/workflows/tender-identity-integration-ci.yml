@@ -57,6 +57,20 @@ jobs:
           grep -F 'FAIL: test_quantities_are_computed_and_components_keep_their_own_parent' "$RUNNER_TEMP/original-label.log"
           grep -F "Couldn't find 'товар в составе Состав 1'" "$RUNNER_TEMP/original-label.log" | cut -c 1-240
           test "$status" -eq 1
+      - name: Reproduce risk repeat regression on previous TEST code
+        run: |
+          git show fac9a7ff58396ecba8ebfe255eb1c76b83787112:tender_selection/risk_assessment.py > tender_selection/risk_assessment.py
+          trap 'git restore -- tender_selection/risk_assessment.py' EXIT
+          set +e
+          python manage.py test tenders.test_source_memory.SourceRetrievalTests.test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs --noinput -v 2 > "$RUNNER_TEMP/risk-repeat-old.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/risk-repeat-old.log" | tail -35
+          grep -F "KeyError: 'reused'" "$RUNNER_TEMP/risk-repeat-old.log"
+          test "$status" -eq 1
+      - name: Verify stable risks and existing risk consumers
+        run: |
+          python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests tenders.test_source_memory.SourceRetrievalTests.test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs tenders.test_source_memory.SourceRetrievalTests.test_contract_risk_is_published_before_structure_and_reused_without_model tenders.test_source_memory.SourceRetrievalTests.test_read_facts_survive_unbound_product_and_product_edit_without_reread --noinput -v 2
       - name: Verify current structural contract with TEST settings
         env:
           CALCULATION_V2_SOURCE_MEMORY_ENABLED: '1'
