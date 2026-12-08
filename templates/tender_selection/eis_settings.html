@@ -6,15 +6,19 @@
 <div class="eis-head"><h1>Настройки подбора</h1></div>
 <nav class="eis-tabs"><a class="{% if tab == 'filters' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}">Фильтры</a><a class="{% if tab == 'monitor' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг</a></nav>
 {% if tab == 'filters' %}
-<section class="panel" id="collector-control" data-managed="{% if collector.actual == 'unmanaged' %}0{% else %}1{% endif %}" data-url="{% url 'tender_selection:collector_control' %}">
-  <div class="panel-header">
-    <label class="eis-choice" for="collector-enabled"><input type="checkbox" id="collector-enabled" {% if collector.enabled %}checked{% endif %} {% if not collector.available %}disabled{% endif %}>Фоновый сбор тендеров</label>
-    <small id="collector-state" role="status" aria-live="polite">{{ collector.detail }}</small>
-  </div>
-</section>
 <form id="eis-filter-form" method="post" class="content-stack">{% csrf_token %}
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">1. Первичный фильтр</h2><button class="button-success" type="submit">Сохранить настройки</button></div>
+<div class="eis-collector-row" id="collector-control" data-managed="{% if collector.actual == 'unmanaged' %}0{% else %}1{% endif %}" data-url="{% url 'tender_selection:collector_control' %}">
+  <div class="eis-collector-text">
+    <label for="collector-enabled" class="eis-collector-label">Фоновый сбор тендеров</label>
+    <small id="collector-state" role="status" aria-live="polite">{% if collector.actual == 'running' %}Работает{% elif collector.actual == 'stopped' %}Остановлен{% else %}{{ collector.detail }}{% endif %}</small>
+  </div>
+  <label class="eis-collector-switch">
+    <input type="checkbox" role="switch" id="collector-enabled" aria-label="Фоновый сбор тендеров" aria-describedby="collector-state" {% if collector.enabled %}checked{% endif %} {% if not collector.available %}disabled{% endif %}>
+    <span class="eis-collector-track" aria-hidden="true"></span>
+  </label>
+</div>
 <div class="eis-field-label">Источники закупок</div><div class="eis-options">{% for option in form.sources %}<label class="eis-choice">{{ option.tag }}{{ option.choice_label }}</label>{% endfor %}</div>{{ form.sources.errors }}
 {% for provider in source_blocks %}
 <div class="eis-disclosure" id="source-{{ provider.key }}"><h3>{{ provider.label }}</h3><p class="eis-muted">{{ provider.description }}</p>
@@ -76,6 +80,20 @@
 .eis-settings .eis-words > div { display:grid; gap:16px; min-width:0; }
 .eis-words h3 { margin:0; font-size:16px; font-weight:600; }
 .eis-settings .panel-header { flex-wrap:wrap; }
+.eis-collector-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:0 0 16px; margin:0 0 20px; border-bottom:1px solid var(--border); }
+.eis-collector-text { display:grid; gap:4px; min-width:0; }
+.eis-collector-label { color:var(--ink); font-size:14px; font-weight:500; margin:0; cursor:pointer; }
+.eis-collector-text small { overflow-wrap:anywhere; }
+.eis-collector-switch { position:relative; display:inline-flex; align-items:center; flex:none; width:44px; height:44px; margin:0; cursor:pointer; }
+.eis-collector-switch input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; z-index:1; cursor:pointer; }
+.eis-collector-track { display:block; width:44px; height:26px; border-radius:999px; background:var(--ink-3); position:relative; transition:background .15s ease; pointer-events:none; }
+.eis-collector-track::after { content:""; position:absolute; left:3px; top:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:transform .15s ease; }
+.eis-collector-switch input:checked + .eis-collector-track { background:var(--accent-fill); }
+.eis-collector-switch input:checked + .eis-collector-track::after { transform:translateX(18px); }
+.eis-collector-switch input:focus-visible + .eis-collector-track { outline:2px solid var(--accent); outline-offset:3px; }
+.eis-collector-switch input:disabled { cursor:not-allowed; }
+.eis-collector-switch input:disabled + .eis-collector-track { opacity:.5; }
+@media(prefers-reduced-motion:reduce){.eis-collector-track,.eis-collector-track::after{transition:none;}}
 .eis-head { gap:16px; }
 .eis-head h1 { margin:0; }
 .eis-period { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; margin:0; }
@@ -120,7 +138,8 @@
    let label=labels[data.actual]||'Нет связи';
    if(data.available && data.enabled && data.actual==='stopped')label='Ожидает запуска';
    if(data.available && !data.enabled && data.actual==='running')label='Ожидает остановки';
-   state.textContent=label+(data.detail?' · '+data.detail:'');
+   const detail=['blocked','error','unknown','unmanaged','starting','stopping'].includes(data.actual)?data.detail:'';
+   state.textContent=label+(detail?' · '+detail:'');
  }
  async function refreshCollector(){
    if(document.hidden||collectorBusy)return;
