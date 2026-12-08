@@ -227,6 +227,18 @@ print(json.dumps(list(get_user_model().objects.filter(is_active=True,is_superuse
             time.sleep(1)
         else:
             raise RuntimeError("Hermes health timeout")
+        # Inspect the live container, not only the launch arguments.
+        inspected = json.loads(command(["docker", "inspect", AGENT]))[0]
+        mounts = inspected["Mounts"]
+        assert len(mounts) == 1 and mounts[0]["Source"] == str(PROFILE) and mounts[0]["Destination"] == "/profile", "Unexpected Hermes mount"
+        host = inspected["HostConfig"]
+        assert not host["Privileged"] and "ALL" in host["CapDrop"], "Unexpected container permissions"
+        assert any("no-new-privileges" in flag for flag in host["SecurityOpt"]), "Unexpected container privilege escalation setting"
+        assert host["Memory"] == MEMORY * 1024 * 1024 and host["MemorySwap"] == host["Memory"], "Unexpected RAM limit"
+        assert host["NetworkMode"].startswith("container:"), "Unexpected Hermes network"
+        assert host["NetworkMode"].split(":", 1)[1] in {WEB, command(["docker", "inspect", "-f", "{{.Id}}", WEB])}, "Wrong network namespace"
+        assert not any(key.startswith(("DB_", "DJANGO_", "POSTGRES_", "TIMEWEB_AI_")) for key in (v.split("=", 1)[0] for v in inspected["Config"]["Env"])), "Application credentials leaked to Hermes"
+        print("HERMES_RUNTIME_ISOLATION_OK: dedicated profile only; no app mount or app credentials", flush=True)
         # Read-only, actual deployment checks. No paid model invocation or synthetic dialog.
         check = """import os,json,urllib.request as u,urllib.error
 base='http://127.0.0.1:8000/_hermes/mcp'
@@ -240,7 +252,21 @@ init=rpc('initialize',{'protocolVersion':'2025-11-25','capabilities':{},'clientI
 assert 'result' in init, init
 tools=rpc('tools/list',{})['result']['tools']
 names={t['name'] for t in tools}
-assert {'read_cash_transactions','read_tender_selection_tender_history','action_cash_transaction_create','action_status'} <= names
+assert {'read_cash_transactions','read_tender_selection_tender_history','action_cash_transaction_create','action_status','action_tender_pull_incoming','action_tender_analyze'} <= names
+os.environ.setdefault('DJANGO_SETTINGS_MODULE','mysite.settings')
+import importlib.abc,sys
+class BlockLegacy(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'legacy_agent' or fullname.startswith('legacy_agent.') or fullname.startswith('tenders.assistant_'):
+            raise AssertionError('Legacy dependency: '+fullname)
+sys.meta_path.insert(0,BlockLegacy())
+import django; django.setup()
+from django.contrib.auth import get_user_model
+from tenders.business_registry import available_resources, published_business_actions, tool_name
+actor=get_user_model().objects.get(pk=int(os.environ['PSADMIN_HERMES_PILOT_OWNER_ID']))
+expected={'describe_read','action_status'} | {tool_name('read:'+r['id']) for r in available_resources(actor)} | {tool_name('action:'+t['id']) for t in published_business_actions(actor)}
+assert names == expected, 'Live catalogue differs from business registry'
+assert not any(n=='legacy_agent' or n.startswith('legacy_agent.') for n in sys.modules)
 assert 'confirm_action' not in names
 denied=rpc('tools/call',{'name':'read_cash_transactions','arguments':{'plan':{'fields':['amount']}}})
 assert 'error' in denied or denied.get('result',{}).get('isError'), 'Idle run accessed business data'

@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from .card_navigation import document_readiness, result_badge
 
 
-class CardNavigationTests(SimpleTestCase):
+class CardNavigationTests(TestCase):
     def test_document_readiness_matches_current_file_urls_and_not_old_files(self):
         documents = [{'url': 'current-a'}, {'url': 'current-b'}]
         diagnostics = {'stages': {'documents': {'result': {'documents': [
@@ -48,7 +48,7 @@ class CardNavigationTests(SimpleTestCase):
                     self.attrs[attrs['id']] = attrs
 
         html = render_to_string('tender_selection/detail.html', {
-            'tender': Tender(pk=7, title='Блокноты', law='fz44', max_price=25000,
+            'tender': Tender.objects.create(purchase_number='001', title='Блокноты', law='fz44', max_price=25000,
                 eis_url='https://example.org/notice'),
             'request': SimpleNamespace(user=SimpleNamespace(is_superuser=True, is_authenticated=False)),
             'display_purchase_number': '001', 'display_item_count': 2,

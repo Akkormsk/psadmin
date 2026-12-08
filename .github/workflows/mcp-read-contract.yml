@@ -13,6 +13,9 @@ on:
       - 'tenders/migrations/0073_chat_engine_control.py'
       - 'static/core/chat-mode.css'
       - 'tenders/test_chat_admin_gate.py'
+      - 'tenders/test_chat_sharing.py'
+      - 'tenders/test_document_evidence.py'
+      - 'tender_selection/test_card_navigation.py'
       - 'tenders/test_agent_mode.py'
       - 'mysite/hermes_private_mcp.py'
       - 'tenders/hermes_chat.py'
@@ -117,6 +120,14 @@ jobs:
       - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - name: Verify the shared registry, real SQL ranking and confirmation on PostgreSQL
         run: python manage.py test tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
+
+      - name: Reproduce real TEST mode and previously failing release regressions
+        env:
+          PSADMIN_MANUAL_SYNC_UI: '1'
+          TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+          CALCULATION_V2_SOURCE_MEMORY_ENABLED: '1'
+          EIS_DIRECT_INTAKE: '0'
+        run: python manage.py test tenders.test_chat_sharing tenders.test_agent_mode tenders.test_document_evidence tender_selection.test_card_navigation --noinput -v 2
 
   legacy:
     runs-on: ubuntu-22.04

@@ -115,17 +115,24 @@ class DocumentEvidenceSmokeTests(TestCase):
         self.assertTrue(all(row['source_ids'] == [self.source.pk] for row in historical.snapshot()['records'].values()))
         current = SourceMemory(list(memory.blocks.values()), memory.inventory, 'model')
         DocumentEvidence(TenderComputeJob.objects.create(tender=self.tender), current, engine.document_lookup).restore()
-        self.assertTrue(all(row['source_ids'] == [other.pk] for row in current.snapshot()['records'].values()))
+        # Initial reading is immutable; the effective product assignment is separate.
+        self.assertEqual(current.snapshot()['records'], historical.snapshot()['records'])
+        self.assertEqual(set(current.assignments), set(current.snapshot()['records']))
+        self.assertEqual({tuple(row['source_ids']) for row in current.assignments.values()}, {(other.pk,)})
         historical_store.publish()
         unchanged = SourceMemory(list(memory.blocks.values()), memory.inventory, 'model')
         DocumentEvidence(TenderComputeJob.objects.create(tender=self.tender), unchanged, engine.document_lookup).restore()
-        self.assertTrue(all(row['source_ids'] == [other.pk] for row in unchanged.snapshot()['records'].values()))
+        self.assertEqual(unchanged.snapshot()['records'], historical.snapshot()['records'])
+        self.assertEqual(set(unchanged.assignments), set(current.assignments))
+        self.assertEqual({tuple(row['source_ids']) for row in unchanged.assignments.values()}, {(other.pk,)})
         # Returning to a previous address changes the current choice, not the facts.
         before = len(TenderDocument.objects.get(tender=self.tender).assignments)
         DocumentEvidence(TenderComputeJob.objects.create(tender=self.tender), historical, engine.document_lookup).publish()
         restored = SourceMemory(list(memory.blocks.values()), memory.inventory, 'model')
         DocumentEvidence(TenderComputeJob.objects.create(tender=self.tender), restored, engine.document_lookup).restore()
-        self.assertTrue(all(row['source_ids'] == [self.source.pk] for row in restored.snapshot()['records'].values()))
+        self.assertEqual(restored.snapshot()['records'], historical.snapshot()['records'])
+        self.assertFalse(restored.assignments)
+        self.assertEqual({tuple(row['source_ids']) for row in restored.snapshot()['records'].values()}, {(self.source.pk,)})
         self.assertEqual(len(TenderDocument.objects.get(tender=self.tender).assignments), before)
 
     def test_shared_file_does_not_share_tender_specific_addresses(self):

@@ -1,4 +1,5 @@
 from urllib.parse import urlsplit
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -14,6 +15,10 @@ from .models import KnowledgeRecord, OwnerFeedbackEvent, OwnerInteraction, Tende
 
 class AssistantSharingTests(TestCase):
     def setUp(self):
+        # This fixture covers Legacy deletion, regardless of the server's selected engine.
+        mode = patch.dict('os.environ', {'PSADMIN_AGENT_MODE': 'legacy'}, clear=True)
+        mode.start()
+        self.addCleanup(mode.stop)
         self.user = get_user_model().objects.create_superuser("share-owner", password="password")
         self.other = get_user_model().objects.create_superuser("share-other", password="password")
         self.conversation = create_conversation(self.user)
@@ -93,6 +98,44 @@ class AssistantSharingTests(TestCase):
         self.assertTrue(CashTransaction.objects.filter(pk=transaction.pk).exists())
         self.assertTrue(OwnerInteraction.objects.filter(pk=unrelated.pk).exists())
         self.assertEqual(Client().get(url).status_code, 404)
+
+    def test_clear_in_hermes_mode_archives_native_sessions_and_deletes_legacy(self):
+        from .models import ChatEngineControl, ConversationAttachment
+        with patch.dict('os.environ', {'PSADMIN_MANUAL_SYNC_UI': '1', 'PSADMIN_AGENT_MODE': 'hermes'}, clear=True):
+            native = create_conversation(self.user)
+            self.assertEqual(native.engine_key, 'hermes')
+            native.context['hermes_response_id'] = 'native-session-cursor'
+            native.save(update_fields=['context'])
+            attachment = upload_attachment(native, self.user, SimpleUploadedFile('native.txt', b'example'))
+            add_assistant_message(native, 'Native history')
+            already_archived = create_conversation(self.user)
+            already_archived.status = 'archived'
+            already_archived.save(update_fields=['status'])
+            other_native = create_conversation(self.other)
+            self.assertEqual(self.conversation.engine_key, 'legacy')
+            response = self.client.post(reverse('assistant_conversations_clear'))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['deleted'], 2)
+            native.refresh_from_db()
+            self.assertEqual(native.status, 'archived')
+            self.assertEqual(native.context['hermes_response_id'], 'native-session-cursor')
+            self.assertTrue(native.feedback_events.exists())
+            self.assertTrue(ConversationAttachment.objects.filter(pk=attachment.pk).exists())
+            self.assertFalse(OwnerInteraction.objects.filter(pk=self.conversation.pk).exists())
+            self.assertTrue(OwnerInteraction.objects.filter(pk=already_archived.pk, status='archived').exists())
+            self.assertTrue(OwnerInteraction.objects.filter(pk=other_native.pk, status='open').exists())
+            self.assertFalse(ChatEngineControl.objects.get(pk=1).busy_token)
+            self.assertEqual(self.client.post(reverse('assistant_conversations_clear')).json()['deleted'], 0)
+
+    def test_clear_rejects_unresolved_native_turn_without_deleting_either_engine(self):
+        with patch.dict('os.environ', {'PSADMIN_MANUAL_SYNC_UI': '1', 'PSADMIN_AGENT_MODE': 'hermes'}, clear=True):
+            native = create_conversation(self.user)
+            for state in ('running', 'unknown'):
+                native.context['hermes_turn'] = {'state': state}
+                native.save(update_fields=['context'])
+                self.assertEqual(self.client.post(reverse('assistant_conversations_clear')).status_code, 409)
+                self.assertTrue(OwnerInteraction.objects.filter(pk=native.pk, status='open').exists())
+                self.assertTrue(OwnerInteraction.objects.filter(pk=self.conversation.pk, status='open').exists())
 
     def test_clear_does_not_touch_other_owner_or_their_link(self):
         other_conversation = create_conversation(self.other)
