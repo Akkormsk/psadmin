@@ -1,7 +1,7 @@
 name: MCP READ contract
 on:
   push:
-    branches: [feature/hermes-implementation]
+    branches: [feature/hermes-implementation, feature/identity-hermes-test-integration]
     paths:
       - 'tenders/assistant_mcp.py'
       - 'templates/base.html'

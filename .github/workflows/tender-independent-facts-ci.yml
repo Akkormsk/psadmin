@@ -1,15 +1,14 @@
 name: Independent tender facts regression
 on:
   push:
-    branches: [feature/tender-independent-facts]
+    branches: [feature/tender-independent-facts, feature/identity-hermes-test-integration]
 permissions:
   contents: read
 concurrency:
-  group: psadmin-independent-facts
+  group: psadmin-independent-facts-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   validate:
-    if: github.ref == 'refs/heads/feature/tender-independent-facts'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     services:

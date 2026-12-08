@@ -213,7 +213,7 @@ class MCPBusinessTests(TestCase):
         self.assertEqual(estimate.summary_snapshot["sale_total"], "200.00")
         payload["name"] = "Changed order"
         payload["lines"][0]["id"] = estimate.lines.get().pk
-        confirm("action_orders_update", {**payload, "estimate_id": estimate.pk})
+        confirm("action_orders_update", {**payload, "estimate_id": estimate.pk, "revision": created["revision"]})
         estimate.refresh_from_db()
         self.assertEqual(estimate.name, "Changed order")
         copy = confirm("action_orders_duplicate", {"estimate_id": estimate.pk})

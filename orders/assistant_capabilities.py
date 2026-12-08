@@ -36,7 +36,9 @@ ORDER_FIELDS = {**PRICE, "name": "string", "notes": "string?", "send_to_board": 
 
 def _result(estimate):
     return {"estimate_id": estimate.pk, "order_id": estimate.order_id,
-            "name": estimate.name, "summary": estimate.summary_snapshot}
+            "name": estimate.name, "summary": estimate.summary_snapshot,
+            "revision": estimate.updated_at.isoformat(),
+            "line_ids": list(estimate.lines.filter(is_active=True).order_by("sort_order", "pk").values_list("pk", flat=True))}
 
 
 def _checked(call, *args, **kwargs):
@@ -84,7 +86,7 @@ def _calculate(_user, payload):
 
 
 register_tool(AssistantTool("orders.create", "Создать заказ", "Сохраняет новый заказ с товарами, ценами и расходами. Цены считает общий калькулятор заказа.", ORDER_FIELDS, False, True, True, _save, source="orders.actions.save_order", areas=("orders",)))
-register_tool(AssistantTool("orders.update", "Изменить заказ", "Сохраняет полный состав существующего заказа; передай все сохраняемые строки и их ID. Не удаляй строки по догадке.", {**ORDER_FIELDS, "estimate_id": ESTIMATE}, False, True, True, _save, source="orders.actions.save_order", areas=("orders",)))
+register_tool(AssistantTool("orders.update", "Изменить заказ", "Сохраняет полный состав существующего заказа; передай точную редакцию updated_at и ID всех сохраняемых строк. Исключение только явно по ID.", {**ORDER_FIELDS, "estimate_id": ESTIMATE, "revision": {"type": "string", "required": True}, "removed_line_ids": {"type": "array", "required": False, "item": "integer"}}, False, True, True, _save, source="orders.actions.save_order", areas=("orders",)))
 register_tool(AssistantTool("orders.duplicate", "Копировать заказ", "Создаёт копию выбранного расчёта заказа.", {"estimate_id": ESTIMATE}, False, True, True, _duplicate, source="orders.actions.duplicate_order", areas=("orders",)))
 register_tool(AssistantTool("orders.delete", "Удалить заказ", "Удаляет расчёт при отсутствии связанных работ, с теми же ограничениями, что сайт.", {"estimate_id": ESTIMATE}, False, True, True, _delete, source="orders.actions.delete_order", areas=("orders",)))
 register_tool(AssistantTool("orders.send_to_board", "Передать заказ в работу", "Передаёт заказ на доску владельца; повтор использует существующую карточку.", {"estimate_id": ESTIMATE}, False, True, True, _transfer, source="tenders.workboards.send_order_to_board", areas=("orders",)))
