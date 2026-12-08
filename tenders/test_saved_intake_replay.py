@@ -122,7 +122,7 @@ class SavedIntakeReplayTests(TestCase):
                         'steps': list(ComponentOperationStep.objects.filter(route_plan__commercial_item__tender=tender).order_by('pk').values_list('pk', 'route_plan_id', 'process_id')),
                     }
                 before = identities()
-                reading = prior.diagnostics['source_reading']
+                reading = deepcopy(prior.diagnostics['source_reading'])
                 job = TenderComputeJob.objects.create(tender=tender, version='v2-intake-refresh',
                     trigger='offline_saved_risk_replay', diagnostics={
                         'source_reading': deepcopy(reading),
@@ -131,7 +131,9 @@ class SavedIntakeReplayTests(TestCase):
                         'analysis_gaps': [deepcopy(gap) for gap in prior.diagnostics.get('analysis_gaps', [])
                                           if gap.get('stage') in {'documents', 'source_reading', 'source_binding'}],
                     })
-                context, covered = risk_reading_context(tender, job)
+                resolved = risk_reading_context(tender, job)
+                self.assertIsNotNone(resolved, 'Saved reading references are missing')
+                context, covered = resolved
                 excerpts = condition_excerpts(tender, job, context=context)
                 # A cache miss is an unresolved fact, not an invented answer.
                 # The actual shared executor may use its exact saved stage cache.
@@ -145,6 +147,7 @@ class SavedIntakeReplayTests(TestCase):
                     refresh_risk_from_conditions(job, engine)
                 tender.refresh_from_db()
                 self.assertEqual(before, identities())
+                prior.refresh_from_db()
                 self.assertEqual(prior.diagnostics['source_reading'], reading)
                 facts = tender.risk_assessment.get('risk_facts', {})
                 for field, proofs in tender.risk_assessment.get('risk_basis', {}).items():
@@ -160,9 +163,15 @@ class SavedIntakeReplayTests(TestCase):
                     'risk_state': stage.get('state'), 'risk_level': tender.risk_assessment.get('risk_level'),
                     'unresolved': stage.get('unresolved_fields', []),
                     'missing_cached_responses': gateway.call_count, 'paid_calls': 0,
-                    'identities_preserved': True})
+                    'identities_preserved': True,
+                    'accepted': bool(covered and stage.get('state') == 'complete'
+                                     and facts.get('documents_sufficient') is True
+                                     and tender.risk_assessment.get('risk_basis')
+                                     and not gateway.call_count)})
         self.assertTrue(reports, 'No real saved document-reading case in the supplied snapshot')
         report_path = os.environ.get('PSADMIN_OFFLINE_REPLAY_REPORT')
         if report_path:
             Path(report_path).write_text(json.dumps({'risk_replays': reports, 'paid_calls': 0}, ensure_ascii=False, indent=2))
         print(json.dumps({'risk_replays': reports, 'paid_calls': 0}, ensure_ascii=False))
+        self.assertTrue(all(report['accepted'] for report in reports),
+                        'Actual saved-case acceptance is incomplete; see the risk replay report')
