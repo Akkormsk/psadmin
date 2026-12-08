@@ -51,7 +51,6 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("xlsx_path")
         parser.add_argument("--sheet", default=None)
-        parser.add_argument("--replace", action="store_true", help="Удалить текущие этапы и связи перед импортом")
 
     def handle(self, *args, **options):
         try:
@@ -67,9 +66,6 @@ class Command(BaseCommand):
 
         created, updated, skipped = 0, 0, 0
         with transaction.atomic():
-            if options["replace"]:
-                deleted, _ = ProcessDefinition.objects.all().delete()
-                self.stdout.write(f"Справочник очищен: удалено объектов вместе со связями — {deleted}.")
             for row in rows:
                 payload = _row_to_payload(row)
                 if payload is None:

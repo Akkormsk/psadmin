@@ -44,6 +44,8 @@ jobs:
       - run: bash -n deploy/vds/update-prod-release.sh
       - run: python manage.py check && python manage.py makemigrations --check --dry-run
       - run: python manage.py test tender_selection.test_import_number tender_selection.test_bounded_manual_collection tender_selection.test_shared_intake_budget tender_selection.test_secondary_working_scope tender_selection.test_background_collection_gate tender_selection.test_eis_intake_rules.DirectAdmissionTests tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tenders.test_assistant_admin_gate tenders.test_assistant_sharing tenders.test_assistant_history tenders.test_personal_boards orders.test_orders tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy --noinput -v 2
+      - name: Verify stage catalog import preserves existing identities
+        run: python manage.py test tenders.test_import_stage_catalog --noinput -v 2
       - name: Verify actual Update service and permanent entity IDs
         run: |
           python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
