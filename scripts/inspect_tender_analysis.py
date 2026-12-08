@@ -322,7 +322,7 @@ def replay_saved_binding(tender):
             image_contexts.append({'doc_id': doc_id, 'image_index': index,
                                    'container': nearby.tag if nearby is not None else '',
                                    'context_characters': len(text), 'matched_source_ids': matched})
-    memory.assignments = {}
+    memory.clear_assignment_marks()
     stages, singular, empty_unassigned, errors = [], 0, 0, []
     for name, stage in (diagnostics.get('stages') or {}).items():
         if not name.startswith('binding:') or not isinstance(stage.get('result'), list):

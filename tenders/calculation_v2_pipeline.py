@@ -871,7 +871,7 @@ class GatewayDocumentEnricher:
                         raise
                     job.diagnostics.setdefault('analysis_gaps', []).append(
                         {'stage': 'source_binding', 'fragment_ids': [block['id'] for block in batch
-                            if memory.key(block['id'], memory.page_keys[0]) not in memory.assignments], 'reason': str(exc)})
+                            if not memory.is_assigned(memory.key(block['id'], memory.page_keys[0]))], 'reason': str(exc)})
                 publish('running')
             unresolved = [row for row in memory.assignments.values() if row.get('scope') == 'unassigned']
             if unresolved:
@@ -884,7 +884,7 @@ class GatewayDocumentEnricher:
                 if self.input_gaps:
                     continue
                 fragment_ids = [identity for identity in memory.blocks
-                                if source_id in memory.assignments.get(memory.key(identity, memory.page_keys[0]), {}).get('source_ids', [])]
+                                if source_id in (memory.assignment_for(memory.key(identity, memory.page_keys[0])) or {}).get('source_ids', [])]
                 source.metadata = {**(source.metadata or {}), 'evidence_links': {'job_id': job.pk, 'fragment_ids': fragment_ids,
                     'document_refs': [ref for ref in job.diagnostics['source_reading']['records'].values() if ref['id'] in fragment_ids]}}
                 source.save(update_fields=['metadata'])

@@ -49,6 +49,8 @@ class DocumentEvidence:
             block = self.memory.blocks.get(row.get('id')) if isinstance(row, dict) else None
             if block is None or state.get('fragments', {}).get(row['id']) != block:
                 continue
+            if self.memory.key(row['id'], self.memory.page_keys[0]) in self.memory.records:
+                continue  # Shared current evidence wins over inline historical snapshots.
             row = normalize_reading_scope(row, source_ids)
             try:
                 validate_reading([row], [block], source_ids)
@@ -56,13 +58,14 @@ class DocumentEvidence:
             except ValueError:
                 continue
             records[key] = row
-        self.memory.restore({**state, 'records': records})
+        self.memory.restore({**state, 'records': records,
+                             'assignments': {key: row for key, row in state.get('assignments', {}).items() if key in records}})
 
     def restore(self):
         memory = self.memory
         source_ids = {row['source_id'] for row in memory.inventory}
         saved_refs = {ref['id']: ref for ref in (self.job.diagnostics.get('source_reading') or {}).get('records', {}).values() if 'id' in ref}
-        fragments, records, assignments = {}, {}, {}
+        fragments, records, assignments, policies, history = {}, {}, {}, {}, {}
         bindings = {link.pk: {} for link in self.links.values()}
         for link in self.links.values():
             for binding in link.assignments:
@@ -73,6 +76,7 @@ class DocumentEvidence:
         for identity, block in memory.blocks.items():
             key = memory.key(identity, memory.page_keys[0])
             own_ref = saved_refs.get(identity, {})
+            candidates = []
             for occurrence in block['occurrences']:
                 link = self.links.get(occurrence['doc_id'])
                 if link is None:
@@ -96,11 +100,9 @@ class DocumentEvidence:
                     binding = bindings[link.pk].get(fragment_id)
                 binding = binding or {'scope': 'unassigned', 'source_ids': [], 'reason': 'Назначение для этого тендера ещё не проверено.'}
                 original = reading_metadata(link, fragment_id, binding, self.job.pk)
-                row = normalize_reading_scope({**original, 'id': identity, 'facts': extracted}, source_ids)
-                assignment = normalize_reading_scope({**binding, 'id': identity}, source_ids)
+                row = normalize_reading_scope({**binding, 'id': identity, 'facts': extracted}, source_ids)
                 for field in ('fragment_id', 'binding_key', 'assignment_policy', 'last_job_id', 'reading'):
                     row.pop(field, None)
-                    assignment.pop(field, None)
                 try:
                     validate_reading([row], [block], source_ids)
                     validate_extracted_facts([row], [block])
@@ -108,15 +110,22 @@ class DocumentEvidence:
                     continue
                 policy = binding.get('assignment_policy')
                 # An old address is not a verified binding after its source disappeared.
-                assigned = policy and assignment.get('scope') == binding.get('scope') and assignment.get('source_ids') == binding.get('source_ids')
-                fragments[identity], records[key] = block, row
-                if assigned:
-                    assignments.setdefault(policy, {})[key] = {field: value for field, value in assignment.items() if field != 'facts'}
-                break
-        memory.restore({'version': VERSION, 'fragments': fragments, 'records': records})
-        for policy, rows in assignments.items():
-            memory.restore({'version': VERSION, 'fragments': fragments, 'records': {},
-                            'assignment_policy': policy, 'assignments': rows})
+                assigned = policy and row.get('scope') == binding.get('scope') and row.get('source_ids') == binding.get('source_ids')
+                candidates.append((binding.get('last_job_id', 0), row, original, policy if assigned else None))
+            if not candidates:
+                continue
+            # A repeated fragment can occur in multiple documents. A current read
+            # uses the newest verified binding; an old job uses its exact saved ref.
+            _, row, original, policy = max(candidates, key=lambda candidate: candidate[0])
+            fragments[identity], records[key] = block, row
+            history[key] = {field: value for field, value in original.items()
+                            if field not in {'id', 'facts', 'fragment_id', 'binding_key', 'assignment_policy', 'last_job_id', 'reading'}}
+            if policy:
+                assignments[key] = {field: value for field, value in row.items() if field != 'facts'}
+                policies[key] = policy
+        memory.restore({'version': VERSION, 'fragments': fragments, 'records': records,
+                        'reading_history': history, 'assignment_policy': next(iter(policies.values()), None),
+                        'assignments': assignments, 'assignment_policies': policies})
 
     def publish(self):
         memory, using = self.memory, self.using
@@ -133,10 +142,10 @@ class DocumentEvidence:
                 block = memory.blocks[row['id']]
                 validate_reading([row], [block], {item['source_id'] for item in memory.inventory})
                 validate_extracted_facts([row], [block])
-                binding = memory.assignments.get(key) if memory.assignment_policy else None
-                binding = {field: deepcopy(value) for field, value in (binding or row).items() if field not in {'facts', 'id'}}
-                if key in memory.assignments:
-                    binding['assignment_policy'] = memory.assignment_policy
+                binding = {field: deepcopy(value) for field, value in row.items() if field not in {'facts', 'id'}}
+                policy = memory.assignment_policy_for(key)
+                if policy:
+                    binding['assignment_policy'] = policy
                 for occurrence in block['occurrences']:
                     original_link = self.links[occurrence['doc_id']]
                     link, preview = links[original_link.pk], previews[original_link.preview_id]
@@ -186,12 +195,12 @@ class DocumentEvidence:
                     # existing evidence row without changing the reference key.
                     saved_entry = binding_keys[link.pk][entry['binding_key']]
                     if 'reading' not in saved_entry:
-                        saved_entry['reading'] = {field: deepcopy(value) for field, value in row.items()
+                        saved_entry['reading'] = {field: deepcopy(value) for field, value in memory.initial_reading(key).items()
                                                   if field not in {'id', 'facts', 'reading'}}
                         changed_links.add(link.pk)
                     if key not in refs:
                         refs[key] = {'id': row['id'], 'document_id': link.pk, 'fragment_id': fragment_id, 'binding_key': entry['binding_key']}
-                        if key in memory.assignments:
+                        if memory.is_assigned(key):
                             assigned_refs[key] = refs[key]
             for pk in changed_previews:
                 previews[pk].save(using=using, update_fields=['structure', 'extraction'])
@@ -202,7 +211,7 @@ class DocumentEvidence:
                 link.save(using=using, update_fields=['assignments', 'updated_at'])
         self.previews = previews
         self.links = {doc_id: links[link.pk] for doc_id, link in self.links.items()}
-        result = {field: value for field, value in state.items() if field not in {'fragments', 'records', 'assignments'}}
+        result = {field: value for field, value in state.items() if field not in {'fragments', 'records', 'assignments', 'assignment_policies', 'reading_history'}}
         return {**result, 'storage': 'documents', 'records': refs, 'assignments': list(assigned_refs)}
 
     def save_conditions(self, *, complete=True):

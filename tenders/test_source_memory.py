@@ -528,6 +528,29 @@ class ItemEvidenceBindingTests(SimpleTestCase):
         self.assertEqual(len(corrected.assignments), 1)
         self.assertEqual({block['id'] for block in corrected.pending_assignments()}, {blocks[1]['id'], blocks[2]['id']})
 
+    def test_corrected_address_is_canonical_and_removed_target_never_revives_original(self):
+        memory = self.memory()
+        block = next(iter(memory.blocks.values()))
+        key = memory.key(block['id'], memory.page_keys[0])
+        memory.records[key].update(scope='item', source_ids=[1], purposes=['tz'])
+        memory.begin_assignment({'inventory': [1, 2]})
+        facts = memory.records[key]['facts']
+        memory.assign([{'id': block['id'], 'scope': 'item', 'source_ids': [2], 'purposes': ['tz']}], [block])
+        self.assertEqual(memory.records[key]['source_ids'], [2])
+        self.assertEqual(memory.assignments[key]['source_ids'], [2])
+        self.assertEqual(memory.records[key]['facts'], facts)
+        self.assertEqual(list(memory.context({1}, 'tz')), [])
+        self.assertTrue(list(memory.context({2}, 'tz')))
+        originals = [{**row, **row['occurrences'][0]} for row in memory.blocks.values()]
+        corrected = SourceMemory(originals, [{'source_id': 1}, {'source_id': 3}], 'model')
+        corrected.restore(memory.snapshot())
+        corrected.begin_assignment({'inventory': [1, 3]})
+        current = corrected.records[corrected.key(block['id'], corrected.page_keys[0])]
+        self.assertEqual(current['source_ids'], [])
+        self.assertEqual(current['facts'], facts)
+        self.assertEqual(list(corrected.context({1}, 'tz')), [])
+        self.assertIn(block['id'], {row['id'] for row in corrected.pending_assignments()})
+
     def test_inventory_correction_does_not_reuse_changed_document(self):
         memory = self.memory()
         blocks = [{**block, 'version': 'changed'} for block in memory.blocks.values()]
@@ -608,7 +631,13 @@ class ItemEvidenceBindingTests(SimpleTestCase):
                 with self.assertRaises(ValueError):
                     memory.assign([good, {'id': blocks[1]['id'], **invalid}], blocks[:2])
                 self.assertEqual(list(memory.assignments.values()), [good])
-                self.assertEqual(memory.records, original)
+                # Good corrections replace the address, but never the extracted facts.
+                self.assertEqual({key: row['facts'] for key, row in memory.records.items()},
+                                 {key: row['facts'] for key, row in original.items()})
+                good_key = memory.key(blocks[0]['id'], memory.page_keys[0])
+                self.assertEqual(memory.records[good_key]['source_ids'], [1])
+                self.assertEqual({key: row for key, row in memory.records.items() if key != good_key},
+                                 {key: row for key, row in original.items() if key != good_key})
 
     def test_invalid_addresses_duplicates_and_missing_rows_do_not_discard_good_links(self):
         from .source_memory import resolve_assignment_rows
