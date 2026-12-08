@@ -9,7 +9,12 @@ from urllib.parse import urlsplit
 from .chat_errors import ChatEngineError
 
 
-MODES = {"hermes", "legacy", "auto"}
+MODES = {"hermes", "legacy", "auto", "openclaw"}
+
+
+def openclaw_available():
+    from .openclaw_chat import configuration
+    return configuration() is not None
 
 
 def switching_enabled():
@@ -19,6 +24,11 @@ def switching_enabled():
 def configured_mode():
     """Persisted TEST choice takes precedence over the startup default."""
     if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
+        if openclaw_available():
+            from .models import ChatEngineControl
+            saved = ChatEngineControl.objects.filter(pk=1).values_list("mode", flat=True).first()
+            if saved == "openclaw":
+                return "openclaw"
         return "legacy"
     default = "hermes" if switching_enabled() else "legacy"
     mode = os.getenv("PSADMIN_AGENT_MODE", default).strip().lower()
@@ -27,7 +37,7 @@ def configured_mode():
         saved = ChatEngineControl.objects.filter(pk=1).values_list("mode", flat=True).first()
         if saved:
             mode = saved
-    if mode not in MODES:
+    if mode not in MODES or mode == "openclaw":
         raise ChatEngineError("Недопустимый режим ассистента. Требуется решение владельца.")
     return mode
 
@@ -66,6 +76,10 @@ def _hermes_ready(user):
 
 def new_engine(user):
     mode = configured_mode()
+    if mode == "openclaw":
+        from .openclaw_chat import owner_enabled
+        if not owner_enabled(user):
+            raise ChatEngineError("OpenClaw недоступен.")
     if mode != "auto":
         return mode
     return "hermes" if _hermes_ready(user) else "legacy"
@@ -75,12 +89,14 @@ def ensure_engine_allowed(engine_key):
     """Historical blank engine keys belong to Legacy, never to Hermes."""
     engine = engine_key or "legacy"
     mode = configured_mode()
-    if engine not in {"hermes", "legacy"} or mode not in {engine, "auto"}:
+    if engine not in {"hermes", "legacy", "openclaw"} or (engine == "openclaw" and mode != "openclaw") or mode not in {engine, "auto"}:
         raise ChatEngineError("Эта беседа принадлежит другому агенту. Откройте беседу выбранного агента.")
     return engine
 
 
 def mode_state():
+    if openclaw_available():
+        return {"mode": configured_mode(), "switchable": True, "available_modes": ["legacy", "openclaw"]}
     return {"mode": configured_mode(), "switchable": switching_enabled()
             and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") != "1"}
 
@@ -114,7 +130,11 @@ def chat_operation():
 def create_with_mode(user, title, context, requested=None):
     from .chat_conversations import create_conversation
     from .models import OwnerInteraction
-    if requested not in (None, "legacy") and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
+    if requested == "openclaw":
+        from .openclaw_chat import owner_enabled
+        if not owner_enabled(user):
+            raise ChatEngineError("OpenClaw недоступен.")
+    if requested not in (None, "legacy", "openclaw") and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
         raise ChatEngineError("Локальный Hermes отключён.")
     if requested is not None and (not switching_enabled() or requested not in MODES):
         raise ChatEngineError("Выбор этого режима недоступен.")
