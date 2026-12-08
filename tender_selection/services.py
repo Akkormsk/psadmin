@@ -2106,7 +2106,7 @@ def _publish_intake(job):
 
 
 def _save_intake_proposals(job, result, *, incomplete, verified_parent_ids=None):
-    from tenders.models import TenderSourceItem
+    from tenders.models import TenderSourceItem, TenderCommercialItem, CalculationComponent
     result['created'] = [item for item in result['created'] if not item.is_active and item.source_type not in {'document_extraction', 'document_enrichment'}]
     ids = [item.pk for item in result['created']]
     with transaction.atomic():
@@ -2117,10 +2117,17 @@ def _save_intake_proposals(job, result, *, incomplete, verified_parent_ids=None)
         if ids or (not incomplete and result.get('state') == 'no_change') or previous.filter(metadata__analysis_job_id=job.pk).exists():
             job.diagnostics.setdefault('superseded_pending_proposals', []).extend(json.loads(json.dumps(list(previous.values()), default=str)))
             job.save(update_fields=['diagnostics', 'updated_at'])
+            prior_ids = list(previous.values_list('pk', flat=True))
             for prior in previous:
                 prior.source_type = "document_superseded"
                 prior.metadata = {**prior.metadata, "superseded_by_job_id": job.pk}
                 prior.save(update_fields=["source_type", "metadata"])
+            # Only historical preview goods are retired; their IDs, components,
+            # route plans and prices remain in the database.
+            drafts = TenderCommercialItem.objects.filter(tender_id=job.tender_id,
+                source_items__pk__in=prior_ids, status='draft', provenance__draft=True)
+            CalculationComponent.objects.filter(commercial_item__in=drafts, status='active').update(status='superseded')
+            drafts.update(status='superseded')
         for item in result['created']:
             item.source_type = 'document_proposal'
             item.metadata = {**item.metadata, 'analysis_incomplete': incomplete and (verified_parent_ids is None or item.parent_id not in verified_parent_ids), 'analysis_job_id': job.pk}
@@ -2377,16 +2384,12 @@ def _staged_document_analysis(job, enricher):
         enricher.validation_gaps = []
         stages['structure'] = {'state': 'deferred', 'cost_rub': '0'}
         job.diagnostics['structure_requires_review'] = [good['source_id'] for good in goods]
-        result = {'created': [], 'state': 'no_change', 'diagnostics': []}
     else:
         goods = ask('structure', 'Определяем товары и состав наборов…', structure_instruction, {}, enricher.reconcile_structure, min(16000, 5000 + len(sources)*600), lambda: enricher.reconcile_structure([]))
         job.diagnostics['analysis_gaps'].extend(enricher.validation_gaps)
         job.diagnostics["structure_requires_review"] = [good["source_id"] for good in goods if good["kind"] == "unclear"]
-        enricher.prepared_entries(goods)
-        result = enrich_suspicious_tender(job.tender, assess_quality(job.tender, sources), enricher)
-        if result['state'] in {'validation_failure', 'system_extraction_failure'}:
-            raise ValueError('Состав не прошёл проверку: ' + str(enricher.diagnostics.get('final_failure_reason') or result['state']))
-        _save_intake_proposals(job, result, incomplete=True)
+        # Intermediate results belong to the saved analysis, not a second
+        # generation of proposed working products.
         _publish_intake(job)
 
     if os.getenv('PSADMIN_ITEM_COLLECTION_ONLY') != '1':
@@ -2399,34 +2402,35 @@ def _staged_document_analysis(job, enricher):
         _refresh_phase(job, 'national_regime', 'Проверяем требования 1875…')
         if unchecked and any('1875' in doc.get('evidence_text', '') for doc in enricher.stage_documents):
             def verify_national(rows):
-                if any(not isinstance(row, dict) or not isinstance(row.get('key'), str)
-                        or row.get('status') not in {'ban', 'restriction', 'advantage', 'none', 'unknown'}
-                        or not isinstance(row.get('basis'), list) or any(not isinstance(basis, dict) for basis in row['basis']) for row in rows):
-                    raise ValueError('Проверка 1875 вернула некорректный формат позиций или оснований.')
-                mapped = {row.get('key'): row for row in rows}
-                if len(mapped) != len(rows) or set(mapped) != {good['key'] for good in unchecked}:
-                    raise ValueError('Проверка 1875 пропустила товарные позиции.')
                 documents = {doc['url']: {**doc, 'text': doc.get('evidence_text', '')} for doc in enricher.stage_documents}
                 result = {}
                 for good in unchecked:
-                    row = mapped[good['key']]
-                    evidence = row.get('basis', [])
-                    for basis in evidence:
-                        doc = enricher.document_lookup.get(basis.get('doc_id'))
-                        basis['source_url'] = doc['url'] if doc else ''
-                    result[good['key']] = document_item({'status': row.get('status'), 'basis': evidence}, documents, name=good['name'], component=good['kind']=='kit')
+                    matches = [row for row in rows if isinstance(row, dict) and row.get('key') == good['key']]
+                    try:
+                        if len(matches) != 1:
+                            raise ValueError('Проверка 1875 не дала однозначного ответа по товару.')
+                        row = matches[0]
+                        if (row.get('status') not in {'ban', 'restriction', 'advantage', 'none', 'unknown'}
+                                or not isinstance(row.get('basis'), list)
+                                or any(not isinstance(basis, dict) for basis in row['basis'])):
+                            raise ValueError('Некорректный формат основания 1875.')
+                        evidence = []
+                        for basis in row['basis']:
+                            doc = enricher.document_lookup.get(basis.get('doc_id'))
+                            evidence.append({**basis, 'source_url': doc['url'] if doc else ''})
+                        result[good['key']] = document_item({'status': row['status'], 'basis': evidence}, documents,
+                                                           name=good['name'], component=good['kind']=='kit')
+                    except (ValueError, TypeError, KeyError) as exc:
+                        job.diagnostics['analysis_gaps'].append({'stage': 'national_regime', 'key': good['key'],
+                            'reason': str(exc), 'affects_specification': False})
                 return result
             national = ask('national_regime', 'Проверяем требования 1875…',
                 '''Определи только подтверждённые требования заказчика по ПП1875 для каждого переданного товара. Не делай вывод по коду/названию или общему знанию закона. Если явного требования нет — unknown. Формат {"items":[{"key":"ключ товара","status":"ban|restriction|advantage|none|unknown","basis":[{"doc_id":integer,"quote":"точная цитата с требованием, 1875 и названием товара либо явным применением ко всем товарам","page_or_section":"раздел","scope":"item|all_items"}]}]}. Не переноси требование к набору автоматически на части. Для unknown basis пустой.''',
                 {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}}, verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
         else:
             stages['national_regime'] = {'state': 'complete', 'result': [], 'cost_rub': '0'}
-        # Only evidence verified by the existing national-regime service can be persisted.
-        for item in result['created']:
-            match = next((good for good in goods if good['source_id'] == item.parent_id and good['name'] == item.original_text), None)
-            if match and match['key'] in national:
-                item.metadata['national_regime'] = national[match['key']]
-                item.save(update_fields=['metadata'])
+        # Confirmed 1875 facts travel through the final shared proposal writer,
+        # never a separate name-based update of intermediate drafts.
         _publish_intake(job)
 
     else:
@@ -2458,11 +2462,14 @@ def _staged_document_analysis(job, enricher):
     if result['state'] in {'validation_failure', 'system_extraction_failure'}:
         raise ValueError('ТЗ не прошло проверку: ' + str(enricher.diagnostics.get('final_failure_reason') or result['state']))
     gaps = job.diagnostics.get('analysis_gaps', [])
-    blocked_keys = {gap.get('key') for gap in gaps if gap.get('stage') in {'tz', 'national_regime'} and gap.get('key') and gap.get('affects_specification') is not False}
+    # The writer only receives validated additions. A missing characteristic
+    # or legal annotation is a separate coverage gap, not a reason to block
+    # review of a proven composition and independent technical facts.
     blocked_parents = {gap.get('source_id') for gap in gaps if gap.get('stage') == 'structure'}
+    retained_parents = {good['source_id'] for good in goods if good.get('retained_composition')}
     verified_parent_ids = {good['source_id'] for good in goods if good['kind'] != 'unclear'}
-    verified_parent_ids -= {good['source_id'] for good in goods if good['key'] in blocked_keys or good['kind'] == 'unclear'}
-    verified_parent_ids -= blocked_parents
+    verified_parent_ids -= {good['source_id'] for good in goods if good['kind'] == 'unclear'}
+    verified_parent_ids -= blocked_parents - retained_parents
     _save_intake_proposals(job, result, incomplete=any(gap.get('stage') != 'risk' for gap in gaps), verified_parent_ids=verified_parent_ids)
     if stages['structure'].get('outcome') == 'source_only' and not result['created']:
         result['state'] = 'structure_incomplete'

@@ -1197,14 +1197,18 @@ class GatewayDocumentEnricher:
         if not isinstance(raw, dict) or not isinstance(raw.get('items'), list):
             job.diagnostics.setdefault('stages', {})[stage] = {**job.diagnostics['stages'].get(stage, {}), 'state': 'failed', 'error': 'Не получен полный список результатов'}
             raise ValueError('Этап не вернул полный список результатов.')
-        job.diagnostics['stages'][stage]['result'] = raw['items']
         field = 'source_id' if phase == 'structure' else 'key'
-        if requested_keys and any(not isinstance(row, dict) or row.get(field) not in requested_keys for row in raw['items']):
-            job.diagnostics.setdefault('stages', {})[stage] = {'state': 'failed', 'model': self.model, 'usage': usage,
-                'cost_rub': str(amount), 'input_fingerprint': fingerprint, 'requested_keys': requested_keys,
-                'error': 'Ответ содержит позиции вне переданного запроса.'}
-            raise ValueError('Ответ содержит позиции вне переданного запроса.')
-        return raw['items'], {'state': 'pending_validation', 'model': self.model, 'usage': usage, 'cost_rub': str(amount), 'started_at': started_at,
+        rows = raw['items']
+        rejected_count = 0
+        if phase in {'structure', 'tz', 'national_regime'} and requested_keys:
+            # Only the requested owner scope may reach the validators or cache.
+            # A stray row must not destroy independent, correctly addressed facts.
+            rows = [row for row in rows if isinstance(row, dict)
+                    and type(row.get(field)) is (int if phase == 'structure' else str)
+                    and row[field] in requested_keys]
+            rejected_count = len(raw['items']) - len(rows)
+        job.diagnostics['stages'][stage]['result'] = rows
+        return rows, {'state': 'pending_validation', 'out_of_scope_rejected': rejected_count, 'model': self.model, 'usage': usage, 'cost_rub': str(amount), 'started_at': started_at,
             'record_fingerprints': record_fingerprints,
             'task_id': stage, 'item_count': item_count, 'input_tokens': usage.get('prompt_tokens'),
             'reused_fragments_count': reused_fragments,
@@ -1213,7 +1217,7 @@ class GatewayDocumentEnricher:
             'output_tokens': usage.get('completion_tokens'), 'cost_is_estimate': True,
             'duration_ms': round((time.monotonic()-started)*1000), 'context_bytes': len((self.shared_context + prompt).encode()), 'input_fingerprint': fingerprint, 'requested_keys': requested_keys, 'validation_version': self.STAGED_VALIDATION_VERSION,
             'reserved_cost_rub': str(Decimal(str(reserve)) * Decimal('1.25')), 'input_token_bound': input_bound,
-            'requested_output_tokens': requested_output_tokens, 'output_token_limit': output_tokens, 'budget_limited_output': output_tokens < requested_output_tokens, 'result': raw['items']}
+            'requested_output_tokens': requested_output_tokens, 'output_token_limit': output_tokens, 'budget_limited_output': output_tokens < requested_output_tokens, 'result': rows}
 
     def stage_quote(self, row, *, required=True):
         if isinstance(row.get('evidence'), list):
@@ -1474,12 +1478,25 @@ class GatewayDocumentEnricher:
                     raise ValueError('Состав позиции не определён однозначно.')
                 self.stage_sources = {source_id: source}
                 goods.extend(self.validate_structure(matching))
-            except ValueError as exc:
+            except (ValueError, TypeError, AttributeError, ArithmeticError) as exc:
                 self.validation_gaps.append({'stage': 'structure', 'source_id': source_id, 'reason': str(exc)})
-                goods.append({'key': f'{source_id}:0', 'source_id': source_id, 'name': source.original_text,
-                    'kind': 'unclear', 'unit': source.unit, 'quantity_per_parent': '1',
-                    'parent_name': source.original_text, 'reason': 'Состав требует проверки; исходная позиция сохранена целиком.',
-                    'provenance': {}})
+                accepted_parts = sorted((item for item in getattr(self, 'accepted_sources', {}).values()
+                    if item.parent_id == source_id and item.metadata.get('relationship') == 'component'
+                    and item.is_active), key=lambda item: item.pk)
+                if accepted_parts:
+                    # A missing answer is not evidence that the accepted kit disappeared.
+                    for index, item in enumerate(accepted_parts):
+                        goods.append({'key': f'{source_id}:{index}', 'source_id': source_id,
+                            'accepted_source_item_id': item.pk, 'is_new_product': False,
+                            'name': item.original_text, 'kind': 'kit', 'unit': item.unit,
+                            'quantity_per_parent': item.metadata['quantity_per_parent'],
+                            'parent_name': source.original_text, 'reason': 'Сохранён ранее принятый состав.',
+                            'provenance': item.provenance, 'retained_composition': True})
+                else:
+                    goods.append({'key': f'{source_id}:0', 'source_id': source_id, 'name': source.original_text,
+                        'kind': 'unclear', 'unit': source.unit, 'quantity_per_parent': '1',
+                        'parent_name': source.original_text, 'reason': 'Состав требует проверки; исходная позиция сохранена целиком.',
+                        'provenance': {}})
             finally:
                 self.stage_sources = sources
         return goods
@@ -1540,7 +1557,11 @@ class GatewayDocumentEnricher:
                 if good['kind'] != 'kit' or good.get('accepted_source_item_id'):
                     # Notice facts are retained unchanged. Each documented value
                     # is an independent addition, never a replacement or inference.
-                    documented = [entry for entry in (fact.get('document_facts') or [])
+                    supplied = fact.get('document_facts')
+                    if supplied is not None and not isinstance(supplied, list):
+                        self.specification_gaps.append(self.specification_gap(good, fact, 'Некорректные основания характеристики.'))
+                        supplied = []
+                    documented = [entry for entry in (supplied or [])
                                   if isinstance(entry, dict) and (entry.get('fragment_id') or entry.get('doc_id') is not None)]
                     if not documented and (fact.get('fragment_id') or fact.get('doc_id') is not None):
                         # Optional response fields may be present but empty. Only a
@@ -1584,7 +1605,7 @@ class GatewayDocumentEnricher:
             component = good['kind'] == 'kit'
             requirements = (specifications or {}).get(good['key']) or {'reconciled': True, 'keep_refs': [] if component and not good.get('accepted_source_item_id') else list(range(len(self.good_baseline(good)))), 'characteristics': []}
             structure_unresolved = any(gap.get('source_id') == source.pk for gap in getattr(self, 'validation_gaps', []))
-            if structure_unresolved and not requirements.get('characteristics') and not (national or {}).get(good['key'], {}).get('basis'):
+            if structure_unresolved and not good.get('retained_composition') and not requirements.get('characteristics') and not (national or {}).get(good['key'], {}).get('basis'):
                 # A fallback is the existing source, not evidence of a proposed composition change.
                 continue
             entries.append(ExtractedItem(good['name'], None if component else source.quantity, good['unit'] if component else source.unit,
