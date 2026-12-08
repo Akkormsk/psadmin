@@ -286,8 +286,14 @@ class DocumentRepeatSmokeTests(DocumentAcceptanceSmokeTests):
             self.assertFalse(result['created'])
             duplicate = deepcopy(reply)
             duplicate[0]['goods'][1]['accepted_source_item_id'] = current[goods[0]['name']].pk
-            self.assertEqual(engine.reconcile_structure(duplicate)[0]['kind'], 'unclear')
+            retained = engine.reconcile_structure(duplicate)
             self.assertTrue(engine.validation_gaps)
+            self.assertEqual({g['accepted_source_item_id'] for g in retained}, {row.pk for row in current.values()})
+            self.assertTrue(all(g['kind'] == 'kit' and g['retained_composition'] for g in retained))
+            engine.prepared_entries(retained)
+            result = enrich_suspicious_tender(self.tender, assess_quality(self.tender, [parent]), engine)
+            self.assertEqual(result['state'], 'no_change')
+            self.assertFalse(result['created'])
         self.assertEqual(list(CalculationComponent.objects.filter(commercial_item__tender=self.tender).values_list('pk','commercial_item_id','source_item_id')), before)
 
     def test_completed_no_change_retires_old_proposal_without_touching_accepted_good(self):
