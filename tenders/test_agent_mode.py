@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from .agent_mode import configured_mode, new_engine, ensure_engine_allowed
-from .assistant_conversations import create_conversation, respond
+from .chat_conversations import create_conversation, respond
 from .hermes_transport import HermesError
 
 
@@ -16,7 +16,7 @@ class AgentModeTests(TestCase):
             self.assertEqual(configured_mode(), "hermes")
             chat = create_conversation(self.user)
             self.assertEqual(chat.engine_key, "hermes")
-            with patch("tenders.assistant_agent.reply") as legacy:
+            with patch("legacy_agent.agent.reply") as legacy:
                 with self.assertRaises(HermesError):
                     respond(chat, self.user, "Привет")
                 legacy.assert_not_called()
@@ -40,7 +40,7 @@ class AgentModeTests(TestCase):
             native = create_conversation(self.user)
             # A failed native turn must not be replayed by Legacy.
             native.engine_key = "hermes"
-            with patch("tenders.hermes_chat.respond_native", side_effect=HermesError("down")), patch("tenders.assistant_agent.reply") as legacy:
+            with patch("tenders.hermes_chat.respond_native", side_effect=HermesError("down")), patch("legacy_agent.agent.reply") as legacy:
                 with self.assertRaises(HermesError):
                     respond(native, self.user, "Не повторять")
                 legacy.assert_not_called()

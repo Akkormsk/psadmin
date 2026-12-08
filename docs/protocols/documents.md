@@ -1,6 +1,6 @@
 # Документы и доказательства
 
-[Главный индекс](../assistant_protocol.md)
+[Главный индекс](../psadmin_protocol.md)
 
 Рабочие позиции и приёмка полного цикла — в [Calculation V2](calculation_v2.md). Целевое временное хранение вложений и ограничения существующего DocumentPreview — в [протоколе архива](tender_history.md).
 

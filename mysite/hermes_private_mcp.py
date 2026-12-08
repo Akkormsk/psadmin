@@ -31,8 +31,8 @@ def _actor_id():
 
 
 def _grant(actor_id):
-    from tenders.assistant_mcp import MCPReadBridge
-    from tenders.assistant_tools import (AssistantToolError, available_resources,
+    from tenders.mcp_bridge import MCPReadBridge
+    from tenders.business_registry import (AssistantToolError, available_resources,
                                          published_business_actions, tool_name)
     from tenders.models import OwnerInteraction
 
@@ -76,7 +76,7 @@ def _grant(actor_id):
 async def _dispatch(actor_id, method, body, headers):
     import httpx2
     from mcp.server.transport_security import TransportSecuritySettings
-    from tenders.assistant_mcp import build_mcp_read_server
+    from tenders.mcp_bridge import build_mcp_read_server
 
     app = build_mcp_read_server(_grant(actor_id)).streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True,

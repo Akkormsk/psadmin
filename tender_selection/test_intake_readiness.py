@@ -45,7 +45,7 @@ class IntakeReadinessTests(TestCase):
         self.tender.profile_assessment.pop('stale')
         self.tender.profile_assessment['verdict'] = 'fit'
         self.tender.save(update_fields=['profile_assessment'])
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         self.assertEqual(execute_tool('tender.intake_readiness', user, {}), summary)
         self.client.force_login(user)
         self.assertEqual(self.client.get(reverse('tender_selection:analysis_status'), {'coverage': '1'}).json()['coverage'], summary)

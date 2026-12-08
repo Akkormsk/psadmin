@@ -291,7 +291,7 @@ class NationalReviewTests(TestCase):
         self.assertContains(response, "По товарам и источникам")
 
     def test_assistant_read_uses_same_item_evidence_service(self):
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         result = execute_tool("read", self.admin, {"plan": {"entity": "tenders.TenderSourceItem", "fields": ["national_regime"], "filters": [{"field": "id", "op": "eq", "value": self.parents[0].pk}]}})
         self.assertEqual(result["records"][0]["national_regime"], self.parents[0].national_regime())
 

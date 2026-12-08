@@ -115,7 +115,7 @@ def _locked_conversation(conversation, user):
 
 
 def respond_native(conversation, user, text, context, attachments):
-    from .assistant_conversations import (_add_message, serialize_attachment,
+    from .chat_conversations import (_add_message, serialize_attachment,
         attachment_image_urls, serialize_messages)
 
     endpoint, api_key, profile, expected_model = _configuration(user)

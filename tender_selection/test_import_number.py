@@ -106,7 +106,7 @@ class ImportByNumberTests(TestCase):
             pull.assert_not_called()
 
     def test_assistant_requires_confirmation_and_uses_same_executor(self):
-        from tenders.assistant_tools import execute_tool, AssistantToolConfirmationRequired
+        from tenders.business_registry import execute_tool, AssistantToolConfirmationRequired
         with self.assertRaises(AssistantToolConfirmationRequired):
             execute_tool('tender.import_by_number', self.user, {'purchase_number': self.number})
         with patch('tender_selection.gosplan.fetch_purchase', return_value=self.record):
