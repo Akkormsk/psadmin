@@ -2,7 +2,7 @@ name: Hermes offline VDS resource probe
 # 07.12.2026 manual chat readiness: push runs read-only inspection only, no container startup.
 on:
   push:
-    branches: [feature/hermes-implementation]
+    branches: [feature/hermes-implementation, feature/hermes-id-test-final]
     paths: [.github/workflows/hermes-vds-resource-probe.yml]
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   probe:
-    if: github.ref == 'refs/heads/feature/hermes-implementation'
+    if: github.ref == 'refs/heads/feature/hermes-implementation' || github.ref == 'refs/heads/feature/hermes-id-test-final'
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
@@ -68,6 +68,9 @@ jobs:
             "deploy@$SSH_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           free -m
+          awk '/^MemAvailable:/ {printf "MemAvailable MiB: %d; required for Hermes: 704 MiB\n", $2/1024}' /proc/meminfo
+          printf 'TEST deployed marker: '; sed -n 's/^sha=//p' /home/deploy/psadmin-test/.twin-version
+          docker exec psadmin-test-test-web-1 cat /app/.release-sha
           df -h /home/deploy
           docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^psadmin-' || true
           for name in psadmin-test-test-web-1 psadmin-web-1 psadmin-caddy-1 psadmin-test-test-db-1 psadmin-db-1; do
