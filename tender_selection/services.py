@@ -2156,6 +2156,18 @@ def _staged_document_analysis(job, enricher):
         and candidate.diagnostics['stages'][name].get('outcome') != 'source_only'
         for name in ('structure', 'national_regime', 'tz'))
         and not any(gap.get('stage') in {'source_binding', 'structure', 'national_regime', 'tz'} for gap in candidate.diagnostics.get('analysis_gaps', []))), None)
+    from django.conf import settings
+    # A completed historical job is not evidence of current complete applicability.
+    # Compare the exact current document references, not just the old job's status.
+    if previous and settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED:
+        from tenders.source_memory import ADDRESS_CONTRACT
+        saved = previous.diagnostics.get('source_reading') or {}
+        if saved.get('address_contract') != ADDRESS_CONTRACT or not saved.get('binding_complete') or enricher.input_gaps:
+            previous = None
+        else:
+            current_memory = enricher._prepare_source_memory(job)
+            if not current_memory.binding_complete() or enricher.document_evidence.restored_refs != saved.get('records'):
+                previous = None
     adopted = False
     if previous and previous.diagnostics.get('source_reading', {}).get('storage') != 'documents':
         legacy_reading = previous.diagnostics.get('source_reading', {})
@@ -2180,8 +2192,6 @@ def _staged_document_analysis(job, enricher):
         _refresh_shared_risk(job, enricher)
         return {'created': [], 'state': previous.diagnostics['enrichment_state'], 'diagnostics': []}
 
-    from django.conf import settings
-    risk_published = False
     if getattr(settings, 'CALCULATION_V2_SOURCE_MEMORY_ENABLED', False):
         from tenders.services import TenderAIError
         for active_stage, execute in (('source_reading', enricher.read_source_memory), ('source_binding', enricher.bind_source_memory)):
@@ -2193,14 +2203,10 @@ def _staged_document_analysis(job, enricher):
                 stages[active_stage] = {**stages.get(active_stage, {}), 'state': 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'failed', 'outcome': 'source_only', 'warning': str(exc)}
                 job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
                 _publish_intake(job)
-            if active_stage == 'source_reading' and (job.diagnostics.get('source_reading') or {}).get('storage') == 'documents':
-                # The read facts are already durable. Neither risk publication
-                # nor its coverage waits for product assignment.
-                _refresh_shared_risk(job, enricher)
-                risk_published = True
-
-    if not risk_published:
-        _refresh_shared_risk(job, enricher)
+    # A legacy content-only reading is not yet a classification. Risk consumes
+    # the same current addresses, including the independently accepted conditions.
+    # Binding errors are caught above; they must not suppress independent risk.
+    _refresh_shared_risk(job, enricher)
 
     def ask(name, label, instruction, task, validator, limit, fallback):
         from tenders.services import TenderAIError
@@ -2419,8 +2425,14 @@ def _staged_document_analysis(job, enricher):
                             raise ValueError('Некорректный формат основания 1875.')
                         evidence = []
                         for basis in row['basis']:
-                            doc = enricher.document_lookup.get(basis.get('doc_id'))
-                            evidence.append({**basis, 'source_url': doc['url'] if doc else ''})
+                            if hasattr(enricher, 'source_memory'):
+                                proof = enricher.stage_quote(basis, source_id=good['source_id'], purpose='national_regime')
+                                evidence.append({**basis, 'source_url': proof['document_url'],
+                                                 'page_or_section': proof['page_or_section'],
+                                                 'document_ref': proof.get('document_ref')})
+                            else:
+                                doc = enricher.document_lookup.get(basis.get('doc_id'))
+                                evidence.append({**basis, 'source_url': doc['url'] if doc else ''})
                         result[good['key']] = document_item({'status': row['status'], 'basis': evidence}, documents,
                                                            name=good['name'], component=good['kind']=='kit')
                     except (ValueError, TypeError, KeyError) as exc:
@@ -2429,7 +2441,9 @@ def _staged_document_analysis(job, enricher):
                 return result
             national = ask('national_regime', 'Проверяем требования 1875…',
                 '''Определи только подтверждённые требования заказчика по ПП1875 для каждого переданного товара. Не делай вывод по коду/названию или общему знанию закона. Если явного требования нет — unknown. Формат {"items":[{"key":"ключ товара","status":"ban|restriction|advantage|none|unknown","basis":[{"doc_id":integer,"quote":"точная цитата с требованием, 1875 и названием товара либо явным применением ко всем товарам","page_or_section":"раздел","scope":"item|all_items"}]}]}. Не переноси требование к набору автоматически на части. Для unknown basis пустой.''',
-                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}}, verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
+                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked},
+                 'evidence_rule': 'Для каждого основания верни fragment_id подтверждённого источника, если источники имеют такие адреса.'},
+                verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
         else:
             stages['national_regime'] = {'state': 'complete', 'result': [], 'cost_rub': '0'}
         # Confirmed 1875 facts travel through the final shared proposal writer,

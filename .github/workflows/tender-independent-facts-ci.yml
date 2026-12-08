@@ -1,7 +1,7 @@
 name: Independent tender facts regression
 on:
   push:
-    branches: [feature/tender-independent-facts, feature/identity-hermes-test-integration, feature/hermes-id-test-final, feature/canonical-evidence-binding]
+    branches: [feature/tender-independent-facts, feature/identity-hermes-test-integration, feature/hermes-id-test-final, feature/canonical-evidence-binding, feature/structural-document-addresses]
 permissions:
   contents: read
 concurrency:
@@ -42,6 +42,8 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: bash -n deploy/vds/update-prod-release.sh
       - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - name: Verify structural document ownership and durable references
+        run: python manage.py test tenders.test_source_memory.AddressedContextTests tenders.test_source_memory.ItemEvidenceBindingTests tenders.test_document_evidence.DocumentEvidenceSmokeTests --noinput -v 2
       - run: python manage.py test tender_selection.test_import_number tender_selection.test_bounded_manual_collection tender_selection.test_shared_intake_budget tender_selection.test_secondary_working_scope tender_selection.test_background_collection_gate tender_selection.test_eis_intake_rules.DirectAdmissionTests tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tenders.test_chat_admin_gate tenders.test_chat_sharing tenders.test_chat_history tenders.test_personal_boards orders.test_orders tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy --noinput -v 2
       - name: Verify shared calculator save and assistant operations
         run: python manage.py test calculator.tests cash.tests finance.tests payroll.tests legacy_agent.test_assistant_tools --noinput -v 2

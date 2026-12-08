@@ -2,7 +2,8 @@
 import hashlib
 import json
 
-VERSION = 'source-memory-v2'
+VERSION = 'source-memory-v2'  # Persisted container format; historical references remain readable.
+ADDRESS_CONTRACT = 'document-occurrence-v1'
 MAX_INPUT_BYTES = 24000
 EVIDENCE_PURPOSES = frozenset({'structure', 'tz', 'national_regime', 'delivery', 'conditions'})
 
@@ -29,7 +30,7 @@ def normalize_assignment(row):
 
 
 def validate_assignment(row, block, source_ids):
-    row = normalize_assignment(row)
+    row = apply_structural_address(normalize_assignment(row), block)
     validate_reading([row], [block], source_ids)
     scope, refs, purposes = row['scope'], row['source_ids'], row.get('purposes')
     if scope != 'item' and refs:
@@ -102,28 +103,140 @@ def packets(values, limit=MAX_INPUT_BYTES):
         yield batch
 
 
+def cell_text(cell):
+    return cell if isinstance(cell, str) else str(cell.get('text', ''))
+
+
+def physical_table_rows(table):
+    """Read the actual DOM cells, including empty/image-only and nested tables' addresses."""
+    import re
+
+    def cell_content(node):
+        result = node.text or ''
+        for child in node:
+            if child.tag != 'table':
+                result += cell_content(child)
+            result += child.tail or ''
+        return result
+
+    rows = []
+    for row in table.xpath('.//tr'):
+        if row.xpath('ancestor::table[1]')[0] is not table:
+            continue
+        cells = []
+        for cell in row.xpath('./td | ./th'):
+            text = re.sub(r'\s+', ' ', cell_content(cell)).strip()
+            spans = {key: max(1, int(cell.get(key, '1') or '1')) for key in ('rowspan', 'colspan')}
+            cells.append(text if spans == {'rowspan': 1, 'colspan': 1} else {'text': text, **{k: v for k, v in spans.items() if v != 1}})
+        rows.append(cells)
+    return rows
+
+
+def logical_table_rows(rows, address):
+    """Resolve merged cells to their original coordinates without inventing new facts."""
+    active = {}
+    for row_no, row in enumerate(rows, 1):
+        slots = {column: cell for column, cell in active.items()
+                 if cell['row'] + cell['rowspan'] > row_no}
+        active = dict(slots)
+        own, column, offset = [], 1, 0
+        for index, raw in enumerate(row):
+            text = cell_text(raw)
+            span = int(raw.get('colspan', 1)) if isinstance(raw, dict) else 1
+            height = int(raw.get('rowspan', 1)) if isinstance(raw, dict) else 1
+            while any(c in slots for c in range(column, column + span)):
+                column += 1
+            cell = {'id': signature([address, row_no, column]), 'row': row_no,
+                    'column': column, 'rowspan': height, 'colspan': span,
+                    'source_index': index, 'start': offset, 'end': offset + len(text),
+                    'text': text}
+            own.append(cell)
+            for c in range(column, column + span):
+                slots[c] = cell
+                if height > 1:
+                    active[c] = cell
+            column += span
+            offset += len(text) + 3
+        inherited = {cell['id']: cell for cell in slots.values() if cell['row'] != row_no}
+        yield {'cell_addresses': [{k: v for k, v in cell.items() if k != 'text'} for cell in own],
+               'inherited_cells': [{k: v for k, v in cell.items() if k not in {'start', 'end', 'source_index'}}
+                                   for cell in inherited.values()]}
+
+
+def structural_owner(block, inventory):
+    """Exact unique label in a physical row (including merged cells) or its heading.
+    Ambiguous names and rows containing multiple products remain a model task.
+    """
+    import unicodedata
+    def normalized(value):
+        return ' '.join(unicodedata.normalize('NFKC', str(value)).casefold().split())
+    structure = block.get('structure') or {}
+    values = list(structure.get('nearby_cells') or [])
+    values += [cell.get('text', '') for cell in structure.get('inherited_cells', [])]
+    values += [cell_text(cell) for cell in (block.get('table_context') or {}).get('row_cells', [])]
+    if not values:
+        values = (structure.get('headings') or [])[-1:]
+    names = {normalized(value) for value in values if normalized(value)}
+    matches = {item['source_id'] for item in inventory
+               if item.get('label') and normalized(item['label']) in names}
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def apply_structural_address(row, block):
+    """A known row owner is not a model guess. Relevance and general terms remain separate."""
+    owner = block.get('owner_source_id')
+    if owner is None or row.get('scope') == 'irrelevant':
+        return row
+    purposes = row.get('purposes')
+    if not isinstance(purposes, list) or not set(purposes).intersection({'tz', 'structure', 'national_regime'}):
+        return row
+    if row.get('scope') == 'item' and row.get('source_ids') == [owner]:
+        return row
+    return {**row, 'scope': 'item', 'source_ids': [owner],
+            'reason': 'Точная уникальная позиция в структуре исходной таблицы или раздела.'}
+
+
 def document_blocks(documents, images=()):
     """Keep content addresses; a changed document invalidates its dependent reading."""
     from lxml import html
-    blocks, occurrences = [], {}
+    blocks = []
     for doc_id, doc in documents.items():
         version = signature([doc.get('source_html'), doc.get('evidence_text'), doc.get('tables'), [signature(images[i - 1]) for i in doc.get('image_indexes', [])]])
         root = html.fragment_fromstring(doc.get('source_html') or '<div/>', create_parent='div')
         entries, section, paragraph_no, table_no = [], '', 0, 0
-        table_contexts, structures, headings = {}, {}, []
-        tables = doc.get('tables', [])
+        table_contexts, structures, headings, table_rows = {}, {}, [], {}
+        # The compact text payload trims empty cells. Use DOM topology for the physical
+        # addresses, so an image in an otherwise empty final cell has a real parent.
+        physical = root.xpath('.//table')
+        tables = [{'rows': physical_table_rows(table)} for table in physical] if physical else doc.get('tables', [])
+        visited_tables = set()
         def add_table(number, heading):
-            table = tables[number - 1]
-            for row_no, row in enumerate(table.get('rows', []), 1):
+            visited_tables.add(number)
+            rows = tables[number - 1].get('rows', [])
+            layout = logical_table_rows(rows, [doc['url'], version, number])
+            def compact(row):
+                # Keep physical cells in the layout; preserve the exact prior text format.
+                row = list(row)
+                while row and row[-1] == '':
+                    row.pop()
+                return row
+            header = [compact(rows[0])] if rows else []
+            for row_no, (physical_row, cell_layout) in enumerate(zip(rows, layout), 1):
+                row = compact(physical_row)
                 location = f'{heading} / Таблица {number}, строка {row_no}'
-                table_contexts[location] = {'table_start': table.get('rows', [])[:1], 'row_cells': row}
-                structures[location] = {'headings': [label for _, label in headings], 'table': number, 'row': row_no}
-                entries.append(('table', location, ' | '.join(cell if isinstance(cell, str) else str(cell.get('text', '')) for cell in row)))
-        for node in root.xpath('.//p[not(ancestor::table)] | .//li[not(ancestor::table) and not(.//p)] | .//h1 | .//h2 | .//h3 | .//h4 | .//table[not(ancestor::table)]'):
+                table_contexts[location] = {'table_start': header, 'row_cells': row}
+                structures[location] = {'headings': [label for _, label in headings], 'table': number, 'row': row_no, **cell_layout}
+                table_rows[number, row_no] = structures[location]
+                if any(cell_text(cell) for cell in row):
+                    entries.append(('table', location, ' | '.join(cell_text(cell) for cell in row)))
+        for node in root.xpath('.//p[not(ancestor::table)] | .//li[not(ancestor::table) and not(.//p)] | .//h1[not(ancestor::table)] | .//h2[not(ancestor::table)] | .//h3[not(ancestor::table)] | .//h4[not(ancestor::table)] | .//table[not(ancestor::table)]'):
             if node.tag == 'table':
-                table_no += 1
+                table_no = physical.index(node) + 1 if physical else table_no + 1
                 if table_no <= len(tables):
                     add_table(table_no, section)
+                    if physical:
+                        for nested in node.xpath('.//table'):
+                            add_table(physical.index(nested) + 1, section)
                 continue
             text = ' '.join(node.itertext()).strip()
             level = int(node.tag[1]) if node.tag in {'h1', 'h2', 'h3', 'h4'} else int(node.get('data-outline-level')) if node.get('data-outline-level', '').isdigit() else None
@@ -140,15 +253,14 @@ def document_blocks(documents, images=()):
             entries.append(('paragraph', 'Прочий текст документа', outside))
         if not entries and doc.get('text'):
             entries.append(('paragraph', 'Абзац 1', doc['text']))
-        for number in range(table_no + 1, len(tables) + 1):
-            add_table(number, section)
+        for number in range(1, len(tables) + 1):
+            if number not in visited_tables:
+                add_table(number, section)
         for kind, location, text in entries:
             parts = [text] if kind == 'table' else text_parts(text)
             for part, fragment in enumerate(parts, 1):
-                anchor = signature([doc['url'], kind, fragment])
-                occurrence = occurrences.get(anchor, 0)
-                occurrences[anchor] = occurrence + 1
-                blocks.append({'id': f'{anchor}:{occurrence}', 'version': version, 'doc_id': doc_id, 'location': f'{location}, часть {part}', 'text': fragment, 'structure': structures.get(location, {}), **({'table_context': table_contexts[location]} if location in table_contexts else {})})
+                anchor = signature([doc['url'], kind, location, part])
+                blocks.append({'id': anchor, 'version': version, 'doc_id': doc_id, 'location': f'{location}, часть {part}', 'text': fragment, 'structure': structures.get(location, {}), **({'table_context': table_contexts[location]} if location in table_contexts else {})})
         image_indexes = doc.get('image_indexes', [])
         image_contexts = doc.get('image_contexts', [])
         pages = doc.get('visual_pages', [])
@@ -156,10 +268,15 @@ def document_blocks(documents, images=()):
             location = f'Изображение {image_no}'
             if len(pages) == len(image_indexes):
                 location = f'Страница {pages[offset]} / {location}'
-            blocks.append({'id': signature([doc['url'], 'image', image_no, signature(images[image_no - 1])]), 'doc_id': doc_id,
+            context = dict(image_contexts[offset]) if len(image_contexts) == len(image_indexes) else {}
+            layout = table_rows.get((context.get('table'), context.get('row')), {})
+            context = {**layout, **context}
+            for cell in layout.get('cell_addresses', []):
+                if cell['source_index'] == context.get('cell_index'):
+                    context['containing_cell_id'] = cell['id']
+            blocks.append({'id': signature([doc['url'], 'image', offset, signature(images[image_no - 1])]), 'doc_id': doc_id,
                 'version': version, 'location': location, 'image_index': image_no,
-                'image_digest': signature(images[image_no - 1]), 'text': '',
-                **({'structure': image_contexts[offset]} if len(image_contexts) == len(image_indexes) else {})})
+                'image_digest': signature(images[image_no - 1]), 'text': '', 'structure': context})
     return blocks
 
 
@@ -188,7 +305,7 @@ def resolve_reading_rows(rows, aliases, blocks, source_ids):
         if block is not None and 'risk_values' in record:
             from tender_selection.risk_assessment import normalize_inline_risk
             record = normalize_inline_risk(record, block)
-        resolved.append(normalize_reading_scope(record, source_ids))
+        resolved.append(normalize_reading_scope(apply_structural_address(record, block or {}), source_ids))
     return resolved
 
 
@@ -235,11 +352,27 @@ class SourceMemory:
     def __init__(self, blocks, inventory, model, source_versions=None):
         self.blocks = {}
         for block in blocks:
-            identity = signature([block.get('text'), block.get('table_context'), block.get('image_digest'), bool(block.get('image_index'))])
-            occurrence = {key: value for key, value in block.items() if key not in {'text', 'occurrences'}}
-            if identity not in self.blocks:
-                self.blocks[identity] = {**block, 'id': identity, 'occurrences': []}
-            self.blocks[identity]['occurrences'].append(occurrence)
+            # Reconstructing a persisted node must keep its original physical address.
+            # The constructor also accepts its raw parser representation.
+            if block.get('content_id') is not None and block.get('occurrences'):
+                if len(block['occurrences']) != 1:
+                    raise ValueError('Структурный адрес должен иметь одно исходное место.')
+                occurrence = block['occurrences'][0]
+                # A caller may supply the canonical node or explicitly unwrap
+                # its occurrence. The outer source revision is authoritative:
+                # changing it must invalidate the old address, not restore it.
+                prior_identity = signature([ADDRESS_CONTRACT, occurrence['id'], occurrence.get('version')])
+                if block['id'] not in {prior_identity, occurrence['id']}:
+                    raise ValueError('Неверный адрес сохранённого узла документа.')
+                block = {**occurrence, **block, 'id': occurrence['id']}
+            # Content identity is a reading-cache key only. Applicability belongs to a location.
+            content_id = signature([block.get('text'), block.get('table_context'), block.get('image_digest'), bool(block.get('image_index'))])
+            identity = signature([ADDRESS_CONTRACT, block['id'], block.get('version')])
+            occurrence = {key: value for key, value in block.items() if key not in {'text', 'occurrences', 'content_id', 'owner_source_id'}}
+            if identity in self.blocks:
+                raise ValueError('Повторный адрес исходного документа.')
+            self.blocks[identity] = {**block, 'id': identity, 'content_id': content_id,
+                                     'owner_source_id': structural_owner(block, inventory), 'occurrences': [occurrence]}
         # A single compact inventory, never blocks × inventory pages.
         self.pages = [inventory]
         self.page_keys = [signature([VERSION, model, inventory, source_versions or {}])]
@@ -299,7 +432,7 @@ class SourceMemory:
             if key in self.records:
                 continue
             original = state.get('reading_history', {}).get(saved_key, self._metadata(row))
-            row = normalize_reading_scope(row, source_ids)
+            row = normalize_reading_scope(apply_structural_address(row, block), source_ids)
             try:
                 validate_reading([row], [block], source_ids)
                 # Old exact-key snapshots may predate extracted facts; changed inputs
@@ -347,6 +480,8 @@ class SourceMemory:
                 yield page, page_key, batch
 
     def save(self, rows, blocks, page, page_key):
+        by_id = {block['id']: block for block in blocks}
+        rows = [apply_structural_address(row, by_id.get(row.get('id'), {})) if isinstance(row, dict) else row for row in rows]
         validate_reading(rows, blocks, {source['source_id'] for source in page})
         for row in rows:
             key = self.key(row['id'], page_key)
@@ -354,19 +489,24 @@ class SourceMemory:
                 self.records[key] = row
                 self._reading_history.setdefault(key, self._metadata(row))
 
+    def binding_complete(self):
+        return (len(self.records) == len(self.blocks) and not self.pending_assignments()
+                and all(row.get('scope') != 'unassigned' for row in self.records.values()))
+
     def snapshot(self):
         current = {self.key(block_id, self.page_keys[0]) for block_id in self.blocks}
         records = {key: row for key, row in self.records.items() if key in current}
         return {'version': VERSION, 'fragments': self.blocks, 'source_map': getattr(self, 'source_map', {}),
             'records': records, 'total': len(current), 'read': len(records),
             'complete': len(current) == len(records), 'sources': len(self.blocks),
+            'address_contract': ADDRESS_CONTRACT, 'binding_complete': self.binding_complete(),
             'assignment_policy': self.assignment_policy, 'assignments': self.assignments,
             'assignment_policies': dict(self._assignment_policies),
             'reading_history': dict(self._reading_history)}
 
     def begin_assignment(self, policy):
         previous = self._assignment_policies
-        self.assignment_policy = signature(['item-evidence-v1', policy])
+        self.assignment_policy = signature([ADDRESS_CONTRACT, policy])
         self._assignment_policies = {}
         source_ids = {row['source_id'] for row in self.inventory}
         for identity, block in self.blocks.items():

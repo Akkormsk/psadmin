@@ -201,10 +201,75 @@ class DocumentEvidenceSmokeTests(TestCase):
         self.read(TenderComputeJob.objects.create(tender=self.tender))
         preview = DocumentPreview.objects.get(url=self.documents[0]['url'])
         facts = [fact for fact in preview.extraction['facts'].values() if fact['quote'] == 'Цвет синий.']
-        self.assertEqual(len(facts), 1)
-        fragment = preview.structure['fragments'][facts[0]['fragment_id']]
-        self.assertEqual(len(fragment['occurrences']), 2)
-        self.assertEqual(len({occurrence['location'] for occurrence in fragment['occurrences']}), 2)
+        self.assertEqual(len(facts), 2)
+        fragments = [preview.structure['fragments'][fact['fragment_id']] for fact in facts]
+        self.assertTrue(all(len(fragment['occurrences']) == 1 for fragment in fragments))
+        self.assertEqual(len({fragment['location'] for fragment in fragments}), 2)
+
+    @override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 100000, 'max_output_tokens': 32000}})
+    def test_same_visual_content_in_distinct_merged_product_rows_stays_separate(self):
+        import base64
+        import io
+        import json
+        from PIL import Image
+        from .models import TenderSourceItem
+        from .calculation_v2_pipeline import GatewayDocumentEnricher
+
+        second = TenderSourceItem.objects.create(tender=self.tender, source_key='second',
+                                                 original_text='Ежедневник', quantity=1, unit='шт')
+        image = io.BytesIO()
+        Image.new('RGB', (10, 10), 'white').save(image, format='PNG')
+        uri = 'data:image/png;base64,' + base64.b64encode(image.getvalue()).decode()
+        markup = '<table><tr><th>Товар</th><th>Характеристика</th><th>Фото</th></tr>'
+        for name in (self.source.original_text, second.original_text):
+            markup += f'<tr><td rowspan="2">{name}</td><td>Формат А5</td><td></td></tr>'
+            markup += f'<tr><td>80 листов</td><td><img src="{uri}"></td></tr>'
+        markup += '</table>'
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(html=markup)
+
+        def engine_for_job():
+            engine = GatewayDocumentEnricher(max_cost_rub='10')
+            with patch('tender_selection.services.documents_html'):
+                engine.prepare_stages(self.tender, [self.source, second], self.documents)
+            return engine
+
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            items = []
+            for block in task['blocks']:
+                row = {'id': block['id'], 'scope': 'global', 'source_ids': [], 'purposes': ['tz']}
+                if block.get('image_index'):
+                    self.assertTrue(block['structure']['containing_cell_id'])
+                    self.assertIn(block['owner_source_id'], [self.source.pk, second.pk])
+                    row['facts'] = [{'quote': 'Синяя обложка'}]
+                items.append(row)
+            return {'items': items}, {}
+
+        job = TenderComputeJob.objects.create(tender=self.tender)
+        engine = engine_for_job()
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.read_source_memory(job)
+            engine.bind_source_memory(job)
+        self.assertTrue(job.diagnostics['source_reading']['binding_complete'])
+        images = [block for block in engine.source_memory.blocks.values() if block.get('image_index')]
+        self.assertEqual(len(images), 2)
+        refs = []
+        for owner, block in zip([self.source.pk, second.pk], images):
+            proof = engine.stage_quote({'fragment_id': block['id'], 'quote': 'Синяя обложка'}, source_id=owner, purpose='tz')
+            self.assertTrue(proof['document_ref']['cell_id'])
+            refs.append(proof['document_ref'])
+            other = second.pk if owner == self.source.pk else self.source.pk
+            with self.assertRaisesRegex(ValueError, 'не относится к этому товару'):
+                engine.stage_quote({'fragment_id': block['id'], 'quote': 'Синяя обложка'}, source_id=other, purpose='tz')
+        self.assertNotEqual(refs[0]['fragment_id'], refs[1]['fragment_id'])
+        self.assertNotEqual(refs[0]['cell_id'], refs[1]['cell_id'])
+        repeat = TenderComputeJob.objects.create(tender=self.tender)
+        restored = engine_for_job()
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid repeat')):
+            restored.read_source_memory(repeat)
+            restored.bind_source_memory(repeat)
+        self.assertTrue(repeat.diagnostics['source_reading']['binding_complete'])
+        self.assertEqual(job.diagnostics['source_reading']['records'], repeat.diagnostics['source_reading']['records'])
 
     def test_document_proposal_keeps_reference_to_shared_reading(self):
         from .calculation_v2_pipeline import assess_quality, enrich_suspicious_tender
