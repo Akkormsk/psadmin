@@ -1407,6 +1407,12 @@ class AssistantToolRegistryTests(TestCase):
         updated = execute_tool("cash.transaction_update", self.admin, {"transaction_id": transaction.pk, "operation_date": "2026-09-02", "account": "card", "direction": "income", "amount": "11", "reason": "Новое"}, confirmed=True)
         self.assertEqual(updated["transaction"]["reason"], "Новое")
         self.assertTrue(execute_tool("cash.transaction_delete", self.admin, {"transaction_id": transaction.pk}, confirmed=True)["deleted"])
+        transaction.refresh_from_db()
+        self.assertFalse(transaction.is_active)
+        from cash.models import CashAuditLog
+        from cash.services import balance_for_date
+        self.assertTrue(CashAuditLog.objects.filter(transaction=transaction, action=CashAuditLog.ACTION_DELETED).exists())
+        self.assertEqual(balance_for_date(transaction.operation_date, transaction.account)["income"], 0)
         payment = BankPayment.objects.create(external_id="visibility", amount="10", operation_date=date(2026, 9, 1))
         self.assertTrue(execute_tool("cash.bank_payment_visibility_toggle", self.admin, {"bank_payment_id": payment.pk}, confirmed=True)["hidden_from_managers"])
 

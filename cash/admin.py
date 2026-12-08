@@ -40,8 +40,17 @@ class BankSyncStateAdmin(admin.ModelAdmin):
 @admin.register(CashTransaction)
 class CashTransactionAdmin(admin.ModelAdmin):
     list_display = ("operation_date", "account", "direction", "amount", "reason", "created_by", "updated_at")
-    list_filter = ("account", "direction", "operation_date")
+    list_filter = ("is_active", "account", "direction", "operation_date")
     search_fields = ("reason", "created_by__username")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CashReconciliation)

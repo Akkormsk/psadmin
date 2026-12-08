@@ -110,8 +110,8 @@ def _write_audit(actor, action, message, transaction=None):
 @login_required
 def home(request):
     selected_date = _selected_date(request)
-    cash_transactions = list(CashTransaction.objects.filter(operation_date=selected_date, account=CashTransaction.ACCOUNT_CASH).select_related("created_by", "created_by__profile").defer("created_by__profile__avatar_data"))
-    card_transactions = list(CashTransaction.objects.filter(operation_date=selected_date, account=CashTransaction.ACCOUNT_CARD).select_related("created_by", "created_by__profile").defer("created_by__profile__avatar_data"))
+    cash_transactions = list(CashTransaction.objects.filter(is_active=True, operation_date=selected_date, account=CashTransaction.ACCOUNT_CASH).select_related("created_by", "created_by__profile").defer("created_by__profile__avatar_data"))
+    card_transactions = list(CashTransaction.objects.filter(is_active=True, operation_date=selected_date, account=CashTransaction.ACCOUNT_CARD).select_related("created_by", "created_by__profile").defer("created_by__profile__avatar_data"))
     for transaction in cash_transactions + card_transactions:
         transaction.edit_form = CashTransactionForm(instance=transaction, prefix=f"edit-{transaction.pk}")
     context = {
@@ -152,7 +152,7 @@ def transaction_create(request):
 
 @login_required
 def transaction_update(request, pk):
-    transaction = get_object_or_404(CashTransaction, pk=pk)
+    transaction = get_object_or_404(CashTransaction, pk=pk, is_active=True)
     before = _snapshot(transaction)
     form = CashTransactionForm(request.POST or None, instance=transaction, prefix=f"edit-{pk}")
     if request.method == "POST" and form.is_valid():
@@ -168,11 +168,15 @@ def transaction_update(request, pk):
 
 @login_required
 def transaction_delete(request, pk):
-    transaction = get_object_or_404(CashTransaction, pk=pk)
+    transaction = get_object_or_404(CashTransaction, pk=pk, is_active=True)
     if request.method == "POST":
         selected_date = transaction.operation_date
-        delete_transaction(request.user, transaction.pk)
-        messages.success(request, "Операция удалена.")
+        try:
+            delete_transaction(request.user, transaction.pk)
+        except CashActionError as error:
+            messages.error(request, str(error))
+        else:
+            messages.success(request, "Операция исключена.")
         return redirect(_cash_url(selected_date))
     return redirect(_cash_url(transaction.operation_date))
 

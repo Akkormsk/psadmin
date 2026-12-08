@@ -64,6 +64,7 @@ class CashTransaction(models.Model):
         validators=[MinValueValidator(0.01)],
     )
     reason = models.CharField("Основание / № заказа", max_length=255)
+    is_active = models.BooleanField("Учитывать в остатке", default=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         verbose_name="Создал",

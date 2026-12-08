@@ -1,6 +1,8 @@
 """Business actions shared by cash UI and assistant adapters."""
 from __future__ import annotations
 
+from django.db import transaction as db_transaction
+
 from .forms import CashReconciliationForm, CashTransactionForm
 from .models import BankPayment, CashAuditLog, CashReconciliation, CashTransaction
 
@@ -21,6 +23,7 @@ def _write_audit(actor, action, message, transaction=None):
     CashAuditLog.objects.create(actor=actor, action=action, message=message, transaction=transaction)
 
 
+@db_transaction.atomic
 def create_transaction(actor, values):
     form = CashTransactionForm(values)
     if not form.is_valid():
@@ -33,8 +36,9 @@ def create_transaction(actor, values):
     return {"transaction_id": transaction.pk, "transaction": snapshot}
 
 
+@db_transaction.atomic
 def update_transaction(actor, transaction_id, values):
-    transaction = CashTransaction.objects.filter(pk=transaction_id).first()
+    transaction = CashTransaction.objects.select_for_update().filter(pk=transaction_id, is_active=True).first()
     if transaction is None:
         raise CashActionError("Операция кассы не найдена")
     before = _snapshot(transaction)
@@ -50,14 +54,16 @@ def update_transaction(actor, transaction_id, values):
     return {"transaction_id": transaction.pk, "transaction": after, "changed": changed}
 
 
+@db_transaction.atomic
 def delete_transaction(actor, transaction_id):
-    transaction = CashTransaction.objects.filter(pk=transaction_id).first()
+    transaction = CashTransaction.objects.select_for_update().filter(pk=transaction_id, is_active=True).first()
     if transaction is None:
         raise CashActionError("Операция кассы не найдена")
     snapshot = _snapshot(transaction)
     transaction_id = transaction.pk
-    _write_audit(actor, CashAuditLog.ACTION_DELETED, f"Удалил операцию: {_transaction_text(snapshot)}")
-    transaction.delete()
+    transaction.is_active = False
+    transaction.save(update_fields=["is_active", "updated_at"])
+    _write_audit(actor, CashAuditLog.ACTION_DELETED, f"Исключил операцию #{transaction.pk}: {_transaction_text(snapshot)}", transaction)
     return {"transaction_id": transaction_id, "deleted": True}
 
 
