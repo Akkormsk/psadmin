@@ -2467,9 +2467,9 @@ def _staged_document_analysis(job, enricher):
     # review of a proven composition and independent technical facts.
     blocked_parents = {gap.get('source_id') for gap in gaps if gap.get('stage') == 'structure'}
     retained_parents = {good['source_id'] for good in goods if good.get('retained_composition')}
-    verified_parent_ids = {good['source_id'] for good in goods if good['kind'] != 'unclear'}
-    verified_parent_ids -= {good['source_id'] for good in goods if good['kind'] == 'unclear'}
-    verified_parent_ids -= blocked_parents - retained_parents
+    verified_parent_ids = ({good['source_id'] for good in goods if good['kind'] != 'unclear'}
+        - {good['source_id'] for good in goods if good['kind'] == 'unclear'}
+        - (blocked_parents - retained_parents))
     _save_intake_proposals(job, result, incomplete=any(gap.get('stage') != 'risk' for gap in gaps), verified_parent_ids=verified_parent_ids)
     if stages['structure'].get('outcome') == 'source_only' and not result['created']:
         result['state'] = 'structure_incomplete'
