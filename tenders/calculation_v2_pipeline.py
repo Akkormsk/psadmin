@@ -2816,7 +2816,7 @@ def build_commercial_items(job: TenderComputeJob | None = None, *, tender=None, 
             previous = previous.supersedes
         later_ids = _later_notice_revision_ids(source, previous_ids)
         previous_ids.extend(later_ids)
-        if source.is_active:
+        if source.is_active or source.source_type == 'document_proposal':
             from .document_enrichment import is_item_enrichment
             parent = source
             lineage = {source.pk}
@@ -2827,6 +2827,12 @@ def build_commercial_items(job: TenderComputeJob | None = None, *, tender=None, 
                 lineage.add(parent.pk)
                 if parent.pk not in previous_ids:
                     previous_ids.append(parent.pk)
+        if not source.is_active and source.source_type == 'document_proposal':
+            # An unaccepted revision of a working item is evidence, not another
+            # commercial item, component or route. Route it after acceptance.
+            if TenderCommercialItem.objects.filter(tender=tender, status='active',
+                    source_items__pk__in=[source.pk, *previous_ids]).exists():
+                continue
         source_links = list(TenderCommercialItem.objects.filter(tender=tender, source_items=source).distinct())
         linked = [item for item in source_links if item.status in {'active', 'draft'}]
         accepted = [item for item in linked if item.status == 'active']
@@ -3001,7 +3007,7 @@ def _question_evidence_state(item: CalculationComponent, decision: RouteDecision
 
 def _saved_route_decision(component_id, plan):
     data = plan.metadata
-    return RouteDecision(component_id, tuple(step.process_id for step in sorted(plan.current_steps(), key=lambda step: step.position)),
+    return RouteDecision(component_id, tuple(step.process_id for step in plan.current_steps()),
         _as_decimal(data.get('confidence')), {key: data[key] for key in ('reason', 'alternatives', 'missing_inputs', 'assumption', 'source_conflicts') if key in data},
         bool(data.get('assumption')) or plan.status == 'needs_review', data.get('question', ''), data.get('question_kind', 'unspecified'),
         tuple(data.get('missing_requirement_names', [])), tuple(data.get('choices', [])), data.get('selected_choice', ''))
@@ -3306,7 +3312,7 @@ def source_route_snapshots(tender, sources=None):
         plan = plans.get(source.pk)
         current = bool(plan and plan.status in {"planned", "ready", "needs_review"} and (plan.status == "needs_review" or plan.current_steps()) and (not plan.metadata.get("working_input_fingerprint") or _route_input_matches(plan, source, processes, knowledge, answers[source.pk])))
         state = ("needs_review" if plan.status == "needs_review" else "ready") if current else "building" if active else "stale" if plan else "pending"
-        steps = [{"id": step.pk, "process_id": step.process_id, "name": step.process.name, "description": step.process.description, "details": step.details, "position": step.position} for step in sorted(plan.current_steps(), key=lambda step: step.position)] if plan else []
+        steps = [{"id": step.pk, "process_id": step.process_id, "name": step.process.name, "description": step.process.description, "details": step.details, "position": step.position} for step in plan.current_steps()] if plan else []
         if plan and plan.component_id:
             from .product_editing import manual_step_prices
             subject = plan.commercial_item if plan.commercial_item.structure == TenderCommercialItem.Structure.SIMPLE else plan.component
