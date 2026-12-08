@@ -97,6 +97,7 @@ class ProcessDefinition(models.Model):
         (TERMINAL_SOMETIMES, "Иногда"),
     ]
 
+    knowledge_id = models.UUIDField("ID переноса этапа", default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField("Процесс", max_length=200)
     role = models.CharField("Роль", max_length=20, choices=ROLE_CHOICES)
     description = models.CharField("Когда применяется", max_length=500, blank=True)

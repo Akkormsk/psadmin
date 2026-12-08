@@ -5,6 +5,7 @@ from openpyxl import load_workbook
 
 from tenders.models import ProcessDefinition, Proposal
 from tenders.proposals import apply_proposal
+from tenders.services import TenderAIError
 
 COLUMNS = (
     "name", "supplies_input", "performs_production", "terminal_mode",
@@ -39,14 +40,8 @@ def _row_to_payload(row):
 
 
 class Command(BaseCommand):
-    """Массовый импорт этапов «Базы производства» из Excel — тот же путь,
-    что и ручное создание одного этапа: Proposal(type=create_stage),
-    сразу applied (импорт таблицы администратором — это и есть явное
-    подтверждение, см. tenders/proposals.py). Повторный импорт того же
-    файла обновляет существующие по имени, не плодит дубли (см.
-    _apply_create_stage: get_or_create по name)."""
-
-    help = "Импорт этапов из Excel: Название | Даёт заготовку/материал | Выполняет производство | Завершает маршрут | Что производим | Когда использовать | Когда не использовать | Что обязательно знать из ТЗ"
+    """Импорт через существующий Proposal: обновление по PK, создание явно."""
+    help = "Импорт этапов из Excel: прежние восемь колонок + ID этапа (число) или NEW для нового."
 
     def add_arguments(self, parser):
         parser.add_argument("xlsx_path")
@@ -71,17 +66,32 @@ class Command(BaseCommand):
                 if payload is None:
                     skipped += 1
                     continue
-                existed = ProcessDefinition.objects.filter(name=payload["name"]).exists()
+                identity = str(row[8] or "").strip() if len(row) > 8 else ""
+                if identity.upper() == "NEW":
+                    if ProcessDefinition.objects.filter(name=payload["name"]).exists():
+                        raise CommandError(f"Этап «{payload['name']}» уже существует. Укажите его ID.")
+                    kind, values = Proposal.TYPE_CREATE_STAGE, payload
+                    existed = False
+                else:
+                    if not identity.isdigit() or not ProcessDefinition.objects.select_for_update().filter(pk=int(identity)).exists():
+                        raise CommandError(f"Для этапа «{payload['name']}» нужен существующий ID или NEW.")
+                    kind, values = Proposal.TYPE_UPDATE_STAGE, {"stage_id": int(identity), "fields": payload}
+                    existed = True
                 proposal = Proposal.objects.create(
-                    type=Proposal.TYPE_CREATE_STAGE, payload=payload,
+                    type=kind, payload=values,
                     summary=f"Импорт из таблицы: «{payload['name']}»",
                     source_text="tenders_stage_catalog_import.xlsx", created_by=user,
                 )
-                apply_proposal(proposal, user)
+                try:
+                    apply_proposal(proposal, user)
+                except TenderAIError as error:
+                    raise CommandError(str(error)) from error
                 if existed:
                     updated += 1
+                    stage = ProcessDefinition.objects.get(pk=int(identity))
                 else:
                     created += 1
-                self.stdout.write(f"{'обновлён' if existed else 'создан'}: {payload['name']}")
+                    stage = ProcessDefinition.objects.get(name=payload["name"])
+                self.stdout.write(f"{'обновлён' if existed else 'создан'}: {stage.name} (ID {stage.pk})")
 
         self.stdout.write(self.style.SUCCESS(f"Готово: создано {created}, обновлено {updated}, пропущено {skipped}."))

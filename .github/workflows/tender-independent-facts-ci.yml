@@ -49,7 +49,7 @@ jobs:
       - name: Verify cash and finance identity preservation
         run: python manage.py test cash.tests finance.tests payroll.tests --noinput -v 2
       - name: Verify stage catalog import preserves existing identities
-        run: python manage.py test tenders.test_import_stage_catalog --noinput -v 2
+        run: python manage.py test tenders.test_import_stage_catalog tenders.test_knowledge --noinput -v 2
       - name: Verify route history and execution consumers
         run: python manage.py test tenders.test_working_items tenders.test_preparation tenders.test_provider_capabilities tenders.test_tender_execution tenders.test_task_routes --noinput -v 2
       - name: Verify actual Update service and permanent entity IDs

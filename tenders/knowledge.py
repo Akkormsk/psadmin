@@ -9,7 +9,7 @@ from django.utils import timezone
 from .models import ProcessDefinition, ProductionTrainingExample, ProductionType, TenderKnowledgeSource
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _signature(payload, fields):
@@ -40,6 +40,7 @@ def export_knowledge_bundle(include_embeddings=False):
             "is_active": value.is_active,
         } for value in ProductionType.objects.order_by("sort_order", "pk")],
         "process_definitions": [{
+            "knowledge_id": str(value.knowledge_id),
             "name": value.name,
             "role": value.role,
             "description": value.description,
@@ -76,7 +77,7 @@ def export_knowledge_bundle(include_embeddings=False):
 
 @transaction.atomic
 def import_knowledge_bundle(bundle, user):
-    if not isinstance(bundle, dict) or bundle.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(bundle, dict) or bundle.get("schema_version") not in (1, SCHEMA_VERSION):
         raise ValueError("Неподдерживаемая версия базы знаний.")
 
     for raw in bundle.get("production_types", []):
@@ -87,10 +88,24 @@ def import_knowledge_bundle(bundle, user):
             "is_active": raw.get("is_active", True),
         })
     for raw in bundle.get("process_definitions", []):
-        ProcessDefinition.objects.update_or_create(name=raw["name"], role=raw["role"], defaults={
-            "description": raw.get("description", ""),
-            "is_active": raw.get("is_active", True),
-        })
+        fields = {"name": raw["name"], "role": raw["role"],
+                  "description": raw.get("description", ""), "is_active": raw.get("is_active", True)}
+        stages = ProcessDefinition.objects.select_for_update()
+        if bundle["schema_version"] == 1:
+            # The old format cannot identify a stage for mutation.
+            if not stages.filter(**fields).exists():
+                raise ValueError("Старый файл не содержит ID этапа. Сначала согласуйте справочник этапов.")
+            continue
+        knowledge_id = UUID(raw["knowledge_id"])
+        stage = stages.filter(knowledge_id=knowledge_id).first()
+        if stages.filter(name=fields["name"], role=fields["role"]).exclude(knowledge_id=knowledge_id).exists():
+            raise ValueError("Конфликт ID этапа; требуется явное согласование справочников: " + fields["name"])
+        if stage is None:
+            ProcessDefinition.objects.create(knowledge_id=knowledge_id, **fields)
+        else:
+            for field, value in fields.items():
+                setattr(stage, field, value)
+            stage.save(update_fields=list(fields))
 
     example_map = {}
     created_examples = 0
@@ -119,6 +134,8 @@ def import_knowledge_bundle(bundle, user):
                 "routes": value.routes,
                 "note": value.note,
             }, EXAMPLE_SIGNATURE_FIELDS) == incoming_signature), None)
+            if example is not None:
+                raise ValueError("Совпадают данные учебного примера, но различаются постоянные ID.")
         changed = example is not None and _signature({
             "production_type": example.production_type.code,
             "position_name": example.position_name,
@@ -130,8 +147,6 @@ def import_knowledge_bundle(bundle, user):
         if example is None:
             example = ProductionTrainingExample(knowledge_id=knowledge_id, created_by=user)
             created_examples += 1
-        else:
-            example.knowledge_id = knowledge_id
         example.production_type = production_type
         example.position_name = fields["position_name"][:500]
         example.requirements = fields["requirements"]
@@ -153,8 +168,14 @@ def import_knowledge_bundle(bundle, user):
 
     for raw in bundle.get("training_examples", []):
         example = example_map[str(UUID(raw["knowledge_id"]))]
-        superseded_id = raw.get("superseded_by")
-        superseded_by = example_map.get(str(UUID(superseded_id))) if superseded_id else None
+        if "superseded_by" not in raw:
+            continue
+        superseded_id = raw["superseded_by"]
+        superseded_by = None
+        if superseded_id:
+            superseded_by = example_map.get(str(UUID(superseded_id))) or ProductionTrainingExample.objects.filter(knowledge_id=UUID(superseded_id)).first()
+            if superseded_by is None:
+                raise ValueError("Не найдена предыдущая версия знания по ID.")
         if example.superseded_by_id != (superseded_by.pk if superseded_by else None):
             example.superseded_by = superseded_by
             example.save(update_fields=["superseded_by"])
@@ -174,11 +195,11 @@ def import_knowledge_bundle(bundle, user):
                 "content_summary": value.content_summary,
                 "structured_data": value.structured_data,
             }, SOURCE_SIGNATURE_FIELDS) == incoming_signature), None)
+            if source is not None:
+                raise ValueError("Совпадают данные источника, но различаются постоянные ID.")
         if source is None:
             source = TenderKnowledgeSource(knowledge_id=knowledge_id, created_by=user)
             created_sources += 1
-        else:
-            source.knowledge_id = knowledge_id
         source.title = raw["title"][:300]
         source.supplier_name = raw.get("supplier_name", "")[:200]
         source.source_type = raw["source_type"]
