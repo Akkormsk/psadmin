@@ -90,7 +90,7 @@ def period_financials(code):
         base = _base_salary(line, period)
         design_pay = line.design_amount * line.design_percent / Decimal("100")
         manager_payroll += base + line.kpi_bonus + design_pay - line.deductions
-    order_total = OrderRecord.objects.filter(accounting_period=code).aggregate(total=Sum("gross_profit"))["total"] or Decimal("0")
+    order_total = OrderRecord.objects.filter(is_active=True, accounting_period=code).aggregate(total=Sum("gross_profit"))["total"] or Decimal("0")
     expense_total = period.expenses.filter(is_active=True).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     return {
         "period": period,
@@ -104,7 +104,7 @@ def period_financials(code):
 def _order_records(request, code):
     """Заказы за период с фильтром: админ видит все и может фильтровать по сотруднику."""
     is_admin = request.user.is_superuser
-    records = OrderRecord.objects.filter(accounting_period=code).select_related(
+    records = OrderRecord.objects.filter(is_active=True, accounting_period=code).select_related(
         "manager", "manager__profile", "created_by", "created_by__profile"
     ).defer("manager__profile__avatar_data", "created_by__profile__avatar_data")
     order_managers = []
@@ -216,7 +216,8 @@ def orders_create(request):
     if form.is_valid():
         try:
             record = OrderRecord.objects.get(pk=create_order_record(request.user, request.POST)["order_record_id"])
-        except FinanceActionError:
+        except FinanceActionError as error:
+            form.add_error(None, str(error))
             return calculation(request, order_form=form, open_order_modal=True)
         messages.success(request, "Запись добавлена.")
         return redirect(f"{reverse('finance:calculation')}?period={record.accounting_period}")
@@ -225,7 +226,7 @@ def orders_create(request):
 
 @login_required
 def orders_update(request, pk):
-    records = OrderRecord.objects.all()
+    records = OrderRecord.objects.filter(is_active=True)
     if not request.user.is_superuser:
         records = records.filter(manager=request.user)
     record = records.filter(pk=pk).first()
@@ -238,7 +239,8 @@ def orders_update(request, pk):
             values["manager"] = values["manager"].pk
         try:
             record = OrderRecord.objects.get(pk=update_order_record(request.user, record.pk, values)["order_record_id"])
-        except FinanceActionError:
+        except FinanceActionError as error:
+            form.add_error(None, str(error))
             return calculation(request, order_edit_form=form, open_order_edit_id=record.pk)
         messages.success(request, "Запись сохранена.")
         return redirect(f"{reverse('finance:calculation')}?period={record.accounting_period}")
@@ -248,13 +250,17 @@ def orders_update(request, pk):
 @login_required
 def orders_delete(request, pk):
     if request.method == "POST":
-        records = OrderRecord.objects.filter(pk=pk)
+        records = OrderRecord.objects.filter(pk=pk, is_active=True)
         if not request.user.is_superuser:
             records = records.filter(manager=request.user)
         record = records.first()
         if record:
-            delete_order_record(request.user, record.pk)
-            messages.success(request, "Запись удалена.")
+            try:
+                delete_order_record(request.user, record.pk)
+            except FinanceActionError as error:
+                messages.error(request, str(error))
+            else:
+                messages.success(request, "Запись исключена.")
     return redirect(f"{reverse('finance:calculation')}?period={_order_period(request)}")
 
 

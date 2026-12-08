@@ -20,6 +20,15 @@ class OrderRecordAdmin(admin.ModelAdmin):
     search_fields = ("order_number", "manager__username", "created_by__username")
     readonly_fields = ("created_at", "updated_at")
 
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
     @admin.display(description="Валовая прибыль")
     def gross_profit_rub(self, obj: OrderRecord):
         # Format in admin without relying on template filters.

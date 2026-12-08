@@ -304,4 +304,23 @@ class OrderRecordsOnSalaryPageTests(TestCase):
             reverse("finance:orders_delete", args=[self.manager_record.pk]), {"period": "2026-04"}
         )
         self.assertEqual(response.status_code, 302)
-        self.assertFalse(OrderRecord.objects.filter(pk=self.manager_record.pk).exists())
+        self.manager_record.refresh_from_db()
+        self.assertFalse(self.manager_record.is_active)
+        self.assertEqual(self.manager_record.gross_profit, Decimal("150000.00"))
+        from .views import period_financials
+        self.assertEqual(period_financials("2026-04")["order_total"], Decimal("250000.00"))
+
+    def test_closed_period_rejects_record_changes_and_retains_identity(self):
+        from .actions import FinanceActionError, create_order_record, update_order_record, delete_order_record, set_financial_period_state
+        set_financial_period_state(self.admin, "2026-04", closed=True)
+        data = {"record_type": OrderRecord.RECORD_ORDER, "order_number": "5005",
+                "gross_profit": "1", "accounting_period": "2026-04", "manager": self.manager.pk}
+        for method, args in ((create_order_record, (data,)),
+                             (update_order_record, (self.manager_record.pk, data | {"accounting_period": "2026-08"})),
+                             (delete_order_record, (self.manager_record.pk,))):
+            with self.assertRaises(FinanceActionError):
+                method(self.admin, *args)
+        self.manager_record.refresh_from_db()
+        self.assertTrue(self.manager_record.is_active)
+        self.assertEqual(self.manager_record.accounting_period, "2026-04")
+        self.assertEqual(self.manager_record.gross_profit, Decimal("150000.00"))

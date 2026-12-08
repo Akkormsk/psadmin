@@ -58,7 +58,7 @@ class OperatingExpense(models.Model):
 
 
 class PeriodExpense(models.Model):
-    period = models.ForeignKey(FinancialPeriod, verbose_name="Учётный период", on_delete=models.CASCADE, related_name="expenses")
+    period = models.ForeignKey(FinancialPeriod, verbose_name="Учётный период", on_delete=models.PROTECT, related_name="expenses")
     template = models.ForeignKey(OperatingExpense, verbose_name="Постоянный расход", null=True, blank=True, on_delete=models.PROTECT)
     is_active = models.BooleanField("Учитывать в периоде", default=True)
     name = models.CharField("Название расхода", max_length=120)
@@ -75,9 +75,9 @@ class PayrollLine(models.Model):
     PRINTER = "printer"
     KIND_CHOICES = ((MANAGER, "Сотрудник"), (PRINTER, "Печатник"))
 
-    period = models.ForeignKey(FinancialPeriod, verbose_name="Учётный период", on_delete=models.CASCADE, related_name="payroll_lines")
+    period = models.ForeignKey(FinancialPeriod, verbose_name="Учётный период", on_delete=models.PROTECT, related_name="payroll_lines")
     kind = models.CharField("Категория сотрудника", max_length=16, choices=KIND_CHOICES)
-    manager = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Менеджер", null=True, blank=True, on_delete=models.CASCADE)
+    manager = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Менеджер", null=True, blank=True, on_delete=models.PROTECT)
     name = models.CharField("Сотрудник", max_length=120)
     work_shifts = models.PositiveIntegerField("Рабочие смены", default=0)
     leave_shifts = models.PositiveIntegerField("Отпускные/больничные смены", default=0)
