@@ -1,7 +1,7 @@
 name: External agent contract
 on:
   push:
-    branches: [feature/hermes-implementation]
+    branches: [feature/hermes-implementation, feature/hermes-id-test-final]
     paths:
       - 'legacy_agent/external.py'
       - 'legacy_agent/test_assistant_external.py'

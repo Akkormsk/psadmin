@@ -1,7 +1,7 @@
 name: Agent boundary inventory
 on:
   push:
-    branches: [feature/hermes-implementation]
+    branches: [feature/hermes-implementation, feature/hermes-id-test-final]
     paths:
       - 'scripts/audit_agent_boundaries.py'
       - '.github/workflows/agent-boundary-audit.yml'

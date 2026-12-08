@@ -1,7 +1,7 @@
 name: MCP READ contract
 on:
   push:
-    branches: [feature/hermes-implementation, feature/identity-hermes-test-integration]
+    branches: [feature/hermes-implementation, feature/identity-hermes-test-integration, feature/hermes-id-test-final]
     paths:
       - 'tenders/mcp_bridge.py'
       - 'templates/base.html'
@@ -10,7 +10,7 @@ on:
       - 'tenders/chat_conversations.py'
       - 'tenders/agent_mode.py'
       - 'tenders/models.py'
-      - 'tenders/migrations/0069_chat_engine_control.py'
+      - 'tenders/migrations/0073_chat_engine_control.py'
       - 'static/core/chat-mode.css'
       - 'tenders/test_chat_admin_gate.py'
       - 'tenders/test_agent_mode.py'
@@ -51,6 +51,7 @@ on:
       - 'deploy/vds/compose.test.yml'
       - 'tender_selection/test_eis_intake_rules.py'
       - '.github/workflows/mcp-read-contract.yml'
+      - '**/business_capabilities.py'
 permissions:
   contents: read
 jobs:
