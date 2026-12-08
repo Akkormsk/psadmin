@@ -131,6 +131,8 @@ class MCPBusinessTests(TestCase):
     @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")
     def test_direct_read_discovery_compact_metadata_and_recoverable_error(self):
         from mcp import Client
+        TenderHistory.objects.create(purchase_number="MCP-labels", archived_at=timezone.now(),
+                                     participation_snapshot={"complete": True, "profit": "100"})
         async def exercise():
             async with Client(build_mcp_read_server(self.bridge)) as client:
                 catalogue = await client.list_tools()
@@ -138,6 +140,10 @@ class MCPBusinessTests(TestCase):
                 fields = tool.input_schema["properties"]["plan"]["properties"]["fields"]["description"]
                 self.assertIn("purchase_number — Номер закупки", fields)
                 self.assertIn("planned_profit", fields)
+                cash = next(t for t in catalogue.tools if t.name == "read_cash_transactions")
+                cash_fields = cash.input_schema["properties"]["plan"]["properties"]["fields"]["description"]
+                self.assertIn("card = Карта", cash_fields)
+                self.assertIn("income = Приход", cash_fields)
                 details = await client.call_tool("describe_read", {"resource": tool.name})
                 self.assertFalse(details.is_error)
                 self.assertLess(len(json.dumps(details.structured_content, ensure_ascii=False).encode()), 20000)
@@ -149,6 +155,7 @@ class MCPBusinessTests(TestCase):
                 result = await client.call_tool(tool.name, {"plan": {"fields": ["purchase_number", "planned_profit"]}})
                 self.assertFalse(result.is_error)
                 self.assertNotIn("display", result.structured_content)
+                self.assertIn("purchase_number", result.structured_content["field_labels"])
         async_to_sync(exercise)()
 
     @skipUnless(find_spec("mcp"), "MCP SDK installed in dedicated CI")

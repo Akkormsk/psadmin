@@ -46,6 +46,17 @@ class AgentModeTests(TestCase):
                     respond(native, self.user, "Не повторять")
                 legacy.assert_not_called()
 
+    def test_retired_local_runtime_cannot_be_selected(self):
+        from .models import ChatEngineControl
+        from .agent_mode import mode_state
+        ChatEngineControl.objects.update_or_create(pk=1, defaults={"mode": "hermes"})
+        with patch.dict("os.environ", {"PSADMIN_MANUAL_SYNC_UI": "1",
+                                      "PSADMIN_LOCAL_HERMES_RETIRED": "1"}, clear=True):
+            self.assertEqual(mode_state(), {"mode": "legacy", "switchable": False})
+            self.assertEqual(create_conversation(self.user).engine_key, "legacy")
+            with self.assertRaises(ChatEngineError):
+                ensure_engine_allowed("hermes")
+
     def test_invalid_mode_fails_closed(self):
         with patch.dict("os.environ", {"PSADMIN_AGENT_MODE": "typo"}, clear=True):
             with self.assertRaises(ChatEngineError):

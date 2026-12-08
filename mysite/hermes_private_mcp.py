@@ -74,21 +74,8 @@ def _grant(actor_id):
 
 
 async def _dispatch(actor_id, method, body, headers):
-    import httpx2
-    from mcp.server.transport_security import TransportSecuritySettings
-    from tenders.mcp_bridge import build_mcp_read_server
-
-    app = build_mcp_read_server(_grant(actor_id)).streamable_http_app(
-        streamable_http_path="/mcp", stateless_http=True, json_response=True,
-        max_request_body_size=32768, transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True, allowed_hosts=[_HOST], allowed_origins=[]))
-    # One fresh stateless SDK application per request; its native lifespan
-    # starts/stops its task group. No homemade JSON-RPC implementation.
-    async with app.router.lifespan_context(app):
-        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),
-                                      base_url="http://" + _HOST, trust_env=False) as client:
-            reply = await client.request(method, "/mcp", content=body, headers=headers)
-            return reply.status_code, reply.content, dict(reply.headers)
+    from .mcp_transport import dispatch_mcp
+    return await dispatch_mcp(_grant(actor_id), _HOST, method, body, headers)
 
 
 class HermesPrivateMCPMiddleware:
