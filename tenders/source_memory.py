@@ -358,9 +358,13 @@ class SourceMemory:
                 if len(block['occurrences']) != 1:
                     raise ValueError('Структурный адрес должен иметь одно исходное место.')
                 occurrence = block['occurrences'][0]
-                if block['id'] != signature([ADDRESS_CONTRACT, occurrence['id'], occurrence.get('version')]):
+                # A caller may supply the canonical node or explicitly unwrap
+                # its occurrence. The outer source revision is authoritative:
+                # changing it must invalidate the old address, not restore it.
+                prior_identity = signature([ADDRESS_CONTRACT, occurrence['id'], occurrence.get('version')])
+                if block['id'] not in {prior_identity, occurrence['id']}:
                     raise ValueError('Неверный адрес сохранённого узла документа.')
-                block = {**block, **occurrence}
+                block = {**occurrence, **block, 'id': occurrence['id']}
             # Content identity is a reading-cache key only. Applicability belongs to a location.
             content_id = signature([block.get('text'), block.get('table_context'), block.get('image_digest'), bool(block.get('image_index'))])
             identity = signature([ADDRESS_CONTRACT, block['id'], block.get('version')])
