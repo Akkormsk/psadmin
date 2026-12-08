@@ -172,7 +172,7 @@ class AssistantToolRegistryTests(TestCase):
             "cash": {"cash.bank_payments", "cash.reconciliations", "cash.transactions"},
             "finance": {"finance.kpi_rates", "finance.kpi_tiers", "finance.manager_settings", "finance.operating_expenses", "finance.payroll_lines", "finance.period_expenses", "finance.periods"},
             "payroll": {"finance.kpi_rates", "finance.kpi_tiers", "finance.manager_settings", "finance.payroll_lines", "payroll.order_records"},
-            "orders": {"orders.estimates", "orders.lines", "orders.orders"},
+            "orders": {"orders.estimates", "orders.lines", "orders.orders", "orders.preferences"},
             "tenders": {"tenders.catalog_categories", "tenders.catalog_products", "tenders.catalog_suppliers", "tenders.counterparties", "tenders.lessons", "tenders.production_stages", "tenders.production_types", "tenders.settings", "tenders.stage_counterparties", "tenders.tasks", "tenders.tender_estimates", "tenders.tender_lines", "tenders.workboard_cards", "tenders.workboard_columns", "tenders.workboards"},
             "tender_selection": {"tender_selection.contract_statistics", "tender_selection.customers", "tender_selection.filter_settings", "tender_selection.tender_history", "tender_selection.tenders"},
         }
@@ -757,7 +757,7 @@ class AssistantToolRegistryTests(TestCase):
         from io import StringIO
         from django.core.management import call_command
         output = StringIO()
-        call_command("audit_assistant_capabilities", "--strict", stdout=output)
+        call_command("audit_business_capabilities", "--strict", stdout=output)
         self.assertIn("Registered actions:", output.getvalue())
         self.assertIn("Registry references: OK", output.getvalue())
 
@@ -872,10 +872,11 @@ class AssistantToolRegistryTests(TestCase):
 
         tender = Tender.objects.create(purchase_number="assistant-review")
         from unittest.mock import patch
-        with patch("tender_selection.services.start_risk_assessment_in_background"):
+        with patch("tender_selection.business_capabilities.update_tender_review", wraps=__import__("tender_selection.services", fromlist=["update_tender_review"]).update_tender_review) as shared:
             result = execute_tool("tender.start_evaluation", self.admin, {
                 "tender_id": tender.pk,
             }, confirmed=True)
+        shared.assert_called_once_with(self.admin, tender.pk, Tender.INTERESTING)
 
         tender.refresh_from_db()
         self.assertEqual(result["review"], Tender.INTERESTING)

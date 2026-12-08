@@ -68,7 +68,7 @@ class AssistantReadPresentationTests(TestCase):
         result = self.read(["name", "display_status", "tender.status"])
         values = [r["display_status"] for r in result["records"]]
         self.assertEqual(values, [item.display_status() for item in estimates])
-        self.assertEqual(values, ["Черновик", "Готово", "На торгах"])
+        self.assertEqual(values, ["Черновик", "Требует проверки", "На торгах"])
         labels = {f["name"]: f["label"] for f in result["display"]["fields"]}
         self.assertEqual(labels["display_status"], "Статус расчёта")
 
@@ -99,7 +99,7 @@ class AssistantReadPresentationTests(TestCase):
         estimate.summary_snapshot = {"is_incomplete": False}
         estimate.save(update_fields=["summary_snapshot"])
         self.assertIsNone(reuse_result(self.user, plan, cached))
-        self.assertEqual(execute_tool("read", self.user, {"plan": plan})["records"][0]["display_status"], "Готово")
+        self.assertEqual(execute_tool("read", self.user, {"plan": plan})["records"][0]["display_status"], "Требует проверки")
 
     def test_unpublished_methods_remain_unavailable(self):
         with self.assertRaises(AssistantToolError):
@@ -127,3 +127,18 @@ class AssistantReadPresentationTests(TestCase):
         with self.assertNumQueries(3):
             result = self.read(["display_status"])
         self.assertEqual(len(result["records"]), 3)
+
+    def test_current_linked_calculation_is_ready(self):
+        from .calculation_v2_pipeline import ingest_source_items, build_commercial_items
+        from .product_editing import product_editor, save_products
+        from .test_calculation_v2_pipeline import notification, raw_item
+        tender = Tender.objects.create(purchase_number="DISPLAY-READY", title="Сумка", max_price=10000,
+            notification_raw=notification([raw_item("Сумка", "100")], []))
+        ingest_source_items(tender)
+        build_commercial_items(tender=tender)
+        state = product_editor(tender)
+        state["items"][0].update(nmck="100", mode="manual", cost_entry="parts", material="45", application="0", logistics="0")
+        save_products(self.user, tender.pk, state)
+        estimate = tender.estimates.get()
+        self.assertEqual(estimate.display_status(), "Готово")
+        self.assertEqual(self.read(["display_status"])["records"][0]["display_status"], "Готово")

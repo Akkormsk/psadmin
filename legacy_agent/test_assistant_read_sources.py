@@ -10,7 +10,7 @@ from cash.models import CashTransaction
 from legacy_agent.agent import AgentProtocolError, _normalise_plan
 from legacy_agent.conversations import create_conversation, respond
 from legacy_agent.tools import AssistantReferenceError
-from tenders.test_assistant_conversations import function_call, planned_call
+from legacy_agent.test_assistant_conversations import function_call, planned_call
 
 
 class AssistantReadSourceTests(TestCase):

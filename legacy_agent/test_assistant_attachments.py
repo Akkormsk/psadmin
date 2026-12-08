@@ -19,7 +19,7 @@ from legacy_agent.conversations import (
 )
 from legacy_agent.tools import AssistantToolError, available_tools
 from tenders.models import ConversationAttachment
-from tenders.test_assistant_conversations import function_call, planned_call
+from legacy_agent.test_assistant_conversations import function_call, planned_call
 
 
 def document_bytes(kind, text):

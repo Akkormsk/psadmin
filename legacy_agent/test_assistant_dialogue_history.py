@@ -8,7 +8,7 @@ from django.test import TestCase
 from legacy_agent.agent import _new_state, _validate_action_text_sources, _validate_reference_sources
 from legacy_agent.conversations import _add_message, add_assistant_message, add_debug_event, create_conversation, respond
 from legacy_agent.tools import AssistantReferenceError, AssistantToolError
-from tenders.test_assistant_conversations import function_call, planned_call
+from legacy_agent.test_assistant_conversations import function_call, planned_call
 
 
 class AssistantDialogueHistoryTests(TestCase):

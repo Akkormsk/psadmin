@@ -9,7 +9,7 @@ from tender_selection.models import Tender
 from legacy_agent.conversations import create_conversation, respond
 from legacy_agent.tools import AssistantToolError, available_tools, confirmation_arguments, openai_functions, validate_tool_call
 from tenders.models import TenderEstimate
-from tenders.test_assistant_conversations import function_call, planned_call, remember_reference
+from legacy_agent.test_assistant_conversations import function_call, planned_call, remember_reference
 
 
 class AssistantConfirmationSafetyTests(TestCase):

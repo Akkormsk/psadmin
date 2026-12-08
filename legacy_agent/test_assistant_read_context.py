@@ -9,7 +9,7 @@ from django.test import SimpleTestCase, TestCase
 from cash.models import CashTransaction
 from legacy_agent.agent import _model_read_result
 from legacy_agent.conversations import create_conversation, respond
-from tenders.test_assistant_conversations import function_call, planned_call
+from legacy_agent.test_assistant_conversations import function_call, planned_call
 
 
 class AssistantReadContextTests(SimpleTestCase):

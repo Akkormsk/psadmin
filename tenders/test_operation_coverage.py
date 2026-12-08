@@ -86,7 +86,7 @@ class AssistantCoverageTests(SimpleTestCase):
         audit.return_value = [CoverageResult(operation, ())]
 
         with self.assertRaisesMessage(CommandError, "1 user operation"):
-            call_command("audit_assistant_capabilities", coverage=True, strict=True)
+            call_command("audit_business_capabilities", coverage=True, strict=True)
 
     @patch("tenders.operation_coverage._git_diff")
     def test_branch_comparison_finds_changed_code_and_new_route_references(self, git_diff):

@@ -11,7 +11,7 @@ from legacy_agent.agent import _new_state, _normalise_plan, _validate_reference_
 from legacy_agent.conversations import create_conversation, respond
 from legacy_agent.tools import AssistantReferenceError, available_tools, AssistantTool, register_tool
 from tenders.models import TenderEstimate
-from tenders.test_assistant_conversations import function_call, planned_call, remember_reference
+from legacy_agent.test_assistant_conversations import function_call, planned_call, remember_reference
 
 
 class AssistantReferenceSourceTests(TestCase):

@@ -12,7 +12,7 @@ from legacy_agent.tools import (
     AssistantTool, available_capability_map, capability_map_text, execute_tool, register_tool,
 )
 from tenders.models import Counterparty, CounterpartyKnowledgeVersion, TenderEstimate
-from tenders.test_assistant_conversations import function_call, planned_call, remember_reference
+from legacy_agent.test_assistant_conversations import function_call, planned_call, remember_reference
 
 
 class AssistantReferenceResolutionTests(TestCase):

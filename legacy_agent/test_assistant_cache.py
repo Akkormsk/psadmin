@@ -10,7 +10,7 @@ from legacy_agent.agent import _new_state, _record_execution, reply
 from legacy_agent.conversations import add_assistant_message, create_conversation
 from legacy_agent.tools import execute_tool
 from tenders.models import TenderEstimate
-from tenders.test_assistant_conversations import function_call, planned_call, remember_reference
+from legacy_agent.test_assistant_conversations import function_call, planned_call, remember_reference
 
 
 class AssistantReadCacheTests(TestCase):

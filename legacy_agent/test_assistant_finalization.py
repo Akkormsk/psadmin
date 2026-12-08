@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from cash.models import CashTransaction
 from legacy_agent.conversations import create_conversation, respond
-from tenders.test_assistant_conversations import function_call, planned_call
+from legacy_agent.test_assistant_conversations import function_call, planned_call
 
 
 class AssistantFinalizationTests(TestCase):
@@ -90,7 +90,7 @@ class AssistantFinalizationTests(TestCase):
         from tender_selection.models import Tender
         from legacy_agent.tools import execute_tool
         from tenders.models import TenderEstimate
-        from tenders.test_assistant_conversations import remember_reference
+        from legacy_agent.test_assistant_conversations import remember_reference
         tender = Tender.objects.create(purchase_number="FINAL-EXISTING", title="Существующий расчёт")
         initial = execute_tool("tender.send_to_calculation", self.user, {"tender_id": tender.pk}, confirmed=True)
         remember_reference(self.conversation, self.user, "tender_selection.Tender", tender.pk)

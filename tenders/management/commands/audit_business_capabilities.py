@@ -18,6 +18,8 @@ class Command(BaseCommand):
         # No need for a real account: tools only consult is_superuser in inventory.
         class AuditUser:
             is_superuser = True
+            is_active = True
+            pk = 1
 
         user = AuditUser()
         actions = available_tools(user)
@@ -37,6 +39,8 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS("Registry references: OK"))
         if options["coverage"]:
             from tenders.mcp_bridge import audit_mcp_catalogue
+            from mysite.hermes_private_mcp import _grant
+            from tenders.business_registry import tool_name, published_business_actions, available_resources
             missing, extra = audit_mcp_catalogue(user)
             if missing or extra:
                 self.stderr.write(f"MCP catalogue mismatch: missing={missing}; extra={extra}")
@@ -44,6 +48,16 @@ class Command(BaseCommand):
                     raise CommandError("MCP does not match the shared capability registry")
             else:
                 self.stdout.write(self.style.SUCCESS("MCP catalogue parity: OK"))
+            private = _grant(user.pk)
+            private.allowed_tools = private._allowed(user)
+            actual = {tool["name"] for tool in private._catalogue(user)}
+            expected = {"describe_read", "action_status"} | {tool_name("read:" + r["id"]) for r in available_resources(user)} | {tool_name("action:" + t["id"]) for t in published_business_actions(user)}
+            if actual != expected:
+                self.stderr.write(f"Private MCP mismatch: missing={sorted(expected-actual)}; extra={sorted(actual-expected)}")
+                if options["strict"]:
+                    raise CommandError("Private Hermes MCP does not match published operations")
+            else:
+                self.stdout.write(self.style.SUCCESS(f"Private Hermes MCP catalogue: {len(actual)} tools; parity OK"))
             coverage = audit_user_operation_coverage(user)
             if options.get("base_ref"):
                 changed_ids = {
@@ -56,6 +70,8 @@ class Command(BaseCommand):
             self.stdout.write(f"Discovered user write operations: {len(coverage)}")
             self.stdout.write(f"Published operations: {len(coverage) - len(uncovered) - len(excluded)}")
             self.stdout.write(f"Reasoned exclusions: {len(excluded)}")
+            for result in excluded:
+                self.stdout.write(f"EXCLUDED {result.operation.route_name} [{result.operation.action}]: {result.exclusion_reason}")
             for result in uncovered:
                 operation = result.operation
                 action = f" [{operation.action}]" if operation.action else ""
