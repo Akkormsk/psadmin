@@ -6,6 +6,7 @@ main() {
   cd "$(dirname "$0")"
   git -C ../.. pull --ff-only origin main
   git -C ../.. log --oneline -1
+  install -d -m 0700 "$HOME/psadmin-collector-control"
   docker compose build web
   ./backup.sh
   docker compose run --rm -T web python manage.py migrate --noinput

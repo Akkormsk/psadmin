@@ -9,6 +9,7 @@ services:
     env_file: .env
     environment:
       TENDER_AUTOPULL_WEB_ENABLED: "0"
+      PSADMIN_COLLECTOR_CONTROL_DIR: /collector-control
       PSADMIN_SHARED_INTAKE_QUOTA_DIR: /var/lib/psadmin-discovery
       TENDER_DISCOVERY_FEED_DIR: /var/lib/psadmin-discovery
       TIMEWEB_AI_V2_EXTRACTION_MODEL: anthropic/claude-haiku-5-5
@@ -17,6 +18,11 @@ services:
       INCOMING_PROFILE_MODEL: anthropic/claude-haiku-5-5
     volumes:
       - discovery_feed:/var/lib/psadmin-discovery
+      - type: bind
+        source: /home/deploy/psadmin-collector-control
+        target: /collector-control
+        bind:
+          create_host_path: false
     restart: unless-stopped
     depends_on:
       db:
@@ -41,7 +47,8 @@ services:
       MODULBANK_AUTOSYNC_ENABLED: "0"
       OASIS_AUTOSYNC_ENABLED: "0"
       CALCULATION_V2_ENABLED: "0"
-    command: ["sh", "-ec", "python scripts/verify_source_cutover.py && exec python manage.py collect_eis --watch"]
+    command: ["sh", "-ec", "python scripts/verify_source_cutover.py --runtime && exec python manage.py collect_eis --watch"]
+    stop_grace_period: 120s
     volumes:
       - discovery_feed:/var/lib/psadmin-discovery
     restart: unless-stopped

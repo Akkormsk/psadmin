@@ -46,6 +46,7 @@ PAGES = {
 
 # JSON, file/fragment responses, redirects and write-only actions are not pages.
 NON_PAGES = frozenset("""
+tender_selection:collector_control
 account_avatar account_background user_avatar
 calculator_estimate_create calculator_estimate_save calculator_estimate_duplicate calculator_estimate_delete calculator_estimates_bulk
 transaction_delete bank_sync_now bank_webhook bank_payment_toggle

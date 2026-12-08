@@ -287,7 +287,7 @@ def next_collection_cell(codes,methods,now):
                 default=Value(2),output_field=IntegerField()))
             .order_by("queue_priority","-window_start","period","pk").first())
 
-def run_controller(watch=True):
+def run_controller(watch=True, *, stop_requested=lambda: False):
     # Backwards-compatible command entry point; the orchestration is generic.
     from .intake_controller import run
-    return run(watch=watch)
+    return run(watch=watch, stop_requested=stop_requested)

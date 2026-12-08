@@ -38,7 +38,7 @@ def fault(adapter,error):
         cfg.controller={**cfg.controller,"source_faults":{**cfg.controller.get("source_faults",{}),adapter.key:error}}
         cfg.save(update_fields=["controller"])
 
-def run(watch=True, *, manual_at=None, manual_deadline=None):
+def run(watch=True, *, manual_at=None, manual_deadline=None, stop_requested=lambda: False):
     if manual_at is not None and (watch or manual_deadline is None):
         raise SafeError("manual collection requires a fixed deadline and no watch")
     if connection.vendor!="postgresql":
@@ -87,6 +87,11 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                     adaptives[a.key].adjust(result,1+sum(1 for x,_ in futures.values() if x.key==a.key),resources())
                     if a.fatal(result):
                         fault(a,result.get("error","access rejected"))
+                if watch and stop_requested():
+                    if futures:
+                        wait(list(futures),timeout=1,return_when=FIRST_COMPLETED)
+                        continue
+                    break
                 cfg=EisIntakeSettings.load()
                 now=timezone.now();scope={**scope_defaults(),**cfg.scope}
                 if manual and (not cfg.enabled or (cfg.scope,cfg.rules)!=frozen or now>=manual_deadline):
@@ -128,13 +133,14 @@ def run(watch=True, *, manual_at=None, manual_deadline=None):
                     except Exception as exc:
                         errors[key]=str(exc) if isinstance(exc,SafeError) else type(exc).__name__
                 # Round-robin dispatch, independent provider budgets, one resource pool.
-                while enabled:
+                while enabled and not (watch and stop_requested()):
                     progress=False
                     pressure=resources()
                     global_resources.sample(len(futures),pressure)
                     if (pressure["cpu_busy"] or pressure["disk_free"]<=0 or pressure["headroom"] is None or pressure["headroom"]<=global_resources.memory_per_task
                             or len(futures)>=ceiling or database_capacity()<=0):break
                     for a in enabled:
+                        if watch and stop_requested():break
                         count=sum(1 for x,_ in futures.values() if x.key==a.key)
                         if len(futures)>=ceiling or not adaptives[a.key].allowed(count,db_slots=database_capacity()) or not available(a,now):continue
                         try:

@@ -28,6 +28,15 @@ test -f "$new_dir/compose.yml"
 # change to its old UI assertion does not require a second TEST deployment.
 docker exec psadmin-test-test-web-1 python -c 'import os; from pathlib import Path; assert os.getenv("PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED")=="1"; assert os.getenv("TENDER_DISCOVERY_BACKGROUND_ENABLED")=="0"; assert Path("/app/tender_selection/intake_shared_budget.py").is_file()'
 docker inspect psadmin-db-1 psadmin-caddy-1 psadmin-source-collector-1 >/dev/null
+collector_was_running="$(docker inspect -f '{{.State.Running}}' psadmin-source-collector-1)"
+control_dir="$HOME/psadmin-collector-control"
+install -d -m 0700 "$control_dir"
+if [ ! -f "$control_dir/desired" ]; then
+  if [ "$collector_was_running" = true ]; then initial=run; else initial=pause; fi
+  printf '%s\n' "$initial" > "$control_dir/desired"
+  chmod 0644 "$control_dir/desired"
+fi
+case "$(cat "$control_dir/desired")" in run|pause) ;; *) echo "Invalid collector control"; exit 2;; esac
 # Build a versioned image BEFORE copying any private configuration.
 docker build --build-arg GIT_SHA="$sha" -t "psadmin-web:release-$sha" -f "$new_dir/Dockerfile" "$stage" >"$private/build.log" 2>&1 || { echo "Build failed; private log: $private/build.log"; exit 1; }
 test "$(docker run --rm --entrypoint cat "psadmin-web:release-$sha" /app/.release-sha)" = "$sha"
@@ -65,6 +74,7 @@ offline python -c 'import os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","my
 crontab -l > "$private/cron.before"
 python3 - "$private/cron.before" "$private/cron.after" "$old_dir" "$new_dir" <<'PY'
 import sys
+import shlex
 from pathlib import Path
 before,after,old,new=sys.argv[1:]
 lines=Path(before).read_text().splitlines()
@@ -80,6 +90,8 @@ for i,line in enumerate(lines):
         lines[i]=line.replace(match,new+"/"+script)
         counts[job]+=1
 assert all(n==1 for n in counts.values()),counts
+lines=[line for line in lines if not line.endswith("# psadmin-collector-control")]
+lines.append("* * * * * /usr/bin/python3 "+shlex.quote(new+"/collector_host.py")+" >/dev/null 2>&1 # psadmin-collector-control")
 Path(after).write_text("\n".join(lines)+"\n")
 PY
 # Prevent concurrent scheduled secondary tasks. The existing cron uses flock -n.
@@ -110,7 +122,11 @@ rollback() {
     fi
     if [ "$cron_changed" = 1 ]; then crontab "$private/cron.before"; fi
     old up -d --no-deps --no-build --force-recreate --wait web
-    old up -d --no-deps --no-build --force-recreate source-collector
+    if [ "$collector_was_running" = true ]; then
+      old up -d --no-deps --no-build --force-recreate source-collector
+    else
+      old up --no-start --no-deps --no-build --force-recreate source-collector
+    fi
     if [ "$test_was_running" = true ]; then docker start psadmin-test-test-web-1; fi
     echo "Previous application restarted. The live DB and verified backup are retained."
   fi
@@ -119,7 +135,8 @@ rollback() {
 trap rollback ERR
 changed=1
 if [ "$test_was_running" = true ]; then docker stop psadmin-test-test-web-1 >/dev/null; fi
-docker stop psadmin-source-collector-1 psadmin-web-1 >/dev/null
+docker stop --time 120 psadmin-source-collector-1 >/dev/null
+docker stop psadmin-web-1 >/dev/null
 # Full current PostgreSQL dump; never restore an older copy over current records.
 docker exec psadmin-db-1 pg_dump -U psadmin -d psadmin -Fc --no-owner --no-acl > "$private/prod.dump"
 test -s "$private/prod.dump"
@@ -143,9 +160,22 @@ cron_changed=1
 new up -d --no-deps --no-build --force-recreate --wait web
 test "$(docker exec psadmin-web-1 cat /app/.release-sha)" = "$sha"
 docker exec psadmin-web-1 python -c 'import os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings"); from django.conf import settings; assert settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED; print("Verified live PROD shared document reading")'
-new up -d --no-deps --no-build --force-recreate source-collector
-test "$(docker exec psadmin-source-collector-1 cat /app/.release-sha)" = "$sha"
-test "$(docker inspect -f '{{.State.Running}}' psadmin-source-collector-1)" = true
+# A release never silently resumes a paused collector. Recreate only the
+# existing service with the new release image, then reconcile the saved switch.
+new up --no-start --no-deps --no-build --force-recreate source-collector
+test "$(docker inspect -f '{{.Image}}' psadmin-source-collector-1)" = "$(docker inspect -f '{{.Image}}' psadmin-web-1)"
+python3 - "$new_dir" "$control_dir" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from collector_host import reconcile
+from tender_selection.collector_control_state import snapshot
+path=Path(sys.argv[2])
+reconcile(path)
+result=snapshot(path)
+assert result["available"] and result["actual"] == ("running" if result["enabled"] else "stopped"), result
+print("Collector lifecycle verified:",result["actual"])
+PY
 curl --fail --silent --show-error --location --max-time 25 https://admin.psodin.ru/ >/dev/null
 # PROD has reopened; never restore a stale DB over new writes.
 trap - ERR

@@ -720,7 +720,7 @@ class UniversalControllerIntegrationTests(TransactionTestCase):
             reserve()
             return ET.Element("responseConfirmation") if path=="order/requestOrderList" else snapshot
         pressure={"memory_used":100*1024**2,"headroom":400*1024**2,"rss_mb":100,"cpu_busy":False,"disk_free":1024**3}
-        with patch.dict(os.environ,{"EAT_API_TOKEN":"offline","EAT_EXT_SYSTEM":"offline","EIS_TOKEN":"offline"}),patch.object(eis.Adapter,"prepare",return_value=[{"code":"77","name":"Test"}]),patch.object(eis.Adapter,"plan",return_value="prepared"),patch.object(Client,"manifest",manifest),patch("tender_selection.eat_api._send",side_effect=send),patch("tender_selection.intake_controller.resources",return_value=pressure),patch("tender_selection.intake_runtime.resources",return_value=pressure):
+        with patch.dict(os.environ,{"EAT_API_TOKEN":"offline","EAT_EXT_SYSTEM":"offline","EIS_TOKEN":"offline","TENDER_SOURCE_NETWORK_ENABLED":"1"}),patch.object(eis.Adapter,"prepare",return_value=[{"code":"77","name":"Test"}]),patch.object(eis.Adapter,"plan",return_value="prepared"),patch.object(Client,"manifest",manifest),patch("tender_selection.eat_api._send",side_effect=send),patch("tender_selection.intake_controller.resources",return_value=pressure),patch("tender_selection.intake_runtime.resources",return_value=pressure):
             run(watch=False)
         self.assertEqual(EisCollectionCell.objects.filter(source="eis",state="done").count(),1)
         self.assertEqual(EisCollectionCell.objects.filter(source="eat",state="done").count(),1)

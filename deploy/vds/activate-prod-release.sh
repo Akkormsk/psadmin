@@ -124,6 +124,7 @@ app psadmin python /app/scripts/swap_release_database.py \
 switched=1
 app psadmin python /app/scripts/verify_release_financial_data.py compare /proof/baseline.json
 docker tag "$image" psadmin-web:latest
+install -d -m 0700 "$HOME/psadmin-collector-control"
 docker compose -f "$new_compose" up -d --no-deps --wait web
 [ "$(docker exec psadmin-web-1 cat /app/.release-sha)" = "$sha" ]
 docker compose -f "$new_compose" up -d --no-deps caddy

@@ -94,12 +94,22 @@ def settings_page(request):
         messages.success(request, "Настройки сохранены. Для новых источников требуется отдельное разрешение на сбор.")
         return redirect("tender_selection:settings")
     presets = list(EisWordPreset.objects.order_by("name").values("id","name","words"))
-    return render(request, "tender_selection/eis_settings.html", {"form":form,"config":config,
+    from .collector_control import status as collector_status
+    return render(request, "tender_selection/eis_settings.html", {"collector":collector_status(),"form":form,"config":config,
         "presets":presets,"source_blocks":form.source_blocks(),"scope":scope,"tab":"filters"})
 
 def monitor_status(config,scope,now):
     from .intake_monitor import source_cards
-    return {"config":config,"scope":scope,"source_cards":source_cards(config,scope,now)}
+    from .collector_control import status as collector_status
+    collector = collector_status()
+    cards = source_cards(config,scope,now)
+    if collector["actual"] in {"stopped", "stopping", "starting", "blocked", "error"}:
+        for card in cards:
+            card["state"] = {"stopped":"Сбор остановлен","stopping":"Остановка","starting":"Запуск","blocked":"Запуск заблокирован","error":"Ошибка сборщика"}[collector["actual"]]
+            card["tone"] = "warning" if collector["actual"] in {"blocked", "error"} else "neutral"
+            card["detail"] = collector["detail"]
+            card["metrics"] = [m for m in card["metrics"] if m["label"] not in {"Память общего сборщика", "Параллельных задач"}]
+    return {"config":config,"scope":scope,"source_cards":cards,"collector":collector}
 
 def monitor_statistics(observed, days, source="all", revision=""):
     def read():

@@ -55,4 +55,13 @@ class Command(BaseCommand):
             self.stdout.write("EIS disabled")
             return
         from tender_selection.eis_intake_controller import run_controller
-        run_controller(watch=options["watch"])
+        if not options["watch"]:
+            return run_controller(watch=False)
+        import signal
+        from threading import Event
+        stopped = Event()
+        previous = signal.signal(signal.SIGTERM, lambda *_: stopped.set())
+        try:
+            return run_controller(watch=True, stop_requested=stopped.is_set)
+        finally:
+            signal.signal(signal.SIGTERM, previous)

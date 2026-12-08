@@ -6,6 +6,12 @@
 <div class="eis-head"><h1>Настройки подбора</h1></div>
 <nav class="eis-tabs"><a class="{% if tab == 'filters' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}">Фильтры</a><a class="{% if tab == 'monitor' %}selected{% endif %}" href="{% url 'tender_selection:settings' %}?tab=monitor">Мониторинг</a></nav>
 {% if tab == 'filters' %}
+<section class="panel" id="collector-control" data-managed="{% if collector.actual == 'unmanaged' %}0{% else %}1{% endif %}" data-url="{% url 'tender_selection:collector_control' %}">
+  <div class="panel-header">
+    <label class="eis-choice" for="collector-enabled"><input type="checkbox" id="collector-enabled" {% if collector.enabled %}checked{% endif %} {% if not collector.available %}disabled{% endif %}>Фоновый сбор тендеров</label>
+    <small id="collector-state" role="status" aria-live="polite">{{ collector.detail }}</small>
+  </div>
+</section>
 <form id="eis-filter-form" method="post" class="content-stack">{% csrf_token %}
 <section class="panel">
 <div class="panel-header"><h2 class="panel-title">1. Первичный фильтр</h2><button class="button-success" type="submit">Сохранить настройки</button></div>
@@ -105,6 +111,36 @@
 </style>
 {% if tab == 'filters' %}<script>
 (function(){
+ const control=document.getElementById('collector-control'), toggle=document.getElementById('collector-enabled'), state=document.getElementById('collector-state');
+ let collectorBusy=false, collectorTimer=null, collectorRevision=0;
+ function displayCollector(data){
+   toggle.checked=!!data.enabled;
+   toggle.disabled=collectorBusy || !data.available;
+   const labels={running:'Работает',stopped:'Остановлен',starting:'Запуск',stopping:'Остановка',blocked:'Запуск заблокирован',error:'Ошибка',unknown:'Нет связи',unmanaged:'Фоновый сбор недоступен'};
+   let label=labels[data.actual]||'Нет связи';
+   if(data.available && data.enabled && data.actual==='stopped')label='Ожидает запуска';
+   if(data.available && !data.enabled && data.actual==='running')label='Ожидает остановки';
+   state.textContent=label+(data.detail?' · '+data.detail:'');
+ }
+ async function refreshCollector(){
+   if(document.hidden||collectorBusy)return;
+   const revision=collectorRevision;
+   try{const r=await fetch(control.dataset.url,{cache:'no-store',credentials:'same-origin'});if(!r.ok||r.redirected)throw Error();const data=await r.json();if(revision===collectorRevision&&!collectorBusy)displayCollector(data);}
+   catch(e){if(revision===collectorRevision&&!collectorBusy){toggle.disabled=true;state.textContent='Нет связи с управлением сборщиком';}}
+ }
+ toggle.addEventListener('change',async()=>{
+   collectorRevision++;collectorBusy=true;toggle.disabled=true;
+   try{
+     const token=document.querySelector('#eis-filter-form input[name=csrfmiddlewaretoken]').value;
+     const r=await fetch(control.dataset.url,{method:'POST',credentials:'same-origin',headers:{'X-CSRFToken':token},body:new URLSearchParams({desired:toggle.checked?'run':'pause'})});
+     if(!r.ok||r.redirected)throw Error();
+     collectorBusy=false;displayCollector(await r.json());
+   }catch(e){collectorBusy=false;state.textContent='Не удалось сохранить переключатель';await refreshCollector();}
+ });
+ function scheduleCollector(){clearInterval(collectorTimer);if(control.dataset.managed==="1"&&!document.hidden){refreshCollector();collectorTimer=setInterval(refreshCollector,3000);}}
+ document.addEventListener('visibilitychange',scheduleCollector);
+ window.addEventListener('pagehide',()=>clearInterval(collectorTimer));
+ scheduleCollector();
  const sources=[...document.querySelectorAll('input[name="sources"]')];
  function sourceBlocks(){for(const input of sources){const block=document.getElementById("source-"+input.value);block.hidden=!input.checked;block.querySelectorAll("input:not([disabled]), select, textarea").forEach(el=>{el.disabled=!input.checked;el.dataset.sourceToggle="1";});if(input.checked)block.querySelectorAll("[data-source-toggle]").forEach(el=>el.disabled=false);}}
  sources.forEach(input=>input.addEventListener("change",sourceBlocks));sourceBlocks();

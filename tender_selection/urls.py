@@ -15,6 +15,7 @@ urlpatterns = [
     path("import/", views.import_by_number, name="import_by_number"),
     path("", views.tender_list, name="list"),
     path("settings/", views.filter_settings, name="settings"),
+    path("settings/collector/", views.collector_control, name="collector_control"),
     path("evaluation-settings/", views.evaluation_settings, name="evaluation_settings"),
     path("word-audit/", views.word_audit_page, name="word_audit"),
     path("word-audit/run/", views.word_audit_run, name="word_audit_run"),

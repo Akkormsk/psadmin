@@ -13,6 +13,7 @@ from .services import (
 )
 
 
+register_capability_exclusion("tender_selection.views.collector_control", "Host infrastructure lifecycle is an explicit administrator operation, not an agent business tool.")
 register_capability_exclusion("tender_selection.services.upload_tender_document_preview", "Binary browser upload is handled through saved documents and assistant attachments.")
 register_capability_exclusion("tender_selection.services.run_profile_triage", "Bulk paid profile triage remains an explicit administrator workflow.")
 register_capability_exclusion("tender_selection.services.pull_tenders_now", "External source synchronization is a background technical operation.")
