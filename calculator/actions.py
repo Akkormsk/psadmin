@@ -54,7 +54,7 @@ def _calculation_values(values):
 
 def calculate_estimate(values):
     calculator_type, product_quantity, work_hours, lines = _calculation_values(values)
-    settings = CalculatorSettings.objects.get_or_create(pk=1)[0]
+    settings = CalculatorSettings.objects.filter(pk=1).first() or CalculatorSettings(pk=1)
     summary = calculate_sheet_estimate(lines, product_quantity, work_hours, settings, calculator_type)
     return calculator_type, product_quantity, work_hours, lines, settings, summary
 

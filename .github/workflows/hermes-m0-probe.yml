@@ -1,0 +1,29 @@
+name: Hermes isolated M0 probe
+on:
+  push:
+    branches: [feature/hermes-implementation]
+    paths: [.github/workflows/hermes-m0-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psadmin-hermes-m0-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/feature/hermes-implementation'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate script
+        run: bash -n scripts/hermes_m0_probe.sh
+      - name: Probe official image on disposable GitHub runner (no VDS access)
+        env:
+          HERMES_PROBE_MEMORY_MIB: ${{ vars.HERMES_PROBE_MEMORY_MIB || '384' }}
+          HERMES_PROBE_RESERVE_MIB: ${{ vars.HERMES_PROBE_RESERVE_MIB || '256' }}
+          HERMES_PROBE_DISK_MIB: ${{ vars.HERMES_PROBE_DISK_MIB || '8192' }}
+          HERMES_PROBE_CPU_LIMIT: ${{ vars.HERMES_PROBE_CPU_LIMIT || '0.5' }}
+        run: timeout --signal=TERM --kill-after=30 480 bash scripts/hermes_m0_probe.sh

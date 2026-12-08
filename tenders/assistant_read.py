@@ -12,7 +12,7 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Avg, Count, Max, Min, Sum, Q
+from django.db.models import Avg, Count, F, Max, Min, Sum, Q
 from django.db.models.functions import TruncDay, TruncMonth, TruncQuarter, TruncWeek, TruncYear
 from django.utils import timezone
 
@@ -77,7 +77,7 @@ def _paths(model, fields, *, depth=0, prefix=""):
         path = f"{prefix}.{name}" if prefix else name
         result[path] = descriptor
         if descriptor["kind"] == "relation" and depth < MAX_RELATION_DEPTH:
-            result.update(_paths(descriptor["field"].related_model, _base_fields(descriptor["field"].related_model), depth=depth + 1, prefix=path))
+            result.update(_paths(descriptor["field"].related_model, _base_fields(descriptor["field"].related_model, include_annotations=False), depth=depth + 1, prefix=path))
     return result
 
 
@@ -257,7 +257,7 @@ def _safe_related_model(model):
     return _safe_model(model) or _identity_model(model)
 
 
-def _base_fields(model):
+def _base_fields(model, *, include_annotations=True):
     fields = {"id": {"lookup": model._meta.pk.attname, "field": model._meta.pk, "kind": "scalar"}}
     hidden = getattr(model, "assistant_read_hidden_fields", ())
     for field in model._meta.fields:
@@ -273,6 +273,12 @@ def _base_fields(model):
         if name not in fields and not _sensitive(name) and isinstance(field, SCALAR_TYPES) and callable(getattr(model, name, None)):
             fields[name] = {"lookup": name, "field": field, "kind": "computed",
                             "related": getattr(model, "assistant_read_computed_related", ())}
+    if include_annotations:
+        provider = getattr(model, "assistant_read_annotations", None)
+        for name, expression in (provider() if callable(provider) else {}).items():
+            field = expression.output_field
+            if name not in fields and not _sensitive(name) and isinstance(field, SCALAR_TYPES):
+                fields[name] = {"lookup": name, "field": field, "kind": "scalar", "annotation": expression}
     return fields
 
 
@@ -317,7 +323,7 @@ def _path(model, fields, name, *, allow_json=False):
         if not _safe_related_model(related):
             raise ReadPlanError("Переход к служебным данным запрещён")
         lookups.append(descriptor["field"].name)
-        current_fields = _base_fields(related)
+        current_fields = _base_fields(related, include_annotations=False)
     raise ReadPlanError("Запрошены недоступные поля")
 
 
@@ -342,7 +348,7 @@ def _catalog_field(name, descriptor, *, include_related=True):
     if descriptor["kind"] == "relation":
         result.update({"relation": field.related_model._meta.label, "traversal": "forward_to_one"})
         if include_related:
-            related_fields = _base_fields(field.related_model)
+            related_fields = _base_fields(field.related_model, include_annotations=False)
             result["fields"] = [
                 _catalog_field(item_name, item, include_related=False)
                 for item_name, item in sorted(related_fields.items())
@@ -405,6 +411,29 @@ def catalogue(*, compact=False):
             "entities": items,
         }
     return items
+
+
+def compact_read_fields(identifier, relation=None):
+    """Agent-facing field list derived from the same public ORM metadata.
+
+    Default to direct fields; expand only a requested safe forward relation.
+    Do not generate the old exhaustive per-path filter schema.
+    """
+    model, entity, fields = _entity(identifier)
+    prefix = ""
+    if relation:
+        descriptor = _path(model, fields, relation)
+        if descriptor["kind"] != "relation" or relation.count(".") >= MAX_RELATION_DEPTH:
+            raise ReadPlanError("Укажите разрешённую связь для просмотра её полей")
+        fields = _base_fields(descriptor["field"].related_model, include_annotations=False)
+        prefix = relation + "."
+    entries = []
+    for name, descriptor in sorted(fields.items()):
+        field = _catalog_field(prefix + name, descriptor, include_related=False)
+        entries.append({key: field[key] for key in
+                        ("name", "label", "type", "kind", "choices", "help_text", "relation")
+                        if key in field})
+    return {"entity": entity, "fields": entries, "views": _business_views(model)}
 
 
 def describe_entity(identifier):
@@ -667,6 +696,8 @@ def _fill_empty_periods(records, groups, aggregate_specs, filters):
     existing = {_period_start(_as_date(row.get(group["name"])), group["period"]): row for row in records if _as_date(row.get(group["name"]))}
     result, current = [], start
     while current <= end:
+        if len(result) >= MAX_ROWS:
+            raise ReadPlanError("Слишком много периодов; сузьте диапазон или выберите более крупный период")
         row = existing.get(current)
         if row is None:
             row = {
@@ -674,6 +705,8 @@ def _fill_empty_periods(records, groups, aggregate_specs, filters):
                 **{key: 0 if operation in {"count", "sum"} else None for key, operation, _descriptor in aggregate_specs},
             }
         result.append(row)
+        if current == end:
+            break
         current = _next_period(current, group["period"])
     return result
 
@@ -801,6 +834,9 @@ def execute(user, plan):
     selected_names = validated["selected_names"]
     selected = validated["selected"]
     qs = _business_queryset(model, validated["view"], user)
+    declared_annotations = {name: item["annotation"] for name, item in fields.items() if "annotation" in item}
+    if declared_annotations:
+        qs = qs.annotate(**declared_annotations)
     if validated["search"] not in (None, ""):
         condition = Q()
         for name in validated["searchable"]:
@@ -824,7 +860,9 @@ def execute(user, plan):
             for group in groups if (expression := _group_expression(group)) is not None
         }
         group_lookups = [item["lookup"] for item in groups]
-        rows = list(qs.annotate(**group_annotations).values(*group_lookups).annotate(**annotations).order_by(*group_lookups)[:MAX_ROWS])
+        rows = list(qs.annotate(**group_annotations).values(*group_lookups).annotate(**annotations).order_by(*group_lookups)[:MAX_ROWS + 1])
+        if len(rows) > MAX_ROWS:
+            raise ReadPlanError("Слишком много групп; сузьте выборку или укрупните группировку")
         records = [
             {
                 **{item["name"]: _output_value(row.get(item["lookup"]), item["descriptor"]) for item in groups},
@@ -843,7 +881,8 @@ def execute(user, plan):
     limit = validated["limit"]
     value_lookups = [item["lookup"] for item in selected if item["kind"] != "computed"]
     order_lookups = [
-        ("-" if descending else "") + descriptor["lookup"]
+        (F(descriptor["lookup"]).desc(nulls_last=True) if descending else F(descriptor["lookup"]).asc(nulls_last=True))
+        if "annotation" in descriptor else ("-" if descending else "") + descriptor["lookup"]
         for descriptor, descending in validated["order_descriptors"]
     ]
     rows = list(qs.order_by(*order_lookups).values(*value_lookups)[:limit])

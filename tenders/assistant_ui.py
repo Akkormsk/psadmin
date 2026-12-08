@@ -17,6 +17,8 @@ from .assistant_agent import continue_after_cancellation, continue_after_confirm
 from .assistant_tools import AssistantToolError, execute_tool
 from .assistant_conversations import add_assistant_message, clear_conversations, conversation_for_user, create_conversation, message_attachments, respond, serialize_conversation, serialize_debug_journal, serialize_messages, upload_attachment
 from .services import TenderAIError
+from .hermes_chat import dialogue_usage
+from .hermes_transport import HermesError
 
 
 def admin_required(view):
@@ -47,7 +49,10 @@ def conversations(request):
 def conversations_clear(request):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
-    return JsonResponse({"deleted": clear_conversations(request.user)})
+    try:
+        return JsonResponse({"deleted": clear_conversations(request.user)})
+    except ValueError as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
 
 
 @admin_required
@@ -67,7 +72,9 @@ def conversation_detail(request, conversation_id):
     conversation = conversation_for_user(request.user, conversation_id)
     if not conversation:
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
-    return JsonResponse({"conversation": serialize_conversation(conversation), "messages": serialize_messages(conversation)})
+    messages = serialize_messages(conversation)
+    return JsonResponse({"conversation": serialize_conversation(conversation), "messages": messages,
+                         "usage": dialogue_usage(messages)})
 
 
 @admin_required
@@ -114,9 +121,11 @@ def conversation_export(request, conversation_id):
     if conversation is None:
         response = JsonResponse({"detail": "Беседа не найдена"}, status=404)
     else:
+        messages = serialize_messages(conversation)
         response = JsonResponse({
             "exported_at": timezone.now().isoformat(), "conversation": serialize_conversation(conversation),
-            "messages": serialize_messages(conversation), "debug_journal": serialize_debug_journal(conversation),
+            "messages": messages, "usage": dialogue_usage(messages),
+            "debug_journal": serialize_debug_journal(conversation),
         }, json_dumps_params={"ensure_ascii": False})
     response["Cache-Control"] = "no-store"
     response["Referrer-Policy"] = "no-referrer"
@@ -146,10 +155,12 @@ def conversation_message(request, conversation_id):
     context = payload.get("context", {}) if isinstance(payload, dict) else {}
     try:
         messages = respond(conversation, request.user, message, context, attachments)
+    except HermesError as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
     except TenderAIError as exc:
         add_assistant_message(conversation, str(exc))
         return JsonResponse({"messages": serialize_messages(conversation)})
-    return JsonResponse({"messages": messages})
+    return JsonResponse({"messages": messages, "usage": dialogue_usage(messages)})
 
 
 @admin_required
@@ -178,6 +189,20 @@ def conversation_action_confirm(request, conversation_id, event_id):
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
+        if conversation.engine_key == "hermes" and conversation.context.get("hermes_turn", {}).get("state") in {"running", "unknown"}:
+            return JsonResponse({"detail": "Дождитесь завершения или сверки запуска Hermes"}, status=409)
+        if data.get("origin") == "external_mcp_action":
+            from .assistant_action_requests import confirm_action
+            try:
+                receipt, replayed = confirm_action(request.user, conversation.pk, event_id,
+                                                    accept=request.POST.get("accept") == "yes")
+            except AssistantToolError as exc:
+                return JsonResponse({"detail": str(exc)}, status=409)
+            messages = serialize_messages(conversation)
+            return JsonResponse({"messages": messages, "usage": dialogue_usage(messages),
+                                 "receipt": receipt, "replayed": replayed})
+        if conversation.engine_key == "hermes":
+            return JsonResponse({"detail": "Недействительное подтверждение Hermes"}, status=409)
         used = list(conversation.context.get("confirmed_action_events", []))
         run = conversation.context.get("agent_run", {})
         waiting = run.get("waiting_confirmation", {})

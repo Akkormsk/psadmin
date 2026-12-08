@@ -193,7 +193,7 @@ def select_route_catalog_product(user, payload):
     return hypothesis
 
 
-def draft_production_counterparty(user, text="", url="", upload=None):
+def draft_production_counterparty(user, text="", url="", upload=None, *, prepared=None):
     """Create the same reviewable counterparty draft as the production-base form."""
     _require_admin(user)
     from .services import TenderAIError, extract_calculation_source, parse_counterparty_draft
@@ -207,7 +207,20 @@ def draft_production_counterparty(user, text="", url="", upload=None):
     try:
         source = extract_calculation_source(source_text=text, source_url=url, upload=upload)
         active_stages = list(ProcessDefinition.objects.filter(is_active=True).values("id", "name"))
-        draft = parse_counterparty_draft(source["content"], [stage["name"] for stage in active_stages])
+        if prepared is None:
+            # Transitional manual Web form, not exposed as an MCP interpretation tool.
+            draft = parse_counterparty_draft(source["content"], [stage["name"] for stage in active_stages])
+        else:
+            name, notes = prepared.get("name"), prepared.get("notes") or ""
+            stage_ids = prepared.get("stage_ids") or []
+            stages = {stage["id"]: stage["name"] for stage in active_stages}
+            if (not isinstance(name, str) or not name.strip() or len(name) > 200
+                    or not isinstance(notes, str) or len(notes) > 2000
+                    or not isinstance(stage_ids, list) or any(type(pk) is not int or pk not in stages for pk in stage_ids)
+                    or len(stage_ids) != len(set(stage_ids))):
+                raise ValueError("Некорректный подготовленный черновик контрагента")
+            draft = {"name": name.strip(), "notes": notes.strip(),
+                     "suggested_stage_names": [stages[pk] for pk in stage_ids]}
     except TenderAIError as exc:
         raise ValueError(str(exc)) from exc
     raw_file = raw_file_name = raw_file_content_type = None
@@ -536,9 +549,11 @@ def confirm_counterparty_with_stages(user, payload):
     }
 
 @transaction.atomic
-def draft_production_feedback(user, text):
-    """Prepare one reviewable proposal batch; no global changes are applied."""
-    from .services import parse_production_feedback
+@transaction.atomic
+def draft_production_feedback(user, text, *, items=None):
+    """Save a reviewable proposal batch; only the transitional Web form parses free text."""
+    _require_admin(user)
+    from .services import FEEDBACK_PROPOSAL_TYPES, parse_production_feedback
     from .proposals import payload_from_feedback_item
 
     text = str(text).strip()
@@ -546,13 +561,45 @@ def draft_production_feedback(user, text):
         raise ValueError("Напишите, что изменить")
     stages = list(ProcessDefinition.objects.filter(is_active=True).values("id", "name"))
     counterparties = list(Counterparty.objects.filter(is_active=True).values("id", "name"))
-    items = parse_production_feedback(text, stages, counterparties)
+    prepared = items is not None
+    if not prepared:
+        items = parse_production_feedback(text, stages, counterparties)
+    elif not isinstance(items, list) or not 1 <= len(items) <= 30:
+        raise ValueError("Нужен список из 1–30 подготовленных предложений")
+    stage_ids = {stage["id"] for stage in stages}
+    counterparty_ids = {counterparty["id"] for counterparty in counterparties}
     batch_id = None
     proposals = []
     for item in items:
+        if (not isinstance(item, dict) or item.get("type") not in FEEDBACK_PROPOSAL_TYPES
+                or not isinstance(item.get("summary"), str) or not item["summary"].strip()
+                or not isinstance(item.get("raw"), dict)):
+            raise ValueError("Некорректное подготовленное предложение")
+        kind, raw = item["type"], item["raw"]
+        payload = payload_from_feedback_item(kind, raw)
+        if prepared:
+            # Existing entities must be referenced by stable IDs, never guessed names.
+            if kind in {Proposal.TYPE_UPDATE_STAGE, Proposal.TYPE_LINK_STAGE_COUNTERPARTY}:
+                pk = raw.get("stage_id")
+                if type(pk) is not int or pk not in stage_ids:
+                    raise ValueError("Укажите ID действующего этапа")
+                payload.pop("stage_name", None)
+                payload["stage_id"] = pk
+            if kind in {Proposal.TYPE_UPDATE_COUNTERPARTY, Proposal.TYPE_LINK_STAGE_COUNTERPARTY}:
+                pk = raw.get("counterparty_id")
+                if type(pk) is not int or pk not in counterparty_ids:
+                    raise ValueError("Укажите ID действующего контрагента")
+                payload.pop("counterparty_name", None)
+                payload["counterparty_id"] = pk
+            if kind in {Proposal.TYPE_CREATE_STAGE, Proposal.TYPE_CREATE_COUNTERPARTY} and not payload.get("name"):
+                raise ValueError("Укажите название новой сущности")
+            if kind == Proposal.TYPE_CREATE_LESSON and not payload.get("admin_text"):
+                raise ValueError("Укажите текст нового правила")
+            if kind in {Proposal.TYPE_UPDATE_STAGE, Proposal.TYPE_UPDATE_COUNTERPARTY} and not payload.get("fields"):
+                raise ValueError("Укажите допустимые изменяемые поля")
         proposal = Proposal.objects.create(
-            type=item["type"], payload=payload_from_feedback_item(item["type"], item["raw"]),
-            summary=item["summary"], source_text=text, created_by=user,
+            type=kind, payload=payload,
+            summary=item["summary"].strip()[:300], source_text=text, created_by=user,
             **({"batch_id": batch_id} if batch_id else {}),
         )
         batch_id = batch_id or proposal.batch_id

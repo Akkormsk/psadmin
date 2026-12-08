@@ -1,0 +1,80 @@
+name: MCP isolated VDS HTTPS probe
+on:
+  push:
+    branches: [feature/hermes-implementation]
+    paths: [.github/workflows/mcp-vds-https-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psadmin-test-vds-deploy
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/feature/hermes-implementation'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+      SSH_USER: deploy
+      DB_ENGINE: sqlite
+      DJANGO_SECRET_KEY: ci-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate and prepare candidate on runner
+        run: |
+          set -euo pipefail
+          bash -n scripts/mcp_vds_https_probe.sh
+          umask 077
+          mkdir -p probe/src probe/deps
+          git archive HEAD | tar -x -C probe/src
+          rm -f probe/src/.env probe/src/db.sqlite3
+          git rev-parse HEAD > probe/source-sha
+          python -m pip install --no-cache-dir --target probe/deps -r requirements-mcp.txt
+          python -m pip install --no-cache-dir -r requirements.txt
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+            -addext subjectAltName=IP:127.0.0.1 -addext basicConstraints=critical,CA:TRUE \
+            -keyout probe/key.pem -out probe/cert.pem 2>/dev/null
+          MCP_TEST_TLS_CERT="$PWD/probe/cert.pem" MCP_TEST_TLS_KEY="$PWD/probe/key.pem" \
+            PYTHONPATH="$PWD/probe/deps" python manage.py test tenders.test_assistant_mcp_http --noinput -v 2
+          tar -czf probe.tar.gz -C probe .
+      - name: Configure strict SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+      - name: Inspect public TEST and PROD before probe
+        run: |
+          set -euo pipefail
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url"
+          done
+      - name: Read host resources and upload isolated bundle
+        run: |
+          set -euo pipefail
+          opts=(-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null)
+          ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" 'free -h; df -h /home/deploy; awk '"'"'/^MemAvailable:/{if($2<655360)exit 1}'"'"' /proc/meminfo'
+          scp "${opts[@]}" probe.tar.gz "$SSH_USER@$SSH_HOST:/home/deploy/psadmin-mcp-probe-${GITHUB_RUN_ID}.tar.gz"
+      - name: Run bounded HTTPS test in disposable container
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "$SSH_USER@$SSH_HOST" "timeout --signal=TERM --kill-after=20 240 bash -s -- '$GITHUB_RUN_ID' '$GITHUB_SHA'" < scripts/mcp_vds_https_probe.sh
+      - name: Check both sites after probe
+        if: always()
+        run: |
+          set -euo pipefail
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            curl -fsS --max-time 15 -o /dev/null -w "%{http_code}\n" "$url"
+          done

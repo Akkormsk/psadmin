@@ -1,0 +1,106 @@
+name: MCP READ contract
+on:
+  push:
+    branches: [feature/hermes-implementation]
+    paths:
+      - 'tenders/assistant_mcp.py'
+      - 'templates/base.html'
+      - 'calculator/actions.py'
+      - 'calculator/assistant_capabilities.py'
+      - 'tenders/assistant_conversations.py'
+      - 'tenders/test_assistant_mcp.py'
+      - 'tenders/test_assistant_mcp_business.py'
+      - 'tenders/test_assistant_confirmations.py'
+      - 'tenders/test_assistant_read_sources.py'
+      - 'orders/assistant_capabilities.py'
+      - 'tenders/management/commands/audit_assistant_capabilities.py'
+      - 'tenders/assistant_action_requests.py'
+      - 'tenders/assistant_tools.py'
+      - 'tenders/model_call_policy.py'
+      - 'tenders/services.py'
+      - 'tender_selection/ai_gateway.py'
+      - 'tender_selection/services.py'
+      - 'tenders/views.py'
+      - 'tenders/assistant_capabilities.py'
+      - 'tenders/provider_knowledge.py'
+      - 'tenders/production_actions.py'
+      - 'tender_selection/assistant_capabilities.py'
+      - 'tenders/test_assistant_tools.py'
+      - 'tenders/assistant_read.py'
+      - 'tenders/assistant_ui.py'
+      - 'tender_selection/models.py'
+      - 'tenders/assistant_mcp_http.py'
+      - 'tenders/test_assistant_mcp_http.py'
+      - 'requirements-mcp.txt'
+      - 'mysite/mcp_test_proxy.py'
+      - 'mysite/mcp_pilot_settings.py'
+      - 'tenders/management/commands/run_mcp_pilot.py'
+      - 'scripts/test_mcp_public_pilot.py'
+      - 'deploy/vds/compose.test.yml'
+      - 'tender_selection/test_eis_intake_rules.py'
+      - '.github/workflows/mcp-read-contract.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: sqlite
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: MCP SDK, shared READ and real loopback HTTP tests
+        run: python manage.py test tenders.test_assistant_mcp tenders.test_assistant_mcp_http tenders.test_assistant_external tenders.test_assistant_mcp_business tenders.test_assistant_confirmations tenders.test_assistant_read_sources --noinput -v 2
+      - name: Structured business operations must not call a second model
+        run: python manage.py test tenders.test_assistant_tools.AssistantToolRegistryTests.test_counterparty_creation_reuses_the_provider_form_workflow tenders.test_assistant_tools.AssistantToolRegistryTests.test_production_counterparty_draft_uses_the_shared_executor tenders.test_assistant_tools.AssistantToolRegistryTests.test_feedback_draft_is_reviewable_before_global_mutation --noinput -v 2
+      - name: Verify monitor regressions under TEST manual environment
+        env:
+          PSADMIN_MANUAL_SYNC_UI: '1'
+          TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+        run: python manage.py test tender_selection.test_eis_intake_rules.LiveMonitorStatusTests tender_selection.test_eis_intake_rules.UniversalMonitorTests --noinput -v 2
+      - name: Exercise isolated fixture and actual TEST proxy over Unix socket
+        run: |
+          sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /mcp-socket
+          PYTHONPATH="$PWD" python scripts/test_mcp_public_pilot.py
+  postgres:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin
+          POSTGRES_USER: psadmin
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U psadmin -d psadmin"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin
+      DB_USER: psadmin
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: Verify the shared registry, real SQL ranking and confirmation on PostgreSQL
+        run: python manage.py test tenders.test_assistant_mcp_business tenders.test_assistant_confirmations tenders.test_assistant_read_sources --noinput -v 2

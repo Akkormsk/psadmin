@@ -550,6 +550,7 @@ class SourceSelectionTests(TestCase):
 
 
 class UniversalMonitorTests(TestCase):
+    @patch.dict('os.environ', {'PSADMIN_MANUAL_SYNC_UI': '0'})
     def test_source_cards_and_filter_are_local_only(self):
         from django.core.cache import cache
         from django.test import RequestFactory
@@ -809,6 +810,7 @@ class AdaptiveQuotaDatabaseTests(TransactionTestCase):
 
 
 class LiveMonitorStatusTests(TestCase):
+    @patch.dict('os.environ', {'PSADMIN_MANUAL_SYNC_UI': '0'})
     def test_latest_failure_and_conditional_update(self):
         from django.core.cache import cache
         from django.test import RequestFactory

@@ -317,6 +317,7 @@ def create_counterparty(user, payload):
     try:
         return create_counterparty_with_knowledge(
             user, name=payload["name"], stage_ids=payload["stage_ids"], source_text=payload.get("source_text", ""),
+            knowledge_summary=payload.get("knowledge_summary"), ambiguities=payload.get("ambiguities"),
         )
     except ValueError as exc:
         raise AssistantToolError(str(exc)) from exc
@@ -399,8 +400,8 @@ register_tool(AssistantTool(
 ))
 
 register_tool(AssistantTool(
-    "provider.create", "Создать контрагента и подготовить знания", "Использует существующую форму контрагента: создаёт карточку, привязывает этапы и готовит неподтверждённый черновик знаний для проверки.",
-    {'name': 'string', 'stage_ids': {'type': 'integer[]', 'required': True, 'reference': {'model': 'tenders.ProcessDefinition', 'label': 'name'}}, 'source_text': {'type': 'string', 'required': False, 'label': 'Исходные сведения'}}, False, True, True,
+    "provider.create", "Создать контрагента и подготовить знания", "Создаёт карточку и неподтверждённый черновик из исходных сведений и готовой сводки агента. Не запускает ИИ для повторного разбора текста.",
+    {'name': 'string', 'stage_ids': {'type': 'integer[]', 'required': True, 'reference': {'model': 'tenders.ProcessDefinition', 'label': 'name'}}, 'source_text': {'type': 'string', 'required': False, 'label': 'Исходные сведения'}, 'knowledge_summary': {'type': 'string', 'required': False, 'maxLength': 4000, 'label': 'Сводка знаний'}, 'ambiguities': {'type': 'string[]', 'required': False, 'maxItems': 30, 'label': 'Неизвестные условия'}}, False, True, True,
     create_counterparty, ui={"model": "tenders.Counterparty"}, source="tenders.provider_knowledge.create_counterparty_with_knowledge",
 ))
 
@@ -482,15 +483,21 @@ register_tool(AssistantTool(
 def prepare_production_changes(user, payload):
     from .services import TenderAIError
     try:
-        return draft_production_feedback(user, payload["text"])
+        return draft_production_feedback(user, payload["text"], items=payload["items"])
     except (ValueError, TenderAIError) as exc:
         raise AssistantToolError(str(exc)) from exc
 
 
 register_tool(AssistantTool(
     "production.feedback_draft", "Подготовить правки базы производства по описанию",
-    "Разбирает свободное описание исправлений на независимые предложения для проверки. Записывает только ожидающие подтверждения предложения, не изменяет глобальные правила.",
-    {'text': {'type': 'string', 'required': True, 'label': 'Исправления производственной базы'}}, False, True, True, prepare_production_changes,
+    "Сохраняет подготовленные агентом предложения, не меняя глобальные правила. Для существующих этапов и контрагентов укажи stage_id/counterparty_id из READ. Не вызывает ИИ.",
+    {'text': {'type': 'string', 'required': True, 'label': 'Исходное указание'},
+     'items': {'type': 'array', 'required': True, 'minItems': 1, 'maxItems': 30, 'item': {
+         'type': 'object', 'properties': {
+             'type': ['create_stage', 'update_stage', 'create_counterparty', 'update_counterparty', 'link_stage_counterparty', 'create_lesson'],
+             'summary': 'string',
+             'raw': {'type': 'object', 'additional_properties': True, 'description': 'create_stage: name, description; create_counterparty: name, notes; update: stage_id/counterparty_id, fields; link: stage_id, counterparty_id, priority; lesson: admin_text.'}
+         }}, 'label': 'Готовые предложения'}}, False, True, True, prepare_production_changes,
     source="tenders.production_actions.draft_production_feedback",
 ))
 
@@ -531,9 +538,14 @@ register_tool(AssistantTool(
 ))
 register_tool(AssistantTool(
     "provider.production_draft", "Подготовить карточку производственного контрагента",
-    "Разбирает текст или ссылку на данные контрагента в проверяемый черновик; карточка контрагента создаётся отдельным подтверждаемым действием.",
-    {'text': {'type': 'string', 'required': False, 'label': 'Сведения о контрагенте'}, 'url': {'type': 'string', 'required': False, 'label': 'Источник сведений'}}, False, True, True,
-    lambda user, payload: draft_production_counterparty(user, payload.get("text", ""), payload.get("url", "")),
+    "Сохраняет готовый черновик контрагента с исходным текстом или проверяемой ссылкой. Агент сам извлекает название, сведения и выбирает существующие этапы по ID. Не запускает второй ИИ.",
+    {'name': {'type': 'string', 'required': True, 'maxLength': 200, 'label': 'Название'},
+     'notes': {'type': 'string', 'required': False, 'maxLength': 2000, 'label': 'Сводка условий'},
+     'stage_ids': {'type': 'integer[]', 'required': False, 'reference': {'model': 'tenders.ProcessDefinition', 'label': 'name'}, 'label': 'Предлагаемые этапы'},
+     'text': {'type': 'string', 'required': False, 'label': 'Исходные сведения'},
+     'url': {'type': 'string', 'required': False, 'label': 'Источник сведений'}}, False, True, True,
+    lambda user, payload: draft_production_counterparty(user, payload.get("text") or "", payload.get("url") or "",
+        prepared={"name": payload["name"], "notes": payload.get("notes"), "stage_ids": payload.get("stage_ids")}),
     source="tenders.production_actions.draft_production_counterparty",
 ))
 register_tool(AssistantTool(
@@ -542,6 +554,7 @@ register_tool(AssistantTool(
     {'session_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tenders.ProductionTrainingSession', 'label': ['position_name']}, 'label': 'Расчёт производственного маршрута'}, 'line': {'type': 'object', 'required': True, 'label': 'Позиция расчёта'}, 'sources': {'type': 'array', 'required': False, 'label': 'Источники расчёта'}, 'source_text': {'type': 'string', 'required': False, 'label': 'Текст источника'}, 'source_url': {'type': 'string', 'required': False, 'label': 'Ссылка на источник'}, 'feedback': {'type': 'string', 'required': False, 'label': 'Уточнения к источнику'}}, False, True, True,
     lambda user, payload: add_route_calculation_sources(user, payload),
     source="tenders.production_actions.add_route_calculation_sources",
+    model_effect="Может выполнить специализированный пересчёт и подбор товаров с расходом ИИ.",
 ))
 def start_production_route(user, payload):
     from .views import _ASSISTANT_STALE_AFTER, _record_stage, _submit_assistant_job
@@ -556,6 +569,7 @@ register_tool(AssistantTool(
     "Запускает существующее фоновое построение маршрута для позиции; возвращает идентификатор сессии для продолжения диалога.",
     {'line': {'type': 'object', 'required': True, 'label': 'Позиция расчёта'}, 'start_catalog': {'type': 'boolean', 'required': False, 'label': 'Начать поиск в каталоге'}}, False, True, True,
     start_production_route, source="tenders.production_actions.start_route_build",
+    model_effect="Запускает специализированное фоновое построение маршрута с отдельным бюджетом ИИ.",
 ))
 
 def revise_production_route(user, payload):
@@ -572,6 +586,7 @@ register_tool(AssistantTool(
     {'session_id': {'type': 'integer', 'required': True, 'reference': {'model': 'tenders.ProductionTrainingSession', 'label': ['position_name']}, 'label': 'Расчёт производственного маршрута'}, 'line': {'type': 'object', 'required': True, 'label': 'Позиция расчёта'}, 'feedback': {'type': 'string', 'required': False, 'label': 'Уточнение маршрута'}, 'question_answers': {'type': 'object', 'required': False, 'label': 'Ответы на вопросы'}, 'accepted_requirement_proposals': {'type': 'array', 'required': False, 'label': 'Подтверждённые требования'}, 'instructions': {'type': 'array', 'required': False, 'label': 'Указания для пересчёта'}, 'clear_ranking': {'type': 'boolean', 'required': False, 'label': 'Сбросить подбор исполнителей'}, 'refresh': {'type': 'boolean', 'required': False, 'label': 'Пересчитать заново'}, 'scope': {'type': 'string', 'required': False, 'label': 'Область пересчёта', 'choices': (('route', 'Маршрут'), ('requirements', 'Требования'))}, 'step_id': {'type': 'string', 'required': False, 'label': 'Шаг маршрута'}, 'learn_for_similar': {'type': 'boolean', 'required': False, 'label': 'Учитывать для похожих позиций'}},
     False, True, True, revise_production_route,
     source="tenders.production_actions.revise_route_build",
+    model_effect="Может запустить специализированный фоновый пересчёт с отдельным бюджетом ИИ.",
 ))
 register_tool(AssistantTool(
     "production.training_example_save", "Сохранить ручной пример производственного маршрута",
@@ -579,4 +594,5 @@ register_tool(AssistantTool(
     {'production_type': {'type': 'string', 'required': True, 'label': 'Код типа производства'}, 'line': {'type': 'object', 'required': True, 'label': 'Позиция расчёта'}, 'features': {'type': 'array', 'required': False, 'label': 'Существенные признаки'}, 'routes': {'type': 'array', 'required': True, 'label': 'Производственные маршруты'}, 'note': {'type': 'string', 'required': False, 'label': 'Комментарий'}},
     False, True, True, lambda user, payload: save_manual_training_example(user, payload),
     source="tenders.production_actions.save_manual_training_example",
+    model_effect="Может обновить векторный индекс производственного примера, если эмбеддинги включены.",
 ))

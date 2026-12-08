@@ -93,7 +93,8 @@ class AssistantConfirmationSafetyTests(TestCase):
         with self.assertRaises(AssistantToolError):
             validate_tool_call("tender.send_to_calculation", other, {"tender_id": self.tender.pk})
         self.client.force_login(other)
-        self.assertEqual(self.client.post(self.url(card), {"accept": "yes"}).status_code, 404)
+        # The administrator-only gate rejects managers before conversation lookup.
+        self.assertEqual(self.client.post(self.url(card), {"accept": "yes"}).status_code, 403)
         self.client.force_login(self.user)
         self.gateway.side_effect = AssertionError("Cancellation must not call the model")
         self.assertEqual(self.client.post(self.url(card), {"accept": "no"}).status_code, 200)

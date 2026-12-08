@@ -1,0 +1,2 @@
+# Optional MCP sidecar/CI only; not installed in the current web image.
+mcp==2.2.0

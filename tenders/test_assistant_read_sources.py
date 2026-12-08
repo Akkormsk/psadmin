@@ -21,6 +21,7 @@ class AssistantReadSourceTests(TestCase):
             match = i < 5 or i % 4 == 0
             CashTransaction.objects.create(operation_date=date(2026, 10, 27), account='cash' if match else 'card',
                 direction='expense' if match else 'income', amount=str(i + 1), reason=f'SYNTHETIC-{i}', created_by=self.user)
+        self.first_four_max_id = CashTransaction.objects.filter(created_by=self.user).order_by('id').values_list('id', flat=True)[3]
         self.base = {'fields': ['id', 'account', 'direction', 'amount'], 'order_by': ['-id'], 'limit': 20}
         self.filters = [{'field': 'account', 'op': 'eq', 'value': 'cash'}, {'field': 'direction', 'op': 'eq', 'value': 'expense'}]
 
@@ -86,12 +87,12 @@ class AssistantReadSourceTests(TestCase):
         from .assistant_agent import _scoped_read_plan
         from .assistant_read import execute, reuse_result
 
-        first = self.first([{'field': 'id', 'op': 'lte', 'value': 4}])
+        first = self.first([{'field': 'id', 'op': 'lte', 'value': self.first_four_max_id}])
         state = {'memory': self.conversation.context['agent_memory'], 'active_plan_step_id': 'read'}
         value = json.loads(self.plan(first['source_id'])['tool_calls'][0]['function']['arguments'])['plan']
         state['plan'] = _normalise_plan(value, self.user, state=state)
         query = _scoped_read_plan(state, {**self.base, 'entity': 'cash.CashTransaction',
-            'filters': [*self.filters, {'field': 'id', 'op': 'lte', 'value': 4}]})
+            'filters': [*self.filters, {'field': 'id', 'op': 'lte', 'value': self.first_four_max_id}]})
         cached = reuse_result(self.user, query, first)
         self.assertIsNotNone(cached)
         self.assertEqual(cached['source_scope'], 'cached complete result')
@@ -101,7 +102,7 @@ class AssistantReadSourceTests(TestCase):
 
     def test_explicit_older_selection_wins_over_latest_selection(self):
         first = self.first()
-        self.first([{'field': 'id', 'op': 'lte', 'value': 4}])
+        self.first([{'field': 'id', 'op': 'lte', 'value': self.first_four_max_id}])
         result = self.run_calls([self.plan(first['source_id']), function_call('read_cash_transactions', {'plan': {
             **self.base, 'filters': self.filters}}), function_call('assistant_finish', {'answer': 'Готово.'})], 'Вернись к первым двадцати, из них наличные расходы')
         read = next(s['result'] for s in result['data']['steps'] if s['tool_id'].startswith('read:'))
