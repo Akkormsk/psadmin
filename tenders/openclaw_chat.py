@@ -51,7 +51,7 @@ def owner_enabled(user):
 
 def request_completion(config, session_id, text):
     url, token, _owner = config
-    payload = {"model": "openclaw", "user": "psadmin-test:" + session_id,
+    payload = {"model": "openclaw/default", "user": "psadmin-test:" + session_id,
                "messages": [{"role": "user", "content": text}], "stream": False}
     request = Request(url, data=json.dumps(payload).encode("utf-8"),
                       headers={"Authorization": "Bearer " + token,
