@@ -237,9 +237,41 @@ class AddressedContextTests(SimpleTestCase):
                       {'id': 'b', 'version': 'v', 'doc_id': 2, 'location': 'строка 2', 'text': 'Цвет: синий'}]
             memory = SourceMemory(blocks, inventory, 'model')
             pending = [block for _, _, batch in memory.pending() for block in batch]
-            self.assertEqual(len(pending), 1)
-            self.assertEqual(len(pending[0]['occurrences']), 2)
-            self.assertEqual(memory.snapshot()['total'], 1)
+            self.assertEqual(len(pending), 2)
+            self.assertEqual(len({block['content_id'] for block in pending}), 1)
+            self.assertEqual(len({block['id'] for block in pending}), 2)
+            self.assertTrue(all(len(block['occurrences']) == 1 for block in pending))
+            self.assertEqual(memory.snapshot()['total'], 2)
+
+    def test_merged_rows_and_identical_images_have_separate_product_addresses(self):
+        # Two real document locations may carry the same image or requirement.
+        rows = [['Товар', 'Требования'], [{'text': 'Блокнот', 'rowspan': 2}, 'Формат А5'],
+                ['80 листов'], [{'text': 'Ежедневник', 'rowspan': 2}, 'Формат А5'], ['80 листов']]
+        docs = {1: {'url': 'spec', 'tables': [{'rows': rows}],
+                    'image_indexes': [1, 2], 'image_contexts': [
+                        {'table': 1, 'row': 3, 'cell_index': 0, 'nearby_cells': ['80 листов']},
+                        {'table': 1, 'row': 5, 'cell_index': 0, 'nearby_cells': ['80 листов']}]}}
+        memory = SourceMemory(document_blocks(docs, ['same-image', 'same-image']),
+                              [{'source_id': 1345, 'label': 'Блокнот'}, {'source_id': 1346, 'label': 'Ежедневник'}], 'model')
+        blocks = list(memory.blocks.values())
+        images = [block for block in blocks if block.get('image_index')]
+        self.assertEqual([block['owner_source_id'] for block in images], [1345, 1346])
+        self.assertEqual(images[0]['content_id'], images[1]['content_id'])
+        self.assertNotEqual(images[0]['id'], images[1]['id'])
+        for block, owner in zip(images, [1345, 1346]):
+            self.assertTrue(block['structure']['containing_cell_id'])
+            self.assertEqual(block['structure']['inherited_cells'][0]['text'], 'Блокнот' if owner == 1345 else 'Ежедневник')
+        for page, key, batch in memory.pending():
+            memory.save([{'id': b['id'], 'scope': 'global', 'source_ids': [], 'purposes': ['tz'],
+                          'facts': [{'quote': b['text'] or 'Синяя обложка'}]} for b in batch], batch, page, key)
+        memory.begin_assignment({'inventory': [1345, 1346]})
+        for owner, image in zip([1345, 1346], images):
+            key = memory.key(image['id'], memory.page_keys[0])
+            self.assertEqual(memory.records[key]['source_ids'], [owner])
+            visible = {b['fragment_id'] for b in memory.context({owner}, 'tz')}
+            self.assertIn(image['id'], visible)
+            self.assertNotIn(images[1 if owner == 1345 else 0]['id'], visible)
+        self.assertTrue(memory.binding_complete())
 
     def test_identical_table_values_with_different_headers_remain_distinct(self):
         blocks = [{'id': str(i), 'text': '10', 'table_context': {'table_start': [header]}}
@@ -317,13 +349,18 @@ class SourceRetrievalTests(TestCase):
                 task = json.loads(prompt.rsplit('\n', 1)[1])
                 calls.append((task, kwargs['shared_context']))
                 if 'blocks' in task:
-                    return {'items': [{'id': block['id'], 'scope': 'item', 'source_ids': [source.pk for source in current_sources],
+                    return {'items': [{'id': block['id'], 'scope': 'global', 'source_ids': [],
                         'purposes': ['structure', 'tz', 'national_regime'],
                         'facts': [{'quote': block['text']}]} for block in task['blocks']]}, {}
                 if 'requested_source_ids' in task:
                     block = next(iter(engine.source_memory.blocks.values()))
+                    self.assertIn('"fragment_id":"адрес из documents"', prompt)
+                    self.assertNotIn('"doc_id":integer', prompt)
+                    self.assertIn('Единая ссылка на документ', prompt)
+                    # Reproduce the real job 222 response format: doc_id + quote
+                    # without a fragment ID. The backend must resolve it itself.
                     return {'items': [{'source_id': pk, 'kind': 'finished', 'name': 'Изделие',
-                        'reason': 'Один готовый товар', 'evidence': [{'fragment_id': block['id'], 'quote': block['text']}],
+                        'reason': 'Один готовый товар', 'evidence': [{'doc_id': block['doc_id'], 'quote': block['text']}],
                         'goods': [{'name': 'Изделие', 'unit': 'шт', 'quantity_per_parent': 1}]} for pk in task['requested_source_ids']]}, {}
                 return {'items': [{'key': good['key'], 'characteristics': []} for good in task.get('goods', [])]}, {}
             with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True), patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=answer):
@@ -335,8 +372,10 @@ class SourceRetrievalTests(TestCase):
             repeat = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
             with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True), patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Paid repeat')):
                 _staged_document_analysis(repeat, GatewayDocumentEnricher(max_cost_rub=10))
+            self.assertEqual(repeat.diagnostics['document_analysis_reused'], job.pk)
+            self.assertEqual(repeat.diagnostics['source_reading']['records'], job.diagnostics['source_reading']['records'])
             self.assertEqual(repeat.diagnostics.get('tender_conditions'), job.diagnostics.get('tender_conditions'))
-            self.assertTrue(repeat.diagnostics['source_reading']['complete'])
+            self.assertTrue(repeat.diagnostics['source_reading']['binding_complete'])
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
     def test_contract_risk_is_published_before_structure_and_reused_without_model(self):
@@ -377,6 +416,128 @@ class SourceRetrievalTests(TestCase):
             refresh_risk_from_conditions(job, engine)
         self.assertTrue(job.diagnostics['stages']['risk']['reused'])
         self.assertEqual(job.diagnostics['stages']['risk']['cost_rub'], '0')
+
+    @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
+    def test_read_facts_survive_unbound_product_and_product_edit_without_reread(self):
+        from tender_selection.risk_assessment import refresh_risk_from_conditions
+        from tender_selection.services import _risk_input_fingerprint
+        from .document_evidence import risk_reading_context
+        from .tender_data import mark_tender_inputs_changed
+        from .models import TenderAnalysis
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw = {'source': {'attachmentsInfo': {'attachmentInfo': [
+            {'url': self.documents[0]['url'], 'fileName': 'Договор'}]}}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        clause = 'Срок исполнения договора — 5 календарных дней.'
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(html=f'<p>{clause}</p><p>Материал изделия — картон.</p>')
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        engine = self.engine()
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            rows = []
+            for block in task['blocks']:
+                row = {'id': block['id'], 'source_ids': [], 'facts': [{'quote': block['text']}]}
+                if '5 календарных дней' in block['text']:
+                    row.update(scope='global', purposes=['conditions'], risk_values={'execution_days': {'value': 5, 'quote': '5 календарных дней'}})
+                else:
+                    row.update(scope='unassigned', purposes=['tz'], reason='Не установлена конкретная позиция')
+                rows.append(row)
+            return {'items': rows}, {}
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.read_source_memory(job)
+        self.assertTrue(job.diagnostics['source_reading']['complete'])
+        self.assertEqual(job.diagnostics['source_reading']['assignments'], [])
+        context, complete = risk_reading_context(self.tender, job)
+        self.assertTrue(complete)
+        self.assertEqual(len(context['conditions']), 1)
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No repeated reading or risk call')):
+            refresh_risk_from_conditions(job, engine)
+        self.tender.refresh_from_db()
+        self.assertEqual(job.diagnostics['stages']['risk']['state'], 'complete')
+        self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
+        self.assertTrue(self.tender.risk_assessment['risk_basis']['execution_days'][0]['source_ref']['fragment_id'])
+        original = _risk_input_fingerprint(self.tender)
+        self.source.original_text = 'Уточнённое изделие'
+        self.source.save(update_fields=['original_text'])
+        mark_tender_inputs_changed(self.tender)
+        self.assertEqual(_risk_input_fingerprint(self.tender), original)
+        self.assertFalse(self.tender.risk_assessment.get('stale'))
+        self.assertTrue(TenderAnalysis.objects.filter(tender=self.tender, kind='risk', is_current=True).exists())
+        repeated = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No repeated reading or risk call')):
+            resumed = self.engine()
+            resumed.read_source_memory(repeated)
+            refresh_risk_from_conditions(repeated, resumed)
+        self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
+
+    @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
+    def test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs(self):
+        from tender_selection.risk_assessment import refresh_risk_from_conditions, condition_excerpts, _card_summary
+        from tender_selection.notification import parse_notification
+        from tender_selection.services import _save_risk_result, _risk_input_fingerprint
+        from .document_evidence import risk_reading_context
+        from .source_memory import signature
+        self.tender.law, self.tender.source = 'fz44', Tender.EIS
+        self.tender.notification_raw = {'source': {'attachmentsInfo': {'attachmentInfo': [
+            {'url': self.documents[0]['url'], 'fileName': 'Проект контракта'}]}}}
+        self.tender.save(update_fields=['law', 'source', 'notification_raw'])
+        DocumentPreview.objects.filter(url=self.documents[0]['url']).update(
+            html='<p>Срок исполнения договора — 5 календарных дней.</p><p>Поставка одной партией.</p>')
+        job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'refresh': {}})
+        engine = self.engine()
+        def answer(prompt, **kwargs):
+            task = json.loads(prompt.rsplit('\n', 1)[1])
+            rows = []
+            for block in task['blocks']:
+                values = ({'execution_days': {'value': 5, 'quote': '5 календарных дней'}}
+                          if '5 календарных' in block['text'] else
+                          {'delivery_mode': {'value': 'one_time', 'quote': 'Поставка одной партией'}})
+                rows.append({'id': block['id'], 'scope': 'global', 'source_ids': [], 'purposes': ['conditions'],
+                             'facts': [{'quote': block['text']}], 'risk_values': values})
+            return {'items': rows}, {}
+        with patch('tenders.services._ai_gateway_json', side_effect=answer):
+            engine.read_source_memory(job)
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Risk needs no model')):
+            refresh_risk_from_conditions(job, engine)
+        self.tender.refresh_from_db()
+        self.assertTrue(self.tender.risk_assessment['risk_facts']['documents_sufficient'])
+        # Reproduce a pre-fix stored completed job, with the old order-sensitive
+        # key. Both old and new jobs reference exactly the same stored evidence.
+        context, classified = risk_reading_context(self.tender, job)
+        self.assertTrue(classified)
+        excerpts = condition_excerpts(self.tender, job, context=context)
+        old_key = signature(['shared-risk-v4-independent-facts', excerpts,
+                             _card_summary(parse_notification(self.tender.notification_raw)), True, True])
+        previous = dict(self.tender.risk_assessment, conditions_key=old_key)
+        self.assertTrue(_save_risk_result(self.tender, previous, self.tender.risk_assessment_docs,
+                                        expected_inputs=_risk_input_fingerprint(self.tender)))
+        job.diagnostics['stages']['risk']['conditions_key'] = old_key
+        job.save(update_fields=['diagnostics'])
+        # Deliberately reverse the stored evidence on reuse. In PostgreSQL a
+        # JSONB reload is also free to reorder the dictionary keys.
+        job.refresh_from_db()
+        reading = job.diagnostics['source_reading']
+        self.assertGreaterEqual(len(reading['records']), 2)
+        repeated = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {
+            **reading, 'records': dict(reversed(list(reading['records'].items())))}})
+        with patch('tender_selection.risk_assessment.condition_excerpts',
+                   return_value=[{**row, 'id': str(index + 1)} for index, row in enumerate(reversed(excerpts))]), \
+                patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No paid repeat')):
+            refresh_risk_from_conditions(repeated, GatewayDocumentEnricher())
+        self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
+        self.assertEqual(repeated.diagnostics['stages']['risk']['state'], 'complete')
+        self.tender.refresh_from_db()
+        self.assertFalse(self.tender.risk_error)
+        self.assertEqual(self.tender.risk_assessment['risk_facts'], previous['risk_facts'])
+        self.assertEqual(self.tender.risk_assessment['risk_basis'], previous['risk_basis'])
+        # Same facts in either order have the same new key, without a second
+        # history-dependent migration.
+        third = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': reading})
+        with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No paid repeat')):
+            refresh_risk_from_conditions(third, GatewayDocumentEnricher())
+        self.assertTrue(third.diagnostics['stages']['risk']['reused'])
+        self.assertEqual(third.diagnostics['stages']['risk']['conditions_key'],
+                         repeated.diagnostics['stages']['risk']['conditions_key'])
 
     def test_item_fingerprint_survives_repartition_and_changes_with_its_source(self):
         engine = self.engine()
@@ -475,6 +636,29 @@ class ItemEvidenceBindingTests(SimpleTestCase):
         self.assertEqual(len(corrected.assignments), 1)
         self.assertEqual({block['id'] for block in corrected.pending_assignments()}, {blocks[1]['id'], blocks[2]['id']})
 
+    def test_corrected_address_is_canonical_and_removed_target_never_revives_original(self):
+        memory = self.memory()
+        block = next(iter(memory.blocks.values()))
+        key = memory.key(block['id'], memory.page_keys[0])
+        memory.records[key].update(scope='item', source_ids=[1], purposes=['tz'])
+        memory.begin_assignment({'inventory': [1, 2]})
+        facts = memory.records[key]['facts']
+        memory.assign([{'id': block['id'], 'scope': 'item', 'source_ids': [2], 'purposes': ['tz']}], [block])
+        self.assertEqual(memory.records[key]['source_ids'], [2])
+        self.assertEqual(memory.assignments[key]['source_ids'], [2])
+        self.assertEqual(memory.records[key]['facts'], facts)
+        self.assertEqual(list(memory.context({1}, 'tz')), [])
+        self.assertTrue(list(memory.context({2}, 'tz')))
+        originals = [{**row, **row['occurrences'][0]} for row in memory.blocks.values()]
+        corrected = SourceMemory(originals, [{'source_id': 1}, {'source_id': 3}], 'model')
+        corrected.restore(memory.snapshot())
+        corrected.begin_assignment({'inventory': [1, 3]})
+        current = corrected.records[corrected.key(block['id'], corrected.page_keys[0])]
+        self.assertEqual(current['source_ids'], [])
+        self.assertEqual(current['facts'], facts)
+        self.assertEqual(list(corrected.context({1}, 'tz')), [])
+        self.assertIn(block['id'], {row['id'] for row in corrected.pending_assignments()})
+
     def test_inventory_correction_does_not_reuse_changed_document(self):
         memory = self.memory()
         blocks = [{**block, 'version': 'changed'} for block in memory.blocks.values()]
@@ -555,7 +739,13 @@ class ItemEvidenceBindingTests(SimpleTestCase):
                 with self.assertRaises(ValueError):
                     memory.assign([good, {'id': blocks[1]['id'], **invalid}], blocks[:2])
                 self.assertEqual(list(memory.assignments.values()), [good])
-                self.assertEqual(memory.records, original)
+                # Good corrections replace the address, but never the extracted facts.
+                self.assertEqual({key: row['facts'] for key, row in memory.records.items()},
+                                 {key: row['facts'] for key, row in original.items()})
+                good_key = memory.key(blocks[0]['id'], memory.page_keys[0])
+                self.assertEqual(memory.records[good_key]['source_ids'], [1])
+                self.assertEqual({key: row for key, row in memory.records.items() if key != good_key},
+                                 {key: row for key, row in original.items() if key != good_key})
 
     def test_invalid_addresses_duplicates_and_missing_rows_do_not_discard_good_links(self):
         from .source_memory import resolve_assignment_rows
