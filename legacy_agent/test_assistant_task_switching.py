@@ -142,7 +142,7 @@ class AssistantTaskSwitchingDiagnostics(TestCase):
     def test_image_after_button_cancel_has_no_old_execution_steps(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from legacy_agent.conversations import upload_attachment
-        from tenders.test_assistant_attachments import document_bytes
+        from legacy_agent.test_assistant_attachments import document_bytes
         conversation, _old_id = self.cancel_task()
         image = upload_attachment(conversation, self.user, SimpleUploadedFile('image.png', document_bytes('png', '')))
         snapshots = []

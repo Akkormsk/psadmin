@@ -334,3 +334,37 @@ class MCPBusinessTests(TestCase):
             executor.assert_called_once()
             self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
             executor.assert_called_once()
+
+    def test_private_hermes_bridge_proposes_only_during_owner_turn(self):
+        from mysite.hermes_private_mcp import _grant
+        from tender_selection.models import Tender
+        tender = Tender.objects.create(purchase_number="MCP-PRIVATE-REFRESH", title="Test")
+        with patch.dict("os.environ", {"PSADMIN_AGENT_MODE": "hermes"}):
+            chat = create_conversation(self.actor)
+            self.assertEqual(chat.engine_key, "hermes")
+            private = _grant(self.actor.pk)
+            operations = [
+                ("action_tender_pull_incoming", {},
+                 "tender_selection.business_capabilities.pull_tenders_now", (self.actor,)),
+                ("action_tender_analyze", {"tender_id": tender.pk},
+                 "tender_selection.business_capabilities.refresh_document_analysis", (self.actor, tender.pk)),
+            ]
+            for name, args, target, expected_args in operations:
+                with self.subTest(name=name), patch(target, return_value={"started": True}) as executor:
+                    with self.assertRaisesMessage(AssistantToolError, "No active owner turn"):
+                        private.call_tool(name, args)
+                    chat.context["hermes_turn"] = {"state": "running", "started_at": timezone.now().isoformat()}
+                    chat.save(update_fields=["context"])
+                    proposal = private.call_tool(name, args)
+                    self.assertEqual(proposal["status"], "waiting_confirmation")
+                    executor.assert_not_called()
+                    url = reverse("assistant_conversation_action_confirm",
+                                  args=[chat.pk, proposal["request_id"]])
+                    self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 409)
+                    executor.assert_not_called()
+                    chat.context["hermes_turn"]["state"] = "completed"
+                    chat.save(update_fields=["context"])
+                    self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
+                    executor.assert_called_once_with(*expected_args)
+                    self.assertEqual(self.client.post(url, {"accept": "yes"}).status_code, 200)
+                    executor.assert_called_once()

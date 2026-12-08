@@ -14,7 +14,7 @@ from .services import (
 
 
 register_capability_exclusion("tender_selection.services.upload_tender_document_preview", "Binary browser upload is handled through saved documents and assistant attachments.")
-register_capability_exclusion("tender_selection.services.run_profile_triage", "Bulk paid profile triage remains an explicit administrator workflow.")
+register_capability_exclusion("tender_selection.services.run_profile_triage", "Legacy bulk profile triage is an explicit administrator workflow; under Calculation V2 its old background launcher is a no-op and intake owns the stage. Do not expose a misleading paid operation before its UI/service contract is repaired.")
 register_tool(AssistantTool(
     "tender.pull_incoming", "Обновить список входящих тендеров",
     "Запускает штатный сбор закупок той же кнопкой, что во Входящих. Не обещает новые записи или завершение, если сбор запущен в фоне; возвращает фактический статус и ошибку источника.",
