@@ -2441,8 +2441,7 @@ def _staged_document_analysis(job, enricher):
                 return result
             national = ask('national_regime', 'Проверяем требования 1875…',
                 '''Определи только подтверждённые требования заказчика по ПП1875 для каждого переданного товара. Не делай вывод по коду/названию или общему знанию закона. Если явного требования нет — unknown. Формат {"items":[{"key":"ключ товара","status":"ban|restriction|advantage|none|unknown","basis":[{"doc_id":integer,"quote":"точная цитата с требованием, 1875 и названием товара либо явным применением ко всем товарам","page_or_section":"раздел","scope":"item|all_items"}]}]}. Не переноси требование к набору автоматически на части. Для unknown basis пустой.''',
-                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked},
-                 'evidence_rule': 'Для каждого основания верни fragment_id подтверждённого источника, если источники имеют такие адреса.'},
+                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}},
                 verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
         else:
             stages['national_regime'] = {'state': 'complete', 'result': [], 'cost_rub': '0'}
@@ -2459,7 +2458,9 @@ def _staged_document_analysis(job, enricher):
 Для товара из набора (kind=kit) характеристики извещения относятся к набору целиком. Привязывай их к составляющей только если это явно следует из исходных данных: укажи notification_refs с номерами фактов и точным исходным значением. Не присваивай сомнительные характеристики составляющим.
 
 Формат: {"items":[{"key":"ключ товара","characteristics":[{"name":"характеристика","value":"предлагаемое подтверждённое значение","resolution":"new|merge|conflict","baseline_refs":[],"notification_refs":[],"document_value":"точное значение документа для уточнения или расхождения","reason":"объяснение уточнения или расхождения","quote":"точная цитата документа","scope":"product|completeness"}]}]}. Для сведения исключительно из извещения в составе набора укажи notification_refs, без ссылки на документ. Не изменяй состав товаров и не делай выводов по 1875."""
-    if hasattr(enricher, 'source_fragments'):
+    if hasattr(enricher, 'source_memory'):
+        instruction += "\nvalue и quote скопируй дословно из одного выбранного фрагмента; не объединяй значения разных фрагментов."
+    elif hasattr(enricher, 'source_fragments'):
         instruction += "\nДля каждого дополнения верни fragment_id из документа: у абзаца это поле fragment_id, у строки таблицы — соответствующий элемент row_fragment_ids, у изображения — из image_fragments. Не придумывай ID. value и quote скопируй дословно из одного выбранного фрагмента; для таблицы скопируй значение из той же строки. Не объединяй значения из разных фрагментов в одну запись. Номер документа не нужен."
     else:
         instruction += "\nДля каждого дополнения укажи doc_id, точную цитату quote и раздел section."

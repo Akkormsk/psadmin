@@ -354,8 +354,13 @@ class SourceRetrievalTests(TestCase):
                         'facts': [{'quote': block['text']}]} for block in task['blocks']]}, {}
                 if 'requested_source_ids' in task:
                     block = next(iter(engine.source_memory.blocks.values()))
+                    self.assertIn('"fragment_id":"адрес из documents"', prompt)
+                    self.assertNotIn('"doc_id":integer', prompt)
+                    self.assertIn('Единая ссылка на документ', prompt)
+                    # Reproduce the real job 222 response format: doc_id + quote
+                    # without a fragment ID. The backend must resolve it itself.
                     return {'items': [{'source_id': pk, 'kind': 'finished', 'name': 'Изделие',
-                        'reason': 'Один готовый товар', 'evidence': [{'fragment_id': block['id'], 'quote': block['text']}],
+                        'reason': 'Один готовый товар', 'evidence': [{'doc_id': block['doc_id'], 'quote': block['text']}],
                         'goods': [{'name': 'Изделие', 'unit': 'шт', 'quantity_per_parent': 1}]} for pk in task['requested_source_ids']]}, {}
                 return {'items': [{'key': good['key'], 'characteristics': []} for good in task.get('goods', [])]}, {}
             with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True), patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=answer):

@@ -585,7 +585,7 @@ class GatewayDocumentEnricher:
             selected = list(dict.fromkeys(good['source_id'] for good in task.get('goods', []))) or list(self.stage_sources)
         original_ids = task.get('_source_window', [])
         blocks = list(self.source_memory.context(set(selected), purpose))
-        blocks += [self.source_memory.blocks[key] for key in original_ids]
+        blocks += [{**self.source_memory.blocks[key], 'fragment_id': key} for key in original_ids]
         self.context_fragment_ids = [block.get('fragment_id') or block['id'] for block in blocks]
         catalog = [{'doc_id': key, 'name': value['name']} for key, value in self.source_memory.source_map.items()]
         manifest = []
@@ -923,6 +923,15 @@ class GatewayDocumentEnricher:
         return self.thinking, self.reasoning_effort
 
     def stage_request(self, stage, instruction, task):
+        if hasattr(self, 'source_memory') and stage.split(':', 1)[0] in {'structure', 'tz', 'national_regime'}:
+            instruction = instruction.replace('"doc_id":integer', '"fragment_id":"адрес из documents"')
+            instruction += (
+                '\nЕдиная ссылка на документ: fragment_id из переданных documents и точная quote из этого фрагмента. '
+                'Для исходного товара используй только фрагменты с его source_id в source_ids либо scope=global. '
+                'Не возвращай doc_id вместо fragment_id и не вычисляй новые ID. '
+                'Если нужны дополнительные исходные строки, запроси read_fragments с их адресами. '
+                'Для характеристики исключительно из извещения используй notification_refs без цитаты документа.'
+            )
         if hasattr(self, 'working_context') and stage.split(':', 1)[0] not in {'reading', 'binding', 'risk'}:
             selected = task.get('requested_source_ids')
             if selected is None:
@@ -1003,7 +1012,7 @@ class GatewayDocumentEnricher:
             for row in results:
                 row = dict(row)
                 evidence = row.pop('evidence', None)
-                evidence = evidence if isinstance(evidence, list) else [{key: row[key] for key in ('doc_id', 'quote', 'section') if key in row}]
+                evidence = evidence if isinstance(evidence, list) else [{key: row[key] for key in ('fragment_id', 'doc_id', 'quote', 'section') if key in row}]
                 refs = []
                 for proof in evidence:
                     if proof not in proofs:
@@ -1240,7 +1249,48 @@ class GatewayDocumentEnricher:
                 return {}
             sources = [self.stage_quote(part, source_id=source_id, purpose=purpose) for part in row['evidence']]
             return {**sources[0], 'evidence': '\n'.join(source['evidence'] for source in sources), 'evidence_sources': sources}
+        quote = str(row.get('quote') or '').strip()
+        def normalize(value):
+            # Document converters and LLM output use equivalent mathematical glyphs.
+            # Do not remove inequality signs, digits, words or invert comparisons.
+            import unicodedata
+            text = unicodedata.normalize('NFKC', str(value)).casefold()
+            text = text.translate(str.maketrans({'⩽': '≤', '≦': '≤', '⩾': '≥', '≧': '≥'}))
+            text = ' '.join(text.split())
+            # "1,5" and "1.5" denote the same decimal; neither integer nor
+            # the position/direction of any inequality can change.
+            text = re.sub(r'(?<=\d)[,.](?=\d{1,2}(?!\d))', '.', text)
+            text = re.sub(r'\s*([≤≥<>])\s*', r'\1', text)
+            # Source range "≥ 13.5 и ⩽ 15" and short quote "13,5 ≤ 15"
+            # remain tied to the SAME cell with exactly the same bounds.
+            text = re.sub(r'(?<=\d)\s+и\s*(?=[≤≥])', '', text)
+            text = re.sub(r'(?<=\d)и(?=[≤≥])', '', text)
+            # The supplier may quote a standard unit abbreviation while the
+            # document table spells out the same unit. Only literal equivalents
+            # are admitted; amounts and numeric ranges must still match.
+            for full, short in (('миллиметр', 'мм'), ('сантиметр', 'см')):
+                text = re.sub(r'(?<!\w)' + full + r'(?!\w)', short, text)
+            return text
+
         anchor = row.get('fragment_id')
+        if not anchor and source_id is not None and hasattr(self, 'source_memory') and quote:
+            # The model does not own persistent IDs. Resolve an omitted address
+            # from the exact text and the already validated product/purpose scope.
+            # A supplied but wrong address is not repaired by searching elsewhere.
+            memory = self.source_memory
+            doc_id = row.get('doc_id')
+            section_hint = str(row.get('section') or row.get('page_or_section') or '').strip()
+            candidates = [block for block in memory.relevant({source_id}, purpose)
+                          if not block.get('image_index')
+                          and (doc_id is None or block['doc_id'] == doc_id)
+                          and normalize(quote) in normalize(block['text'])]
+            if len(candidates) > 1 and section_hint:
+                exact = [block for block in candidates if normalize(block['location']) == normalize(section_hint)]
+                if exact:
+                    candidates = exact
+            if len(candidates) != 1:
+                raise ValueError('Цитата не определяет единственный подтверждённый источник для товара.')
+            anchor = candidates[0]['id']
         if anchor is not None:
             fragment = getattr(self, 'source_fragments', {}).get(anchor) if isinstance(anchor, str) else None
             if not fragment:
@@ -1268,28 +1318,6 @@ class GatewayDocumentEnricher:
             key = memory.key(anchor, memory.page_keys[0])
             document_ref = self.document_evidence.job.diagnostics.get('source_reading', {}).get('records', {}).get(key)
             document_ref = dict(document_ref) if document_ref else None
-        quote = str(row.get('quote') or '').strip()
-        def normalize(value):
-            # Document converters and LLM output use equivalent mathematical glyphs.
-            # Do not remove inequality signs, digits, words or invert comparisons.
-            import unicodedata
-            text = unicodedata.normalize('NFKC', str(value)).casefold()
-            text = text.translate(str.maketrans({'⩽': '≤', '≦': '≤', '⩾': '≥', '≧': '≥'}))
-            text = ' '.join(text.split())
-            # "1,5" and "1.5" denote the same decimal; neither integer nor
-            # the position/direction of any inequality can change.
-            text = re.sub(r'(?<=\d)[,.](?=\d{1,2}(?!\d))', '.', text)
-            text = re.sub(r'\s*([≤≥<>])\s*', r'\1', text)
-            # Source range "≥ 13.5 и ⩽ 15" and short quote "13,5 ≤ 15"
-            # remain tied to the SAME cell with exactly the same bounds.
-            text = re.sub(r'(?<=\d)\s+и\s*(?=[≤≥])', '', text)
-            text = re.sub(r'(?<=\d)и(?=[≤≥])', '', text)
-            # The supplier may quote a standard unit abbreviation while the
-            # document table spells out the same unit. Only literal equivalents
-            # are admitted; amounts and numeric ranges must still match.
-            for full, short in (('миллиметр', 'мм'), ('сантиметр', 'см')):
-                text = re.sub(r'(?<!\w)' + full + r'(?!\w)', short, text)
-            return text
 
         section = str((fragment or {}).get('section') or row.get('section') or '')[:300]
         if fragment:
@@ -1627,8 +1655,10 @@ class GatewayDocumentEnricher:
                         self.specification_gaps.append(self.specification_gap(good, fact, 'Некорректные основания характеристики.'))
                         supplied = []
                     documented = [entry for entry in (supplied or [])
-                                  if isinstance(entry, dict) and (entry.get('fragment_id') or entry.get('doc_id') is not None)]
-                    if not documented and (fact.get('fragment_id') or fact.get('doc_id') is not None):
+                                  if isinstance(entry, dict) and (entry.get('fragment_id') or entry.get('doc_id') is not None
+                                      or (hasattr(self, 'source_memory') and entry.get('quote')))]
+                    if not documented and (fact.get('fragment_id') or fact.get('doc_id') is not None
+                            or (hasattr(self, 'source_memory') and fact.get('quote'))):
                         # Optional response fields may be present but empty. Only a
                         # supplied document value overrides the main value; zero and
                         # False are real values. Evidence validation still runs below.
@@ -1712,7 +1742,7 @@ class GatewayDocumentEnricher:
                 supplied_documents = [] if supplied_documents is None else supplied_documents
                 if not isinstance(supplied_documents, list):
                     raise ValueError('Некорректные основания характеристики.')
-                if hasattr(self, 'source_fragments'):
+                if hasattr(self, 'source_fragments') and not hasattr(self, 'source_memory'):
                     if fact.get('doc_id') is not None and not fact.get('fragment_id'):
                         raise ValueError('Не указан фрагмент документа для дополнения.')
                     if any(isinstance(proof, dict) and proof.get('doc_id') is not None and not proof.get('fragment_id')
@@ -1762,7 +1792,8 @@ class GatewayDocumentEnricher:
                 if refs and mode == 'keep':
                     mode = fact['resolution'] = 'new'
                 if mode not in {'keep', 'omit'}:
-                    has_primary_document = (fact.get('doc_id') is not None or bool(fact.get('fragment_id'))) and bool(str(fact.get('quote') or '').strip())
+                    has_primary_document = (fact.get('doc_id') is not None or bool(fact.get('fragment_id'))
+                                            or hasattr(self, 'source_memory')) and bool(str(fact.get('quote') or '').strip())
                     has_document = has_primary_document or bool(verified_documents)
                     has_baseline = not new_kit_part and bool(baseline_refs)
                     if not has_document and not refs and not has_baseline:
