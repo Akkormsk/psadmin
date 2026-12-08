@@ -36,7 +36,7 @@ def estimate_snapshot(estimate, tender, *, actual=False):
     from tenders.models import TenderSettings
     fields = ("id", "commercial_item_id", "component_id", "name", "quantity", "nmck_unit",
               "material_unit", "application_unit", "logistics_unit", "group_key", "requirements")
-    lines = list(estimate.lines.values(*fields))
+    lines = list(estimate.lines.filter(is_active=True).values(*fields))
     price = actual_sale_price(tender) if actual else None
     calculated, totals = calculate_tender(lines, estimate.reduction_percent, estimate.russia_delivery,
                                          estimate.vat_rate_snapshot, offer_total=price)

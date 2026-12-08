@@ -585,6 +585,7 @@ class TenderEstimate(models.Model):
 
 class TenderLine(models.Model):
     estimate = models.ForeignKey(TenderEstimate, verbose_name="Расчёт тендера", on_delete=models.CASCADE, related_name="lines")
+    is_active = models.BooleanField("Включена в расчёт", default=True)
     commercial_item = models.ForeignKey("TenderCommercialItem", verbose_name="Рабочий товар", null=True, blank=True, on_delete=models.PROTECT, related_name="estimate_lines")
     component = models.ForeignKey("CalculationComponent", verbose_name="Компонент", null=True, blank=True, on_delete=models.PROTECT, related_name="estimate_lines")
     name = models.CharField("Наименование", max_length=500)

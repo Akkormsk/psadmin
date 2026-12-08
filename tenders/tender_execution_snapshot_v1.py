@@ -180,7 +180,11 @@ def create_execution_task(registry, using, tender):
     if not position and not sources and not managed and not goods:
         estimate = tender.selected_estimate or tender.estimates.order_by("-updated_at", "-pk").first()
         if estimate:
-            for index, line in enumerate(estimate.lines.order_by("sort_order", "pk")):
+            lines = estimate.lines.order_by("sort_order", "pk")
+            # The frozen migration also calls this function before the flag exists.
+            if hasattr(lines.model, "is_active"):
+                lines = lines.filter(is_active=True)
+            for index, line in enumerate(lines):
                 _create_item(registry, using, task, key=f"tender-line:{line.pk}",
                     name=line.name, position=index, quantity=line.quantity,
                     description=line.comment, requirements=line.requirements,

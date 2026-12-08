@@ -30,7 +30,7 @@ register_resource(AssistantResource(
 ))
 register_resource(AssistantResource(
     "tenders.tender_lines", "Позиции расчётов тендеров",
-    "Товары и работы внутри расчётов тендеров.",
+    "Товары и работы внутри расчётов тендеров; для текущего состава фильтруй is_active=true.",
     "tenders.TenderLine", ("tenders",),
 ))
 register_resource(AssistantResource(

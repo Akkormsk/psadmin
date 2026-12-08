@@ -283,7 +283,7 @@ def cascade_lab(request):
     except (TypeError, ValueError):
         selected_line_id = 0
     if selected_line_id:
-        selected_line = TenderLine.objects.select_related("estimate").filter(pk=selected_line_id).first()
+        selected_line = TenderLine.objects.select_related("estimate").filter(pk=selected_line_id, is_active=True).first()
         if selected_line and not lab_line:
             lab_line = _line_payload(selected_line)
     requirements = lab_line.get("requirements", {}) if lab_line else {}
@@ -390,7 +390,7 @@ def _lab_step_settings(request, current=None):
 def _lab_request_payload(request):
     line_id = int(request.POST.get("line_id") or 0)
     if line_id:
-        line = _line_payload(TenderLine.objects.get(pk=line_id))
+        line = _line_payload(TenderLine.objects.get(pk=line_id, is_active=True))
     elif str(request.POST.get("line_json") or "").strip():
         line = _lab_json(request.POST.get("line_json"), {})
     else:

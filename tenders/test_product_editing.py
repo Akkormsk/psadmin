@@ -52,6 +52,8 @@ class ProductEditingTests(TestCase):
             self.save(state)
 
     def test_add_exclude_and_keep_route_history(self):
+        self.save(product_editor(self.tender))
+        old_line = self.tender.estimates.get().lines.get()
         component = self.good.components.get()
         plan = ComponentRoutePlan.objects.create(commercial_item=self.good, component=component)
         state = product_editor(self.tender)
@@ -59,6 +61,9 @@ class ProductEditingTests(TestCase):
         self.save(state)
         self.good.refresh_from_db()
         self.assertEqual(self.good.status, 'excluded')
+        old_line.refresh_from_db()
+        self.assertFalse(old_line.is_active)
+        self.assertEqual(old_line.commercial_item_id, self.good.pk)
         self.assertTrue(ComponentRoutePlan.objects.filter(pk=plan.pk).exists())
         self.assertEqual(product_editor(self.tender)['items'][0]['name'], 'Коробка')
         build_commercial_items(tender=self.tender)
@@ -265,6 +270,9 @@ class ProductEditingTests(TestCase):
         self.assertEqual(tender2.v2_source_items.get().original_text, 'Ручка')
 
     def test_component_removal_does_not_repurpose_historical_component(self):
+        original_component = self.good.components.get()
+        self.save(product_editor(self.tender))
+        original_line = self.tender.estimates.get().lines.get()
         state = product_editor(self.tender)
         state['items'][0]['components'] = [dict(key='new-part', name='Лента', quantity='2', unit='шт', mode='manual', cost_entry='total', total='3')]
         self.save(state)
@@ -275,7 +283,8 @@ class ProductEditingTests(TestCase):
         component.refresh_from_db()
         self.assertEqual(component.name, 'Лента')
         self.assertEqual(component.status, 'superseded')
-        self.assertNotEqual(self.good.components.get(status='active').pk, component.pk)
+        self.assertEqual(self.good.components.get(status='active').pk, original_component.pk)
+        self.assertEqual(self.tender.estimates.get().lines.get(is_active=True).pk, original_line.pk)
 
     def test_edited_route_uses_working_inputs_and_retains_plan(self):
         from .models import ProcessDefinition, TenderComputeJob
