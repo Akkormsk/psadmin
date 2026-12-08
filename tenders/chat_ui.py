@@ -17,8 +17,8 @@ from .agent_mode import ensure_engine_allowed, mode_state, create_with_mode, cha
 from .business_registry import AssistantToolError
 from .chat_conversations import add_assistant_message, clear_conversations, conversation_for_user, create_conversation, message_attachments, respond, serialize_conversation, serialize_debug_journal, serialize_messages, upload_attachment
 from .services import TenderAIError
-from .hermes_chat import dialogue_usage
-from .hermes_transport import HermesError
+from .chat_usage import dialogue_usage
+from .chat_errors import ChatEngineError
 
 
 def admin_required(view):
@@ -51,7 +51,7 @@ def serialized_chat_write(view):
         try:
             with chat_operation():
                 return view(request, *args, **kwargs)
-        except HermesError as exc:
+        except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
     return guarded
 
@@ -78,7 +78,7 @@ def conversation_new(request):
     try:
         conversation = create_with_mode(request.user, request.POST.get("title", ""), context,
                                         request.POST.get("mode"))
-    except HermesError as exc:
+    except ChatEngineError as exc:
         return JsonResponse({"detail": str(exc)}, status=409)
     return JsonResponse({"conversation": serialize_conversation(conversation), **mode_state()}, status=201)
 
@@ -172,7 +172,7 @@ def conversation_message(request, conversation_id):
     context = payload.get("context", {}) if isinstance(payload, dict) else {}
     try:
         messages = respond(conversation, request.user, message, context, attachments)
-    except HermesError as exc:
+    except ChatEngineError as exc:
         return JsonResponse({"detail": str(exc)}, status=409)
     except TenderAIError as exc:
         add_assistant_message(conversation, str(exc))
@@ -189,7 +189,10 @@ def conversation_attachment(request, conversation_id):
     if not conversation:
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
     try:
+        ensure_engine_allowed(conversation.engine_key)
         attachment = upload_attachment(conversation, request.user, request.FILES.get("file"))
+    except ChatEngineError as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
     except ValueError as exc:
         return JsonResponse({"detail": str(exc)}, status=400)
     return JsonResponse({"attachment": {"id": attachment.pk, "name": attachment.name, "kind": attachment.kind}}, status=201)
@@ -207,7 +210,7 @@ def conversation_action_confirm(request, conversation_id, event_id):
         conversation = type(conversation).objects.select_for_update().get(pk=conversation.pk)
         try:
             ensure_engine_allowed(conversation.engine_key)
-        except HermesError as exc:
+        except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}

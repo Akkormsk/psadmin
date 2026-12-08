@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.db import transaction
 from urllib.parse import urlsplit
 
-from .hermes_transport import HermesError
+from .chat_errors import ChatEngineError
 
 
 MODES = {"hermes", "legacy", "auto"}
@@ -26,14 +26,14 @@ def configured_mode():
         if saved:
             mode = saved
     if mode not in MODES:
-        raise HermesError("Недопустимый режим ассистента. Требуется решение владельца.")
+        raise ChatEngineError("Недопустимый режим ассистента. Требуется решение владельца.")
     return mode
 
 
 def hermes_mode_enabled():
     try:
         return configured_mode() in {"hermes", "auto"}
-    except HermesError:
+    except ChatEngineError:
         return False
 
 
@@ -74,7 +74,7 @@ def ensure_engine_allowed(engine_key):
     engine = engine_key or "legacy"
     mode = configured_mode()
     if engine not in {"hermes", "legacy"} or mode not in {engine, "auto"}:
-        raise HermesError("Эта беседа принадлежит другому агенту. Откройте беседу выбранного агента.")
+        raise ChatEngineError("Эта беседа принадлежит другому агенту. Откройте беседу выбранного агента.")
     return engine
 
 
@@ -98,7 +98,7 @@ def chat_operation():
     with transaction.atomic():
         control = _locked_control()
         if control.busy_token:
-            raise HermesError("Другая операция чата ещё выполняется.")
+            raise ChatEngineError("Другая операция чата ещё выполняется.")
         control.busy_token = token
         control.save(update_fields=["busy_token"])
     try:
@@ -112,16 +112,16 @@ def create_with_mode(user, title, context, requested=None):
     from .chat_conversations import create_conversation
     from .models import OwnerInteraction
     if requested is not None and (not switching_enabled() or requested not in MODES):
-        raise HermesError("Выбор этого режима недоступен.")
+        raise ChatEngineError("Выбор этого режима недоступен.")
     if switching_enabled():
         control = _locked_control()
         if control.busy_token:
-            raise HermesError("Дождитесь завершения текущей операции чата.")
+            raise ChatEngineError("Дождитесь завершения текущей операции чата.")
         if requested is not None:
             if OwnerInteraction.objects.filter(engine_key="hermes",
                     context__kind="assistant_conversation",
                     context__hermes_turn__state__in=["running", "unknown"]).exists():
-                raise HermesError("Сначала завершите или сверьте предыдущий запуск Hermes.")
+                raise ChatEngineError("Сначала завершите или сверьте предыдущий запуск Hermes.")
             control.mode = requested
             control.save(update_fields=["mode"])
     return create_conversation(user, title, context)

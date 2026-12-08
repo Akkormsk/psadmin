@@ -9,6 +9,8 @@ on:
       - 'calculator/business_capabilities.py'
       - 'tenders/chat_conversations.py'
       - 'tenders/agent_mode.py'
+      - 'tenders/chat_errors.py'
+      - 'tenders/chat_usage.py'
       - 'tenders/models.py'
       - 'tenders/migrations/0073_chat_engine_control.py'
       - 'static/core/chat-mode.css'

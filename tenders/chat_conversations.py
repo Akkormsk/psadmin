@@ -225,7 +225,12 @@ def respond(conversation, user, text, context=None, attachments=None):
     from .agent_mode import ensure_engine_allowed
     if ensure_engine_allowed(conversation.engine_key) == "hermes":
         from .hermes_chat import respond_native
-        return respond_native(conversation, user, text, context, attachments)
+        from .hermes_transport import HermesError
+        from .chat_errors import ChatEngineError
+        try:
+            return respond_native(conversation, user, text, context, attachments)
+        except HermesError as exc:
+            raise ChatEngineError(str(exc)) from exc
     from legacy_agent.conversations import respond_legacy
     return respond_legacy(conversation, user, text, context, attachments)
 

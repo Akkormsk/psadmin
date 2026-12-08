@@ -4,7 +4,7 @@ from django.http import JsonResponse
 from tenders.agent_mode import ensure_engine_allowed
 from tenders.business_registry import AssistantToolError, execute_tool
 from tenders.chat_conversations import conversation_for_user, serialize_messages, add_assistant_message
-from tenders.hermes_transport import HermesError
+from tenders.chat_errors import ChatEngineError
 from tenders.services import TenderAIError
 
 
@@ -16,8 +16,8 @@ def confirm_legacy_action(request, conversation_id, event_id):
         conversation = type(conversation).objects.select_for_update().get(pk=conversation.pk)
         try:
             if ensure_engine_allowed(conversation.engine_key) != "legacy":
-                raise HermesError("Беседа не принадлежит Legacy")
-        except HermesError as exc:
+                raise ChatEngineError("Беседа не принадлежит Legacy")
+        except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}

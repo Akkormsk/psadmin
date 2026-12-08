@@ -1,4 +1,4 @@
-"""Hermes and its MCP catalogue must work without importing Legacy."""
+"""Neither engine may require the other engine runtime."""
 import os
 import subprocess
 import sys
@@ -29,6 +29,36 @@ assert audit_mcp_catalogue(SimpleNamespace(is_superuser=True, is_active=True, pk
 assert not any(n == 'legacy_agent' or n.startswith('legacy_agent.') for n in sys.modules)
 """
         env = dict(os.environ, DJANGO_SETTINGS_MODULE="mysite.settings", PSADMIN_AGENT_MODE="hermes")
+        result = subprocess.run([sys.executable, "-c", code], cwd=settings.BASE_DIR,
+                                env=env, text=True, capture_output=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_legacy_does_not_import_hermes_runtime(self):
+        code = """
+import importlib.abc
+import sys
+from types import SimpleNamespace
+class BlockHermes(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in {'tenders.hermes_chat', 'tenders.hermes_transport'}:
+            raise AssertionError('Hermes dependency: ' + fullname)
+sys.meta_path.insert(0, BlockHermes())
+import django
+django.setup()
+import tenders.chat_ui
+import legacy_agent.agent
+import legacy_agent.conversations
+import legacy_agent.confirmation
+from tenders.agent_mode import new_engine, ensure_engine_allowed
+from legacy_agent.tools import available_tools
+assert new_engine(None) == 'legacy'
+assert ensure_engine_allowed('legacy') == 'legacy'
+assert available_tools(SimpleNamespace(is_superuser=True, is_active=True, pk=1))
+assert not any(n in sys.modules for n in {'tenders.hermes_chat', 'tenders.hermes_transport'})
+"""
+        env = dict(os.environ, DJANGO_SETTINGS_MODULE="mysite.settings", PSADMIN_AGENT_MODE="legacy")
+        env.pop("PSADMIN_MANUAL_SYNC_UI", None)
+        env.pop("PSADMIN_HERMES_ENVIRONMENT", None)
         result = subprocess.run([sys.executable, "-c", code], cwd=settings.BASE_DIR,
                                 env=env, text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -5,6 +5,7 @@ from django.test import TestCase
 from .agent_mode import configured_mode, new_engine, ensure_engine_allowed
 from .chat_conversations import create_conversation, respond
 from .hermes_transport import HermesError
+from .chat_errors import ChatEngineError
 
 
 class AgentModeTests(TestCase):
@@ -17,7 +18,7 @@ class AgentModeTests(TestCase):
             chat = create_conversation(self.user)
             self.assertEqual(chat.engine_key, "hermes")
             with patch("legacy_agent.agent.reply") as legacy:
-                with self.assertRaises(HermesError):
+                with self.assertRaises(ChatEngineError):
                     respond(chat, self.user, "Привет")
                 legacy.assert_not_called()
 
@@ -26,10 +27,10 @@ class AgentModeTests(TestCase):
             chat = create_conversation(self.user)
             self.assertEqual(chat.engine_key, "legacy")
             self.assertEqual(ensure_engine_allowed(""), "legacy")
-            with self.assertRaises(HermesError):
+            with self.assertRaises(ChatEngineError):
                 ensure_engine_allowed("hermes")
         with patch.dict("os.environ", {"PSADMIN_AGENT_MODE": "hermes"}, clear=True):
-            with self.assertRaises(HermesError):
+            with self.assertRaises(ChatEngineError):
                 respond(chat, self.user, "Не переключать")
         with patch.dict("os.environ", {"PSADMIN_AGENT_MODE": "auto"}, clear=True):
             with patch("tenders.agent_mode._hermes_ready", return_value=False):
@@ -41,13 +42,13 @@ class AgentModeTests(TestCase):
             # A failed native turn must not be replayed by Legacy.
             native.engine_key = "hermes"
             with patch("tenders.hermes_chat.respond_native", side_effect=HermesError("down")), patch("legacy_agent.agent.reply") as legacy:
-                with self.assertRaises(HermesError):
+                with self.assertRaises(ChatEngineError):
                     respond(native, self.user, "Не повторять")
                 legacy.assert_not_called()
 
     def test_invalid_mode_fails_closed(self):
         with patch.dict("os.environ", {"PSADMIN_AGENT_MODE": "typo"}, clear=True):
-            with self.assertRaises(HermesError):
+            with self.assertRaises(ChatEngineError):
                 new_engine(self.user)
 
 
@@ -69,6 +70,22 @@ class AgentModeTests(TestCase):
             self.assertEqual(self.client.post(url, {"mode": "invalid"}).status_code, 409)
             self.assertEqual(configured_mode(), "auto")
             self.assertEqual(OwnerInteraction.objects.count(), 3)
+
+    def test_attachment_cannot_be_added_to_a_chat_of_the_other_engine(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.urls import reverse
+        from .models import ConversationAttachment
+        self.client.force_login(self.user)
+        with patch.dict('os.environ', {'PSADMIN_MANUAL_SYNC_UI': '1'}, clear=True):
+            url = reverse('assistant_conversation_new')
+            first = self.client.post(url).json()['conversation']['id']
+            second = self.client.post(url, {'mode': 'legacy'}).json()['conversation']['id']
+            def attach(chat):
+                return self.client.post(reverse('assistant_conversation_attachment', args=[chat]),
+                                        {'file': SimpleUploadedFile('mode.txt', b'fixture')})
+            self.assertEqual(attach(first).status_code, 409)
+            self.assertEqual(attach(second).status_code, 201)
+            self.assertFalse(ConversationAttachment.objects.filter(conversation_id=first).exists())
 
     def test_switch_rejected_while_request_or_unknown_hermes_turn_exists(self):
         from django.urls import reverse
