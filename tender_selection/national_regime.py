@@ -81,7 +81,8 @@ def document_item(value, documents, *, name, position=None, component=False):
                      (status == "none" and bool(re.search(r"(?:требовани\w*\s+(?:по\s+)?(?:пп\s*)?1875\s+не\s+(?:установлен|применя)|национальн\w*\s+режим\w*\s+не\s+применя|запрет\w*,?\s+ограничени\w*\s+и\s+преимуществ\w*\s+не\s+установлен)", text))))
         if supported:
             accepted.append({"kind": "document", "quote": quote, "source_url": url,
-                             "page_or_section": str(evidence.get("page_or_section") or "")[:300]})
+                             "page_or_section": str(evidence.get("page_or_section") or "")[:300],
+                             **({"document_ref": evidence["document_ref"]} if evidence.get("document_ref") else {})})
     return annotation(status, accepted) if accepted else annotation()
 
 
