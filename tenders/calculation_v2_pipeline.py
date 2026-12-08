@@ -1896,7 +1896,7 @@ class GatewayDocumentEnricher:
                             table = tables[0]
                             context = {
                                 'table': source_tables.index(table) + 1,
-                                'row': table.xpath('.//tr').index(row) + 1,
+                                'row': [candidate for candidate in table.xpath('.//tr') if candidate.xpath('ancestor::table[1]')[0] is table].index(row) + 1,
                                 'nearby_cells': [' '.join(' '.join(cell.itertext()).split())
                                                  for cell in row.xpath('./th | ./td')],
                             }

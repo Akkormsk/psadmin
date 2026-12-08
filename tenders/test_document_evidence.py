@@ -206,6 +206,7 @@ class DocumentEvidenceSmokeTests(TestCase):
         self.assertTrue(all(len(fragment['occurrences']) == 1 for fragment in fragments))
         self.assertEqual(len({fragment['location'] for fragment in fragments}), 2)
 
+    @override_settings(CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {'max_input_tokens': 100000, 'max_output_tokens': 32000}})
     def test_same_visual_content_in_distinct_merged_product_rows_stays_separate(self):
         import base64
         import io

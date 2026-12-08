@@ -229,7 +229,7 @@ def document_blocks(documents, images=()):
                 table_rows[number, row_no] = structures[location]
                 if any(cell_text(cell) for cell in row):
                     entries.append(('table', location, ' | '.join(cell_text(cell) for cell in row)))
-        for node in root.xpath('.//p[not(ancestor::table)] | .//li[not(ancestor::table) and not(.//p)] | .//h1 | .//h2 | .//h3 | .//h4 | .//table[not(ancestor::table)]'):
+        for node in root.xpath('.//p[not(ancestor::table)] | .//li[not(ancestor::table) and not(.//p)] | .//h1[not(ancestor::table)] | .//h2[not(ancestor::table)] | .//h3[not(ancestor::table)] | .//h4[not(ancestor::table)] | .//table[not(ancestor::table)]'):
             if node.tag == 'table':
                 table_no = physical.index(node) + 1 if physical else table_no + 1
                 if table_no <= len(tables):
@@ -352,6 +352,15 @@ class SourceMemory:
     def __init__(self, blocks, inventory, model, source_versions=None):
         self.blocks = {}
         for block in blocks:
+            # Reconstructing a persisted node must keep its original physical address.
+            # The constructor also accepts its raw parser representation.
+            if block.get('content_id') is not None and block.get('occurrences'):
+                if len(block['occurrences']) != 1:
+                    raise ValueError('Структурный адрес должен иметь одно исходное место.')
+                occurrence = block['occurrences'][0]
+                if block['id'] != signature([ADDRESS_CONTRACT, occurrence['id'], occurrence.get('version')]):
+                    raise ValueError('Неверный адрес сохранённого узла документа.')
+                block = {**block, **occurrence}
             # Content identity is a reading-cache key only. Applicability belongs to a location.
             content_id = signature([block.get('text'), block.get('table_context'), block.get('image_digest'), bool(block.get('image_index'))])
             identity = signature([ADDRESS_CONTRACT, block['id'], block.get('version')])

@@ -2162,7 +2162,7 @@ def _staged_document_analysis(job, enricher):
     if previous and settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED:
         from tenders.source_memory import ADDRESS_CONTRACT
         saved = previous.diagnostics.get('source_reading') or {}
-        if saved.get('address_contract') != ADDRESS_CONTRACT or not saved.get('binding_complete'):
+        if saved.get('address_contract') != ADDRESS_CONTRACT or not saved.get('binding_complete') or enricher.input_gaps:
             previous = None
         else:
             current_memory = enricher._prepare_source_memory(job)
