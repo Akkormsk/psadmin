@@ -9,6 +9,10 @@ on:
       - 'calculator/business_capabilities.py'
       - 'tenders/chat_conversations.py'
       - 'tenders/agent_mode.py'
+      - 'tenders/models.py'
+      - 'tenders/migrations/0069_chat_engine_control.py'
+      - 'static/core/chat-mode.css'
+      - 'tenders/test_chat_admin_gate.py'
       - 'tenders/test_agent_mode.py'
       - 'mysite/hermes_private_mcp.py'
       - 'tenders/hermes_chat.py'
@@ -65,7 +69,7 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - name: MCP SDK, shared READ and real loopback HTTP tests
-        run: python manage.py test tenders.test_agent_boundaries tenders.test_agent_mode tenders.test_mcp_bridge tenders.test_mcp_http legacy_agent.test_assistant_external tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
+        run: python manage.py test tenders.test_agent_boundaries tenders.test_agent_mode tenders.test_chat_admin_gate tenders.test_mcp_bridge tenders.test_mcp_http legacy_agent.test_assistant_external tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
       - name: Structured business operations must not call a second model
         run: python manage.py test legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_counterparty_creation_reuses_the_provider_form_workflow legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_production_counterparty_draft_uses_the_shared_executor legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_feedback_draft_is_reviewable_before_global_mutation --noinput -v 2
       - name: Verify monitor regressions under TEST manual environment

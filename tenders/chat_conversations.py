@@ -177,7 +177,7 @@ def serialize_conversation(conversation):
         "title": conversation.context.get("title") or conversation.question,
         "business_context": conversation.context.get("business_context", {}),
         "created_at": conversation.created_at.isoformat(),
-        **({"engine": conversation.engine_key} if conversation.engine_key else {}),
+        "engine": conversation.engine_key or "legacy",
     }
 
 

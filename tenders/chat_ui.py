@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from .agent_mode import ensure_engine_allowed
+from .agent_mode import ensure_engine_allowed, mode_state, create_with_mode, chat_operation
 from .business_registry import AssistantToolError
 from .chat_conversations import add_assistant_message, clear_conversations, conversation_for_user, create_conversation, message_attachments, respond, serialize_conversation, serialize_debug_journal, serialize_messages, upload_attachment
 from .services import TenderAIError
@@ -45,7 +45,19 @@ def conversations(request):
                          "next_page": page.next_page_number() if page.has_next() else None})
 
 
+def serialized_chat_write(view):
+    @wraps(view)
+    def guarded(request, *args, **kwargs):
+        try:
+            with chat_operation():
+                return view(request, *args, **kwargs)
+        except HermesError as exc:
+            return JsonResponse({"detail": str(exc)}, status=409)
+    return guarded
+
+
 @admin_required
+@serialized_chat_write
 def conversations_clear(request):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
@@ -64,10 +76,11 @@ def conversation_new(request):
         if request.POST.get(field):
             context[field] = request.POST[field]
     try:
-        conversation = create_conversation(request.user, request.POST.get("title", ""), context)
+        conversation = create_with_mode(request.user, request.POST.get("title", ""), context,
+                                        request.POST.get("mode"))
     except HermesError as exc:
         return JsonResponse({"detail": str(exc)}, status=409)
-    return JsonResponse({"conversation": serialize_conversation(conversation)}, status=201)
+    return JsonResponse({"conversation": serialize_conversation(conversation), **mode_state()}, status=201)
 
 
 @admin_required
@@ -77,7 +90,7 @@ def conversation_detail(request, conversation_id):
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
     messages = serialize_messages(conversation)
     return JsonResponse({"conversation": serialize_conversation(conversation), "messages": messages,
-                         "usage": dialogue_usage(messages)})
+                         "usage": dialogue_usage(messages), **mode_state()})
 
 
 @admin_required
@@ -137,6 +150,7 @@ def conversation_export(request, conversation_id):
 
 
 @admin_required
+@serialized_chat_write
 def conversation_message(request, conversation_id):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
@@ -167,6 +181,7 @@ def conversation_message(request, conversation_id):
 
 
 @admin_required
+@serialized_chat_write
 def conversation_attachment(request, conversation_id):
     if request.method != "POST":
         return JsonResponse({"detail": "POST required"}, status=400)
@@ -181,6 +196,7 @@ def conversation_attachment(request, conversation_id):
 
 
 @admin_required
+@serialized_chat_write
 def conversation_action_confirm(request, conversation_id, event_id):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")

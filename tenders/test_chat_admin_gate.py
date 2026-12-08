@@ -30,5 +30,6 @@ class AssistantAdminGateTests(TestCase):
         self.assertNotContains(self.client.get(reverse("index")), 'id="assistant-launcher"')
         self.client.force_login(owner)
         self.assertContains(self.client.get(reverse("index")), 'id="assistant-launcher"')
+        self.assertContains(self.client.get(reverse("index")), 'data-agent-mode="hermes"')
         self.assertEqual(self.client.get(reverse("assistant_conversations")).status_code, 200)
         self.assertEqual(self.client.post(reverse("assistant_conversation_new")).status_code, 201)

@@ -1,0 +1,9 @@
+.assistant-header-content { flex:1; min-width:0; }
+.assistant-mode { margin-bottom:14px; }
+.assistant-mode[hidden] { display:none; }
+.assistant-mode__options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; padding:3px; margin:5px 0; border:1px solid var(--border); border-radius:9px; background:var(--tint-neutral); }
+.assistant-mode__options button { min-height:32px; padding:5px 7px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--ink-2); font:inherit; font-size:11px; font-weight:750; cursor:pointer; }
+.assistant-mode__options button[aria-pressed="true"] { border-color:var(--border-positive); background:var(--surface); color:var(--positive-ink); }
+.assistant-mode__options button:disabled { opacity:.6; cursor:wait; }
+.assistant-mode__options button:focus-visible { outline:2px solid var(--positive-ink); outline-offset:1px; }
+#assistant-engine { margin-bottom:3px; color:var(--positive-ink); }
