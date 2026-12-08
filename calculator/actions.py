@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
+
+from django.db import transaction
+from django.utils import timezone
 
 from .models import CalculatorSettings, Estimate, EstimateGroup, EstimateLine, PriceItem
 from .services import calculate_sheet_estimate
@@ -32,7 +36,9 @@ def _calculation_values(values):
         try:
             quantity = Decimal(str(row.get("quantity", "0")))
             category = row["category"]
-            if quantity <= 0:
+            if not quantity.is_finite() or quantity < 0:
+                raise ValueError
+            if quantity == 0 and row.get("id") is None:
                 continue
             item = items.get(int(row["item_id"])) if row.get("item_id") else None
             custom = bool(row.get("custom"))
@@ -40,7 +46,7 @@ def _calculation_values(values):
             name = str(row.get("name", "")).strip() if custom else item.name
             if not name or price < 0:
                 raise ValueError
-            lines.append({"category": category, "quantity": quantity, "unit_price": price, "name": name, "item": item, "custom": custom})
+            lines.append({"id": row.get("id"), "creation_key": row.get("creation_key"), "category": category, "quantity": quantity, "unit_price": price, "name": name, "item": item, "custom": custom})
         except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError) as exc:
             raise CalculatorActionError("Одна из строк расчёта заполнена неверно.") from exc
     return calculator_type, product_quantity, work_hours, lines
@@ -53,9 +59,88 @@ def calculate_estimate(values):
     return calculator_type, product_quantity, work_hours, lines, settings, summary
 
 
+def estimate_lines(estimate):
+    return [{"id": line.pk, "creation_key": str(line.creation_key) if line.creation_key else None,
+             "category": line.category, "item_id": line.price_item_id, "name": line.name_snapshot,
+             "unit_price": str(line.unit_price_snapshot), "quantity": str(line.quantity), "custom": line.is_custom}
+            for line in estimate.lines.filter(is_active=True)]
+
+
+def _creation_key(value):
+    if value in (None, ""):
+        return None
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise CalculatorActionError("Некорректный ключ создания.") from exc
+
+
+def _saved_estimate(estimate, *, replayed=False):
+    return {"estimate_id": estimate.pk, "name": estimate.name, "calculator_type": estimate.calculator_type,
+            "summary": estimate.summary_snapshot, "lines": estimate_lines(estimate),
+            "revision": estimate.updated_at.isoformat(),
+            "saved_at": timezone.localtime(estimate.updated_at).strftime("%H:%M"), "replayed": replayed}
+
+
+@transaction.atomic
 def save_estimate(actor, values, estimate_id=None):
+    editing = estimate_id is not None
+    if editing:
+        estimate = estimate_for_user(actor, estimate_id, lock=True)
+        if values.get("revision") != estimate.updated_at.isoformat():
+            raise CalculatorActionError("Расчёт изменился. Откройте его заново.")
+    else:
+        request_key = _creation_key(values.get("request_key"))
+        if request_key:
+            estimate, created = Estimate.objects.select_for_update().get_or_create(
+                request_key=request_key, defaults={"owner": actor})
+            if estimate.owner_id != actor.pk:
+                raise CalculatorActionError("Расчёт не найден или недоступен")
+            if not created:
+                return _saved_estimate(estimate, replayed=True)
+        else:
+            estimate = Estimate(owner=actor)
+
     calculator_type, product_quantity, work_hours, lines, settings, summary = calculate_estimate(values)
-    estimate = estimate_for_user(actor, estimate_id) if estimate_id else Estimate(owner=actor)
+    existing = {line.pk: line for line in estimate.lines.all()} if estimate.pk else {}
+    by_key = {line.creation_key: line for line in existing.values() if line.creation_key}
+    removed = values.get("removed_line_ids", [])
+    try:
+        if isinstance(removed, str):
+            removed = json.loads(removed)
+        if not isinstance(removed, list) or any(type(pk) is not int or pk not in existing for pk in removed):
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise CalculatorActionError("Некорректные удаляемые строки расчёта.") from exc
+    removed = set(removed)
+    kept, keys, pending = set(), set(), []
+    for row in lines:
+        pk, key = row["id"], _creation_key(row["creation_key"])
+        if pk is not None:
+            if type(pk) is not int or pk not in existing:
+                raise CalculatorActionError("Строка не принадлежит этому расчёту.")
+            line = existing[pk]
+            if key and key != line.creation_key:
+                raise CalculatorActionError("Не совпадает ключ строки расчёта.")
+        elif key and key in by_key:
+            line = by_key[key]
+        else:
+            if editing and key is None:
+                raise CalculatorActionError("Для новой строки требуется ключ создания.")
+            line = EstimateLine(estimate=estimate, creation_key=key)
+        if (line.pk and (not line.is_active or line.pk in kept or line.pk in removed)) or (key and key in keys):
+            raise CalculatorActionError("Повторная или исключённая строка расчёта.")
+        if line.pk:
+            kept.add(line.pk)
+        if key:
+            keys.add(key)
+        line.category, line.price_item = row["category"], row["item"]
+        line.name_snapshot, line.unit_price_snapshot = row["name"], row["unit_price"]
+        line.quantity, line.is_custom = row["quantity"], row["custom"]
+        pending.append(line)
+    if any(line.is_active and pk not in kept and pk not in removed for pk, line in existing.items()):
+        raise CalculatorActionError("В сохранении отсутствуют существующие строки. Обновите расчёт.")
+
     estimate.name = str(values.get("name", "")).strip() or "Новый расчёт"
     estimate.comment = str(values.get("comment", "")).strip()[:300]
     estimate.calculator_type = calculator_type
@@ -64,16 +149,18 @@ def save_estimate(actor, values, estimate_id=None):
     estimate.settings_snapshot = {"hourly_rate": str(settings.hourly_rate), "material_coefficient": str(settings.material_coefficient), "time_coefficient": str(settings.time_coefficient)}
     estimate.summary_snapshot = {key: str(value) for key, value in summary.items()}
     estimate.save()
-    estimate.lines.all().delete()
-    EstimateLine.objects.bulk_create([
-        EstimateLine(estimate=estimate, category=line["category"], price_item=line["item"], name_snapshot=line["name"], unit_price_snapshot=line["unit_price"], quantity=line["quantity"], is_custom=line["custom"])
-        for line in lines
-    ])
-    return {"estimate_id": estimate.pk, "name": estimate.name, "calculator_type": calculator_type, "summary": estimate.summary_snapshot}
+    for line in pending:
+        line.estimate = estimate
+        line.save()
+    estimate.lines.filter(pk__in=removed).update(is_active=False)
+    return _saved_estimate(estimate)
 
 
-def estimate_for_user(actor, estimate_id):
-    estimate = Estimate.objects.filter(pk=estimate_id).first()
+def estimate_for_user(actor, estimate_id, *, lock=False):
+    query = Estimate.objects
+    if lock:
+        query = query.select_for_update()
+    estimate = query.filter(pk=estimate_id).first()
     if estimate is None or (not actor.is_superuser and estimate.owner_id != actor.pk):
         raise CalculatorActionError("Расчёт не найден или недоступен")
     return estimate
@@ -81,7 +168,7 @@ def estimate_for_user(actor, estimate_id):
 
 def duplicate_estimate(actor, estimate_id):
     original = estimate_for_user(actor, estimate_id)
-    lines = list(original.lines.all())
+    lines = list(original.lines.filter(is_active=True))
     copy = Estimate.objects.create(
         owner=actor,
         calculator_type=original.calculator_type,

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% load humanize %}{% block title %}Калькулятор{% endblock %}{% block content %}
 <div class="container calculator-page"><a href="/" class="back-link">← На главную</a><h1>Калькулятор</h1><div class="content-stack">
-<form method="post" id="estimate-form" class="content-stack">{% csrf_token %}<input type="hidden" name="lines_json" id="lines-json"><input type="hidden" name="calculator_type" value="{{ calculator_type }}"><section class="panel"><div class="panel-header panel-header--toolbar"><h2 class="panel-title">Расчёт</h2><div class="toolbar-controls"><label class="toolbar-control">Калькулятор <select id="calculator-type" onchange="window.location.href='{% url 'calculator_home' %}?calculator='+this.value"><option value="sheet" {% if calculator_type == 'sheet' %}selected{% endif %}>Листовая печать</option><option value="wide" {% if calculator_type == 'wide' %}selected{% endif %}>Плоттер Canon</option></select></label></div></div></section>
+<form method="post" id="estimate-form" class="content-stack">{% csrf_token %}<input type="hidden" name="lines_json" id="lines-json"><input type="hidden" name="removed_line_ids" value="[]"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="calculator_type" value="{{ calculator_type }}"><section class="panel"><div class="panel-header panel-header--toolbar"><h2 class="panel-title">Расчёт</h2><div class="toolbar-controls"><label class="toolbar-control">Калькулятор <select id="calculator-type" onchange="window.location.href='{% url 'calculator_home' %}?calculator='+this.value"><option value="sheet" {% if calculator_type == 'sheet' %}selected{% endif %}>Листовая печать</option><option value="wide" {% if calculator_type == 'wide' %}selected{% endif %}>Плоттер Canon</option></select></label></div></div></section>
 <section class="panel"><div class="panel-header"><h2 class="panel-title">{% if calculator_type == 'wide' %}Плоттер Canon{% else %}Листовая печать{% endif %}</h2><div class="panel-actions"><button type="button" class="button-secondary" id="clear-calc">Новый расчёт</button>{% if request.user.is_superuser %}<a class="button-secondary" href="{% if calculator_type == 'wide' %}{% url 'admin:calculator_canonpriceitem_changelist' %}{% else %}{% url 'admin:calculator_sheetpriceitem_changelist' %}{% endif %}">Справочник цен</a>{% endif %}</div></div><div id="groups"></div><div class="calculator-parameters"><label>Тираж конечного изделия <input type="number" min="1" name="product_quantity" id="product-quantity" value="{{ estimate.product_quantity|default:1 }}"></label><label>Рабочие часы (шаг 0,5) <input type="number" min="0" step="0.5" name="work_hours" id="work-hours" value="{{ estimate.work_hours|default:'0.0' }}"></label></div></section>
 <section class="panel"><div class="panel-header"><h2 class="panel-title">Итог</h2></div><div class="calculator-summary" id="summary"></div><div class="calculator-save"><label>Название расчёта <input name="name" value="{{ estimate.name|default:'Новый расчёт' }}"></label><label>Комментарий <input name="comment" maxlength="300" value="{{ estimate.comment|default:'' }}" placeholder="Короткая заметка"></label><button type="button" class="button-success" id="save-calc"{% if estimate %} hidden{% endif %}>Сохранить расчёт</button><span class="autosave-status" id="autosave-status" role="status" aria-live="polite">{% if estimate %}Сохранено{% endif %}</span></div></section>
 </form>
@@ -23,26 +23,10 @@
     {% empty %}<p class="settings-description">Сохранённых расчётов пока нет.</p>{% endfor %}
 </section></div></div>
 <script>
-const items={{ items_json|safe }}, initial={{ initial_lines_json|safe }},calculatorType="{{ calculator_type }}",settings={hour:+"{{ settings.hourly_rate }}",mat:+"{{ settings.material_coefficient }}",time:+"{{ settings.time_coefficient }}",regular:+"{{ settings.regular_discount }}",partner:+"{{ settings.partner_discount }}",urgent:+"{{ settings.urgency_multiplier }}",vat:+"{{ settings.vat_rate }}"},groups=calculatorType==='wide'?[['wide_paper','Бумага'],['wide_print','Печать'],['wide_postpress','Постпечатка']]:[['paper','Бумага'],['konica','Печать · Konica'],['xerox','Печать · Xerox'],['postpress','Постпечатная обработка'],['embossing','Тиснение']];let lines=initial;const money=v=>new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v)+' ₽';
+const items={{ items_json|safe }}, initial={{ initial_lines_json|safe }},calculatorType="{{ calculator_type }}",settings={hour:+"{{ settings.hourly_rate }}",mat:+"{{ settings.material_coefficient }}",time:+"{{ settings.time_coefficient }}",regular:+"{{ settings.regular_discount }}",partner:+"{{ settings.partner_discount }}",urgent:+"{{ settings.urgency_multiplier }}",vat:+"{{ settings.vat_rate }}"},groups=calculatorType==='wide'?[['wide_paper','Бумага'],['wide_print','Печать'],['wide_postpress','Постпечатка']]:[['paper','Бумага'],['konica','Печать · Konica'],['xerox','Печать · Xerox'],['postpress','Постпечатная обработка'],['embossing','Тиснение']];let lines=initial,removedLines=[];const money=v=>new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v)+' ₽';
 function calc(){let q=+product.value||1,h=+hours.value||0,m=lines.reduce((s,x)=>s+x.unit_price*x.quantity,0),paperCategory=calculatorType==='wide'?'wide_paper':'paper',p=lines.filter(x=>x.category===paperCategory).reduce((s,x)=>s+x.quantity,0),cost=m+h*settings.hour,k=1+(p?1/p:0),std=calculatorType==='wide'?m*2*k+h*settings.hour*2:(m*settings.mat+h*settings.hour*settings.time)*k,prices=[['Стандарт','standard',std],['Постоянник −10%','regular',std*(1-settings.regular/100)],['Контрагент −15%','partner',std*(1-settings.partner/100)],['Без очереди +50%','urgent',std*settings.urgent]];summary.innerHTML=`<div class="summary-cost"><span>Себестоимость</span><span class="summary-cost__metric"><small>Общая</small><strong>${money(cost)}</strong></span><span class="summary-cost__metric"><small>За единицу</small><strong>${money(cost/q)}</strong></span></div><div class="summary-head"><span>Вариант</span><span>Итог</span><span>Маржа</span><span>За единицу</span><span>С НДС {{ settings.vat_rate|floatformat:"-2" }}%</span></div>`+prices.map(([n,c,v])=>`<div class="summary-row summary-row--${c}"><span>${n}</span><strong>${money(v)}</strong><span>${money(v-cost)}</span><span>${money(v/q)}</span><span>${money(v*(1+settings.vat/100))}</span></div>`).join('')}
-function render(){groupsEl.innerHTML='';groups.forEach(([cat,title])=>{let box=document.createElement('div');box.className='calc-group';box.innerHTML=`<h3>${title}</h3><div class="calc-lines"></div><button type="button" class="button-secondary calc-add">+ Добавить</button>`;let holder=box.querySelector('.calc-lines');lines.filter(x=>x.category===cat).forEach(line=>{let row=document.createElement('div');row.className='calc-line';row.innerHTML=`<select><option value="">Другое</option>${items.filter(i=>i.category===cat).map(i=>`<option value="${i.id}" ${i.id==line.item_id?'selected':''}>${i.name} — ${money(+i.unit_price)} / ${i.unit_name}</option>`).join('')}</select><input placeholder="Название" value="${line.custom?line.name:''}"><label class="calc-money-input"><input type="number" step="0.01" value="${(+line.unit_price).toFixed(2)}"><span>₽</span></label><label class="calc-quantity-input"><input type="number" min="0" step="0.01" value="${line.quantity}"><span>Кол-во</span></label><strong></strong><button type="button" class="hover-action">×</button>`;let sync=()=>{let it=items.find(i=>i.id==row.querySelector('select').value);line.item_id=it?.id||null;line.custom=!it;line.name=it?.name||row.querySelectorAll('input')[0].value;line.unit_price=+(it?.unit_price||row.querySelectorAll('input')[1].value||0);line.quantity=+(row.querySelectorAll('input')[2].value||0);row.querySelectorAll('input')[0].style.display=it?'none':'';row.querySelector('.calc-money-input').style.display=it?'none':'';row.querySelector('strong').textContent=money(line.unit_price*line.quantity);calc()};row.querySelectorAll('input,select').forEach(x=>x.oninput=sync);row.querySelector('.hover-action').onclick=()=>{lines.splice(lines.indexOf(line),1);render()};holder.append(row);sync()});box.querySelector('.calc-add').onclick=()=>{lines.push({category:cat,item_id:null,name:'',unit_price:0,quantity:0,custom:true});render()};groupsEl.append(box)});calc()}
-const groupsEl=document.querySelector('#groups'),product=document.querySelector('#product-quantity'),hours=document.querySelector('#work-hours'),summary=document.querySelector('#summary');product.oninput=hours.oninput=calc;document.querySelector('#clear-calc').onclick=()=>{if(confirm('Открыть новый пустой расчёт?'))window.location.href="{% url 'calculator_home' %}?calculator="+calculatorType};document.querySelector('#estimate-form').onsubmit=()=>linesJson.value=JSON.stringify(lines);const linesJson=document.querySelector('#lines-json');render();
-</script>
-<script>
-  const baseCalculatorRender = render;
-  render = function () {
-    baseCalculatorRender();
-    document.querySelectorAll('.calc-group').forEach(function (box) {
-      const category = groups.find(function (group) { return group[1] === box.querySelector('h3').textContent; })[0];
-      box.querySelector('.calc-add').onclick = function () {
-        const first = items.find(function (item) { return item.category === category; });
-        lines.push({category: category, item_id: first ? first.id : null, name: first ? first.name : '', unit_price: +(first ? first.unit_price : 0), quantity: 0, custom: !first});
-        render();
-      };
-    });
-    document.querySelectorAll('.calc-money-input span').forEach(function (label) { label.textContent = 'Цена, ₽'; });
-  };
-  render();
+function render(){groupsEl.innerHTML='';groups.forEach(([cat,title])=>{let box=document.createElement('div');box.className='calc-group';box.innerHTML=`<h3>${title}</h3><div class="calc-lines"></div><button type="button" class="button-secondary calc-add">+ Добавить</button>`;let holder=box.querySelector('.calc-lines');lines.filter(x=>x.category===cat).forEach(line=>{let row=document.createElement('div');row.className='calc-line';row.innerHTML=`<select><option value="">Другое</option>${items.filter(i=>i.category===cat).map(i=>`<option value="${i.id}" ${i.id==line.item_id?'selected':''}>${i.name} — ${money(+i.unit_price)} / ${i.unit_name}</option>`).join('')}</select><input placeholder="Название" value="${line.custom?line.name:''}"><label class="calc-money-input"><input type="number" step="0.01" value="${(+line.unit_price).toFixed(2)}"><span>Цена, ₽</span></label><label class="calc-quantity-input"><input type="number" min="0" step="0.01" value="${line.quantity}"><span>Кол-во</span></label><strong></strong><button type="button" class="hover-action">×</button>`;let sync=()=>{let it=items.find(i=>i.id==row.querySelector('select').value);line.item_id=it?.id||null;line.custom=!it;line.name=it?.name||row.querySelectorAll('input')[0].value;line.unit_price=+(it?.unit_price||row.querySelectorAll('input')[1].value||0);line.quantity=+(row.querySelectorAll('input')[2].value||0);row.querySelectorAll('input')[0].style.display=it?'none':'';row.querySelector('.calc-money-input').style.display=it?'none':'';row.querySelector('strong').textContent=money(line.unit_price*line.quantity);calc()};row.querySelectorAll('input,select').forEach(x=>x.oninput=sync);row.querySelector('.hover-action').onclick=()=>{removedLines.push(line);lines.splice(lines.indexOf(line),1);render();document.getElementById('estimate-form').dispatchEvent(new Event('change'))};holder.append(row);sync()});box.querySelector('.calc-add').onclick=()=>{const first=items.find(i=>i.category===cat);lines.push({creation_key:crypto.randomUUID(),category:cat,item_id:first?.id||null,name:first?.name||'',unit_price:+(first?.unit_price||0),quantity:0,custom:!first});render();document.getElementById('estimate-form').dispatchEvent(new Event('change'))};groupsEl.append(box)});calc()}
+const groupsEl=document.querySelector('#groups'),product=document.querySelector('#product-quantity'),hours=document.querySelector('#work-hours'),summary=document.querySelector('#summary');product.oninput=hours.oninput=calc;document.querySelector('#clear-calc').onclick=()=>{if(confirm('Открыть новый пустой расчёт?'))window.location.href="{% url 'calculator_home' %}?calculator="+calculatorType};document.querySelector('#estimate-form').onsubmit=()=>{linesJson.value=JSON.stringify(lines);document.querySelector('#estimate-form').elements.removed_line_ids.value=JSON.stringify(removedLines.filter(line=>line.id).map(line=>line.id))};const linesJson=document.querySelector('#lines-json');render();
 </script>
 <script>
   // Save: "Сохранить расчёт" creates the estimate explicitly, so an idle
@@ -67,7 +51,9 @@ const groupsEl=document.querySelector('#groups'),product=document.querySelector(
       statusEl.className = 'autosave-status' + (kind ? ' autosave-status--' + kind : '');
     }
     function schedule() {
-      if (!ready || !autosaveEnabled) return;
+      if (!ready) return;
+      if (inFlight) { again = true; return; }
+      if (!autosaveEnabled) return;
       clearTimeout(timer);
       setStatus('Изменено…');
       timer = setTimeout(save, 900);
@@ -78,12 +64,22 @@ const groupsEl=document.querySelector('#groups'),product=document.querySelector(
       inFlight = true; again = false;
       setStatus('Сохранение…');
       linesJson.value = JSON.stringify(lines);
+      var sentRemoved = removedLines.filter(line => line.id).map(line => line.id);
+      form.elements.removed_line_ids.value = JSON.stringify(sentRemoved);
       var url = pk ? '/calculator/' + pk + '/save/' : createUrl;
       try {
         var res = await fetch(url, { method: 'POST', headers: { 'X-CSRFToken': csrf }, body: new FormData(form) });
         var out = await res.json();
         if (!res.ok) throw new Error(out.error || 'Не удалось сохранить.');
         if (out.pk && !pk) { pk = out.pk; history.replaceState(null, '', out.url); }
+        for (const saved of out.lines) {
+          for (const line of [...lines, ...removedLines]) {
+            if (saved.creation_key && saved.creation_key === line.creation_key) line.id = saved.id;
+          }
+        }
+        removedLines = removedLines.filter(line => line.id && !sentRemoved.includes(line.id));
+        form.elements.revision.value = out.revision;
+        if (out.replayed) again = true;
         autosaveEnabled = true;
         if (saveBtn) saveBtn.hidden = true;
         setStatus('Сохранено ' + out.saved_at, 'ok');
@@ -101,12 +97,11 @@ const groupsEl=document.querySelector('#groups'),product=document.querySelector(
     };
     form.addEventListener('input', schedule);
     form.addEventListener('change', schedule);
-    var baseRender = render;
-    render = function () { baseRender(); schedule(); };
     window.addEventListener('beforeunload', function () {
-      if (autosaveEnabled && timer && navigator.sendBeacon) {
+      if (autosaveEnabled && !inFlight && timer && navigator.sendBeacon) {
         clearTimeout(timer);
         linesJson.value = JSON.stringify(lines);
+        form.elements.removed_line_ids.value = JSON.stringify(removedLines.filter(line=>line.id).map(line=>line.id));
         var data = new FormData(form);
         data.append('csrfmiddlewaretoken', csrf);
         navigator.sendBeacon(pk ? '/calculator/' + pk + '/save/' : createUrl, data);
