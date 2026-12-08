@@ -237,9 +237,41 @@ class AddressedContextTests(SimpleTestCase):
                       {'id': 'b', 'version': 'v', 'doc_id': 2, 'location': 'строка 2', 'text': 'Цвет: синий'}]
             memory = SourceMemory(blocks, inventory, 'model')
             pending = [block for _, _, batch in memory.pending() for block in batch]
-            self.assertEqual(len(pending), 1)
-            self.assertEqual(len(pending[0]['occurrences']), 2)
-            self.assertEqual(memory.snapshot()['total'], 1)
+            self.assertEqual(len(pending), 2)
+            self.assertEqual(len({block['content_id'] for block in pending}), 1)
+            self.assertEqual(len({block['id'] for block in pending}), 2)
+            self.assertTrue(all(len(block['occurrences']) == 1 for block in pending))
+            self.assertEqual(memory.snapshot()['total'], 2)
+
+    def test_merged_rows_and_identical_images_have_separate_product_addresses(self):
+        # Two real document locations may carry the same image or requirement.
+        rows = [['Товар', 'Требования'], [{'text': 'Блокнот', 'rowspan': 2}, 'Формат А5'],
+                ['80 листов'], [{'text': 'Ежедневник', 'rowspan': 2}, 'Формат А5'], ['80 листов']]
+        docs = {1: {'url': 'spec', 'tables': [{'rows': rows}],
+                    'image_indexes': [1, 2], 'image_contexts': [
+                        {'table': 1, 'row': 3, 'cell_index': 0, 'nearby_cells': ['80 листов']},
+                        {'table': 1, 'row': 5, 'cell_index': 0, 'nearby_cells': ['80 листов']}]}}
+        memory = SourceMemory(document_blocks(docs, ['same-image', 'same-image']),
+                              [{'source_id': 1345, 'label': 'Блокнот'}, {'source_id': 1346, 'label': 'Ежедневник'}], 'model')
+        blocks = list(memory.blocks.values())
+        images = [block for block in blocks if block.get('image_index')]
+        self.assertEqual([block['owner_source_id'] for block in images], [1345, 1346])
+        self.assertEqual(images[0]['content_id'], images[1]['content_id'])
+        self.assertNotEqual(images[0]['id'], images[1]['id'])
+        for block, owner in zip(images, [1345, 1346]):
+            self.assertTrue(block['structure']['containing_cell_id'])
+            self.assertEqual(block['structure']['inherited_cells'][0]['text'], 'Блокнот' if owner == 1345 else 'Ежедневник')
+        for page, key, batch in memory.pending():
+            memory.save([{'id': b['id'], 'scope': 'global', 'source_ids': [], 'purposes': ['tz'],
+                          'facts': [{'quote': b['text'] or 'Синяя обложка'}]} for b in batch], batch, page, key)
+        memory.begin_assignment({'inventory': [1345, 1346]})
+        for owner, image in zip([1345, 1346], images):
+            key = memory.key(image['id'], memory.page_keys[0])
+            self.assertEqual(memory.records[key]['source_ids'], [owner])
+            visible = {b['fragment_id'] for b in memory.context({owner}, 'tz')}
+            self.assertIn(image['id'], visible)
+            self.assertNotIn(images[1 if owner == 1345 else 0]['id'], visible)
+        self.assertTrue(memory.binding_complete())
 
     def test_identical_table_values_with_different_headers_remain_distinct(self):
         blocks = [{'id': str(i), 'text': '10', 'table_context': {'table_start': [header]}}

@@ -2156,6 +2156,18 @@ def _staged_document_analysis(job, enricher):
         and candidate.diagnostics['stages'][name].get('outcome') != 'source_only'
         for name in ('structure', 'national_regime', 'tz'))
         and not any(gap.get('stage') in {'source_binding', 'structure', 'national_regime', 'tz'} for gap in candidate.diagnostics.get('analysis_gaps', []))), None)
+    from django.conf import settings
+    # A completed historical job is not evidence of current complete applicability.
+    # Compare the exact current document references, not just the old job's status.
+    if previous and settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED:
+        from tenders.source_memory import ADDRESS_CONTRACT
+        saved = previous.diagnostics.get('source_reading') or {}
+        if saved.get('address_contract') != ADDRESS_CONTRACT or not saved.get('binding_complete'):
+            previous = None
+        else:
+            current_memory = enricher._prepare_source_memory(job)
+            if not current_memory.binding_complete() or enricher.document_evidence.restored_refs != saved.get('records'):
+                previous = None
     adopted = False
     if previous and previous.diagnostics.get('source_reading', {}).get('storage') != 'documents':
         legacy_reading = previous.diagnostics.get('source_reading', {})
@@ -2180,8 +2192,6 @@ def _staged_document_analysis(job, enricher):
         _refresh_shared_risk(job, enricher)
         return {'created': [], 'state': previous.diagnostics['enrichment_state'], 'diagnostics': []}
 
-    from django.conf import settings
-    risk_published = False
     if getattr(settings, 'CALCULATION_V2_SOURCE_MEMORY_ENABLED', False):
         from tenders.services import TenderAIError
         for active_stage, execute in (('source_reading', enricher.read_source_memory), ('source_binding', enricher.bind_source_memory)):
@@ -2193,14 +2203,10 @@ def _staged_document_analysis(job, enricher):
                 stages[active_stage] = {**stages.get(active_stage, {}), 'state': 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'failed', 'outcome': 'source_only', 'warning': str(exc)}
                 job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
                 _publish_intake(job)
-            if active_stage == 'source_reading' and (job.diagnostics.get('source_reading') or {}).get('storage') == 'documents':
-                # The read facts are already durable. Neither risk publication
-                # nor its coverage waits for product assignment.
-                _refresh_shared_risk(job, enricher)
-                risk_published = True
-
-    if not risk_published:
-        _refresh_shared_risk(job, enricher)
+    # A legacy content-only reading is not yet a classification. Risk consumes
+    # the same current addresses, including the independently accepted conditions.
+    # Binding errors are caught above; they must not suppress independent risk.
+    _refresh_shared_risk(job, enricher)
 
     def ask(name, label, instruction, task, validator, limit, fallback):
         from tenders.services import TenderAIError

@@ -201,10 +201,10 @@ class DocumentEvidenceSmokeTests(TestCase):
         self.read(TenderComputeJob.objects.create(tender=self.tender))
         preview = DocumentPreview.objects.get(url=self.documents[0]['url'])
         facts = [fact for fact in preview.extraction['facts'].values() if fact['quote'] == 'Цвет синий.']
-        self.assertEqual(len(facts), 1)
-        fragment = preview.structure['fragments'][facts[0]['fragment_id']]
-        self.assertEqual(len(fragment['occurrences']), 2)
-        self.assertEqual(len({occurrence['location'] for occurrence in fragment['occurrences']}), 2)
+        self.assertEqual(len(facts), 2)
+        fragments = [preview.structure['fragments'][fact['fragment_id']] for fact in facts]
+        self.assertTrue(all(len(fragment['occurrences']) == 1 for fragment in fragments))
+        self.assertEqual(len({fragment['location'] for fragment in fragments}), 2)
 
     def test_document_proposal_keeps_reference_to_shared_reading(self):
         from .calculation_v2_pipeline import assess_quality, enrich_suspicious_tender

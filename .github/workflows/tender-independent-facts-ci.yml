@@ -1,7 +1,7 @@
 name: Independent tender facts regression
 on:
   push:
-    branches: [feature/tender-independent-facts, feature/identity-hermes-test-integration, feature/hermes-id-test-final, feature/canonical-evidence-binding]
+    branches: [feature/tender-independent-facts, feature/identity-hermes-test-integration, feature/hermes-id-test-final, feature/canonical-evidence-binding, feature/structural-document-addresses]
 permissions:
   contents: read
 concurrency:

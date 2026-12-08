@@ -4,7 +4,7 @@ from copy import deepcopy
 from django.db import DEFAULT_DB_ALIAS, transaction
 
 from tender_selection.models import DocumentPreview, TenderDocument, Tender
-from .source_memory import VERSION, signature, normalize_reading_scope, validate_reading, validate_extracted_facts
+from .source_memory import VERSION, signature, normalize_reading_scope, validate_reading, validate_extracted_facts, apply_structural_address
 from .tender_data import prepare_tender_for_write, document_preview_map
 
 
@@ -66,6 +66,7 @@ class DocumentEvidence:
         source_ids = {row['source_id'] for row in memory.inventory}
         saved_refs = {ref['id']: ref for ref in (self.job.diagnostics.get('source_reading') or {}).get('records', {}).values() if 'id' in ref}
         fragments, records, assignments, policies, history = {}, {}, {}, {}, {}
+        self.restored_refs = {}
         bindings = {link.pk: {} for link in self.links.values()}
         for link in self.links.values():
             for binding in link.assignments:
@@ -85,22 +86,32 @@ class DocumentEvidence:
                     continue
                 preview = self.previews[link.preview_id]
                 fragment_id = self.fragment_key(block, occurrence)
-                fragment = (preview.structure.get('fragments') or {}).get(fragment_id, {})
+                saved_fragments = preview.structure.get('fragments') or {}
+                fragment = saved_fragments.get(fragment_id, {})
+                legacy = False
                 if not fragment.get('read') or fragment.get('source_fragment_id') != identity:
-                    continue
+                    # Read-only compatibility: reuse exact saved content, never a content-wide product address.
+                    legacy_key = signature([VERSION, occurrence['version'], block['content_id']])
+                    fragment = saved_fragments.get(legacy_key, {})
+                    if not fragment.get('read') or fragment.get('source_fragment_id') != block['content_id']:
+                        continue
+                    legacy = True
                 facts = preview.extraction.get('facts', {})
                 if any(fact_key not in facts for fact_key in fragment.get('fact_keys', [])):
                     continue
                 extracted = [{field: value for field, value in facts[fact_key].items() if field != 'fragment_id'}
                              for fact_key in fragment.get('fact_keys', [])]
                 binding = None
-                if own_ref.get('binding_key'):
+                if legacy:
+                    if not extracted:
+                        continue  # No saved visual reading: use the normal reader.
+                elif own_ref.get('binding_key'):
                     binding = next((row for row in link.assignments if row.get('binding_key') == own_ref['binding_key']), None)
                 else:
                     binding = bindings[link.pk].get(fragment_id)
                 binding = binding or {'scope': 'unassigned', 'source_ids': [], 'reason': 'Назначение для этого тендера ещё не проверено.'}
                 original = reading_metadata(link, fragment_id, binding, self.job.pk)
-                row = normalize_reading_scope({**binding, 'id': identity, 'facts': extracted}, source_ids)
+                row = normalize_reading_scope(apply_structural_address({**binding, 'id': identity, 'facts': extracted}, block), source_ids)
                 for field in ('fragment_id', 'binding_key', 'assignment_policy', 'last_job_id', 'reading'):
                     row.pop(field, None)
                 try:
@@ -111,12 +122,15 @@ class DocumentEvidence:
                 policy = binding.get('assignment_policy')
                 # An old address is not a verified binding after its source disappeared.
                 assigned = policy and row.get('scope') == binding.get('scope') and row.get('source_ids') == binding.get('source_ids')
-                candidates.append((binding.get('last_job_id', 0), row, original, policy if assigned else None))
+                ref = {'id': identity, 'document_id': link.pk, 'fragment_id': fragment_id, 'binding_key': binding['binding_key']} if not legacy and binding.get('binding_key') else None
+                candidates.append((binding.get('last_job_id', 0), row, original, policy if assigned else None, ref))
             if not candidates:
                 continue
             # A repeated fragment can occur in multiple documents. A current read
             # uses the newest verified binding; an old job uses its exact saved ref.
-            _, row, original, policy = max(candidates, key=lambda candidate: candidate[0])
+            _, row, original, policy, ref = max(candidates, key=lambda candidate: candidate[0])
+            if ref:
+                self.restored_refs[key] = ref
             fragments[identity], records[key] = block, row
             history[key] = {field: value for field, value in original.items()
                             if field not in {'id', 'facts', 'fragment_id', 'binding_key', 'assignment_policy', 'last_job_id', 'reading'}}
@@ -216,7 +230,7 @@ class DocumentEvidence:
 
     def save_conditions(self, *, complete=True):
         memory = self.memory
-        if complete and (not memory.snapshot()['complete'] or memory.pending_assignments()):
+        if complete and not memory.binding_complete():
             raise ValueError('Чтение или привязка документов не завершены; общие условия не заменены.')
         refs = self.publish()['records']
         conditions = {purpose: [] for purpose in ('delivery', 'conditions')}
@@ -331,11 +345,8 @@ def risk_reading_context(tender, job):
         if not fragment.get('read') or fragment.get('source_fragment_id') != ref.get('id') or binding is None:
             complete = False
             continue
-        original = reading_metadata(link, fragment_id, binding, job.pk)
-        # A later verified applicability may clarify an unassigned reading;
-        # it cannot overwrite facts already confirmed as general conditions.
-        if original.get('scope') == 'unassigned' and binding.get('scope') in {'global', 'item'}:
-            original = binding
+        # Use the canonical current address of this job, not its historical classification.
+        original = binding
         scope, purposes = original.get('scope'), original.get('purposes') or []
         relevant = bool(set(purposes).intersection({'conditions', 'delivery'}))
         if scope not in {'global', 'item', 'unassigned', 'irrelevant'} or (scope != 'irrelevant' and not purposes):
