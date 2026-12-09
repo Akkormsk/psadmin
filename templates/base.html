@@ -49,7 +49,7 @@
     {% if request.user.is_superuser and not request.GET.workspace %}
     <button type="button" class="assistant-launcher" id="assistant-launcher" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
     <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true">
-        <header class="assistant-drawer__header"><div class="assistant-header-content"><section id="assistant-mode" class="assistant-mode" hidden><small>Режим работы</small><div class="assistant-mode__options" role="group" aria-label="Режим работы"><button type="button" data-agent-mode="openclaw" aria-pressed="false" hidden>OpenClaw</button><button type="button" data-agent-mode="hermes" aria-pressed="false">Hermes</button><button type="button" data-agent-mode="legacy" aria-pressed="false">Legacy</button><button type="button" data-agent-mode="auto" aria-pressed="false">Auto</button></div><small id="assistant-mode-description" aria-live="polite"></small></section><div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><button type="button" id="assistant-rename" class="assistant-rename" aria-label="Редактировать тему беседы" title="Редактировать тему беседы"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div><div class="assistant-meta-row"><small id="assistant-engine"></small><small id="assistant-context-summary">Контекст: текущий экран</small></div><small id="assistant-usage" hidden></small><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
+        <header class="assistant-drawer__header"><div class="assistant-header-content"><section id="assistant-mode" class="assistant-mode" hidden><small>Режим работы</small><div class="assistant-mode__options" role="group" aria-label="Режим работы"><button type="button" data-agent-mode="openclaw" aria-pressed="false" hidden>OpenClaw</button><button type="button" data-agent-mode="hermes" aria-pressed="false">Hermes</button><button type="button" data-agent-mode="legacy" aria-pressed="false">Legacy</button><button type="button" data-agent-mode="auto" aria-pressed="false">Auto</button></div><small id="assistant-mode-description" aria-live="polite"></small></section><div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><input id="assistant-title-input" class="assistant-title-input" aria-label="Название беседы" maxlength="120" hidden><button type="button" id="assistant-rename" class="assistant-rename" aria-label="Редактировать тему беседы" title="Редактировать тему беседы"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div><div class="assistant-meta-row"><small id="assistant-engine"></small><small id="assistant-context-summary">Контекст: текущий экран</small></div><small id="assistant-usage" hidden></small><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
         <div class="assistant-drawer__history"><button type="button" class="assistant-history__new" id="assistant-new">+ Новая беседа</button><div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div><button type="button" class="assistant-history__export" id="assistant-export">Ссылка</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить</button></div>
         <main class="assistant-drawer__messages" id="assistant-messages" aria-live="polite"></main>
         <form class="assistant-drawer__composer" id="assistant-composer"><input id="assistant-file" type="file" hidden><button class="assistant-composer__attach" id="assistant-attach" type="button" aria-label="Прикрепить файл">📎</button><textarea id="assistant-input" rows="2" placeholder="Спросите о расчёте или прикрепите файл…"></textarea><button class="assistant-composer__send" type="submit" aria-label="Отправить">➜</button></form>
@@ -59,7 +59,7 @@
       (function () {
         const launcher = document.getElementById("assistant-launcher"), drawer = document.getElementById("assistant-drawer");
         const close = document.getElementById("assistant-close"), fresh = document.getElementById("assistant-new");
-        const history = document.getElementById("assistant-history"), historyToggle = document.getElementById("assistant-history-toggle"), historyExport = document.getElementById("assistant-export"), historyClear = document.getElementById("assistant-history-clear"), messages = document.getElementById("assistant-messages"), topic = document.getElementById("assistant-topic"), contextSummary = document.getElementById("assistant-context-summary"), rename = document.getElementById("assistant-rename");
+        const history = document.getElementById("assistant-history"), historyToggle = document.getElementById("assistant-history-toggle"), historyExport = document.getElementById("assistant-export"), historyClear = document.getElementById("assistant-history-clear"), messages = document.getElementById("assistant-messages"), topic = document.getElementById("assistant-topic"), contextSummary = document.getElementById("assistant-context-summary"), rename = document.getElementById("assistant-rename"), titleInput = document.getElementById("assistant-title-input");
         const composer = document.getElementById("assistant-composer"), input = document.getElementById("assistant-input"), attachmentInput = document.getElementById("assistant-file"), attachmentButton = document.getElementById("assistant-attach");
         const lengthNotice = document.getElementById("assistant-length-notice"), lengthNoticeClose = document.getElementById("assistant-length-notice-close");
         const lengthNoticeSeen = new Set();
@@ -164,15 +164,24 @@
           topic.title = topic.textContent;
           renderCurrentContext();
         }
-        rename.addEventListener("click", function () {
-          if (!active || busy || creating) return;
-          const title = window.prompt("Название беседы", topic.textContent);
-          if (title === null || !title.trim() || title.trim() === topic.textContent) return;
-          const id = active;
+        function finishRename(save) {
+          if (titleInput.hidden) return;
+          const title = titleInput.value.trim(), id = active;
+          titleInput.hidden = true; topic.hidden = false; rename.hidden = false;
+          if (!save || !title || title === topic.textContent || !id || busy || creating) return;
           busy = true; syncControls();
-          fetch("/tenders/assistant/conversations/" + id + "/rename/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({title:title.trim()})})
+          fetch("/tenders/assistant/conversations/" + id + "/rename/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({title})})
             .then(checkedJson).then(data => { if (active === id) showContext(data.conversation); return refreshHistory(); })
             .catch(showError).finally(() => { busy = false; syncControls(); });
+        }
+        rename.addEventListener("click", function () {
+          if (!active || busy || creating) return;
+          titleInput.value = topic.textContent; topic.hidden = true; rename.hidden = true;
+          titleInput.hidden = false; titleInput.focus(); titleInput.select();
+        });
+        titleInput.addEventListener("blur", () => finishRename(true));
+        titleInput.addEventListener("keydown", function(event) {
+          if (event.key === "Enter") { event.preventDefault(); finishRename(true); }
         });
         function load(id) {
           if (busy || creating) return Promise.resolve();
@@ -229,7 +238,7 @@
             .finally(function () { historyExport.disabled = false; });
         });
         history.addEventListener("click", function (event) { const more = event.target.closest("[data-history-page]"); if (more) { more.disabled = true; refreshHistory(Number(more.dataset.historyPage)).catch(function () { more.disabled = false; }); return; } const choice = event.target.closest("[data-conversation-id]"); if (!choice) return; if (busy || creating) return; load(Number(choice.dataset.conversationId)); hideHistory(); });
-        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); shut(true); } }, true);
+        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); if (!titleInput.hidden) { finishRename(false); rename.focus(); } else shut(true); } }, true);
         document.addEventListener("click", function (event) { if (!drawer.classList.contains("is-open") || event.target.closest("#assistant-drawer, #assistant-launcher, .tender-requirements-drawer, .tender-requirements-overlay, .custom-select")) return; event.preventDefault(); event.stopImmediatePropagation(); shut(false); }, true);
         input.addEventListener("keydown", function (event) {
           if (event.key === "Enter" && !event.shiftKey) {
