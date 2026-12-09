@@ -2544,3 +2544,22 @@ body.workspace-embedded .provider-detail-page__card { display:grid; min-height:c
   .app-navigation { padding-right: 0; gap: 8px; }
   .app-switcher__links { position: fixed; top: 80px; left: 16px; right: 16px; }
 }
+
+/* Data / external integrations */
+.mcp-integrations{display:grid;gap:12px}
+.mcp-heading h2{margin:0 0 4px;font-size:20px}
+.mcp-card{display:grid;gap:10px;padding:16px 18px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-card);min-width:0}
+.mcp-card summary{cursor:pointer;font-weight:600}
+.mcp-form{display:grid;gap:16px;margin-top:16px}
+.mcp-form-row,.mcp-secret{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.mcp-form-row label{display:grid;gap:6px;flex:1 1 12rem}
+.mcp-secret input{flex:1 1 12rem;min-width:0}
+.mcp-card>.form-control{width:100%;box-sizing:border-box}
+.mcp-form fieldset{border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0}
+.mcp-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px}
+.mcp-options label{display:flex;align-items:center;gap:8px;font-size:13px}
+.mcp-grant{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.mcp-grant small{color:var(--ink-3)}
+.mcp-grant .provider-muted{overflow-wrap:anywhere;margin:4px 0}
+.data-tabs{flex-wrap:wrap}
+@media(max-width:480px){.mcp-grant{grid-template-columns:1fr}}

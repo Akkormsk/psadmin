@@ -2,6 +2,11 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+from .mcp_access import issue_grant, revoke_grant, read_options
+from .models import ExternalMCPGrant
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
@@ -16,14 +21,54 @@ def index(request):
 
 
 @login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
 def data(request):
+    if not request.user.is_superuser or not request.user.is_active:
+        raise PermissionDenied
     tab = request.GET.get("tab", "counterparties")
+    if tab == "integrations":
+        return _integrations(request)
+    if request.method == "POST":
+        return HttpResponse(status=405)
     return render(request, "core/data.html", {
         "tab": tab if tab in {"counterparties", "capabilities"} else "counterparties",
         "navigation_title": "Данные",
         "counterparties": Counterparty.objects.filter(is_active=True).prefetch_related("stage_links__stage").order_by("name"),
         "capabilities": ProcessDefinition.objects.filter(is_active=True).prefetch_related("counterparty_links").order_by("name"),
     })
+
+
+def _integrations(request):
+    from mysite.external_mcp import _enabled, HOST, PATH
+    token = error = None
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action == "issue":
+                token = issue_grant(request.user, request.POST.get("name", ""),
+                    request.POST.getlist("tools"), int(request.POST.get("days", "0")))
+            elif action == "revoke":
+                revoke_grant(request.user, int(request.POST.get("grant_id", "0")))
+                return redirect("/data/?tab=integrations")
+            else:
+                return HttpResponse(status=400)
+        except ValueError as exc:
+            error = str(exc)
+    options = read_options(request.user)
+    labels = dict(options)
+    now = timezone.now()
+    grants = list(ExternalMCPGrant.objects.filter(owner=request.user).order_by("-created_at"))
+    for grant in grants:
+        grant.active = grant.revoked_at is None and grant.expires_at > now
+        grant.tool_labels = ", ".join(labels.get(t, t) for t in grant.tools)
+    response = render(request, "core/data.html", {
+        "tab": "integrations", "navigation_title": "Данные", "grants": grants,
+        "read_options": options, "mcp_enabled": _enabled(),
+        "mcp_url": "https://" + HOST + PATH, "new_token": token, "integration_error": error,
+    })
+    response["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def _initials(user):

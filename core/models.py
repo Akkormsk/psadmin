@@ -63,3 +63,13 @@ class ProfileBackground(models.Model):
     class Meta:
         verbose_name = "Фон пользователя"
         verbose_name_plural = "Фоны пользователей"
+
+
+class ExternalMCPGrant(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    name = models.CharField("Интеграция", max_length=120)
+    digest = models.CharField(max_length=64, unique=True, editable=False)
+    tools = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
