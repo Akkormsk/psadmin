@@ -68,3 +68,25 @@ class ExternalMCPTests(TestCase):
         self.assertEqual(result["field_labels"], {"account": "Счёт"})
         self.assertEqual(result["display_values"], [{"account": "Карта"}])
         self.assertNotIn("display", result)
+
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_existing_bearer_uses_edited_catalogue_on_next_request(self, enabled):
+        from core.mcp_access import issue_grant, update_permissions, read_options
+        token = issue_grant(self.actor, "Editable", ["read_cash_transactions"], None)
+        def names():
+            reply = self.request("tools/list", {}, token)
+            self.assertEqual(reply.status_code, 200, reply.content)
+            return {entry["name"] for entry in json.loads(reply.content)["result"]["tools"]}
+        self.assertEqual(names(), {"read_cash_transactions", "describe_read"})
+        from core.models import ExternalMCPGrant
+        grant = ExternalMCPGrant.objects.get(owner=self.actor)
+        all_tools = {name for name, _ in read_options(self.actor)}
+        update_permissions(self.actor, grant.pk, list(all_tools))
+        self.assertEqual(names(), all_tools | {"describe_read"})
+        alternative = next(name for name in sorted(all_tools) if name != "read_cash_transactions")
+        update_permissions(self.actor, grant.pk, [alternative])
+        self.assertEqual(names(), {alternative, "describe_read"})
+        denied = self.request("tools/call", {"name": "read_cash_transactions", "arguments": {"plan": {"fields": ["id"], "limit": 1}}}, token)
+        payload = json.loads(denied.content)
+        self.assertTrue("error" in payload or payload["result"].get("isError"), payload)

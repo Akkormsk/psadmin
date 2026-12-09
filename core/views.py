@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
-from .mcp_access import issue_grant, revoke_grant, read_options
+from .mcp_access import issue_grant, revoke_grant, read_options, update_permissions
 from .models import ExternalMCPGrant
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -51,10 +51,12 @@ def _integrations(request):
     from tenders.models import OwnerFeedbackEvent
     from tenders.chat_usage import dialogue_usage
     token = error = new_grant_id = None
+    opened = request.GET.get("integration", "")
+    editing_permissions = False
     if request.method == "POST":
         action = request.POST.get("action")
         try:
-            if action in {"issue", "api_save", "api_remove", "api_adopt"} and not request.is_secure():
+            if action in {"issue", "permissions", "api_save", "api_remove", "api_adopt"} and not request.is_secure():
                 raise PermissionDenied
             if action == "issue":
                 duration = request.POST.get("days", "0")
@@ -63,6 +65,12 @@ def _integrations(request):
                     api_url=request.POST.get("api_url", ""), api_token=request.POST.get("api_token", ""),
                     api_model=request.POST.get("api_model", ""), api_kind=request.POST.get("api_kind", "chat_completions"))
                 new_grant_id = ExternalMCPGrant.objects.get(digest=hashlib.sha256(token.encode("ascii")).hexdigest()).pk
+            elif action == "permissions":
+                grant_id = int(request.POST.get("grant_id", "0"))
+                opened = str(grant_id)
+                editing_permissions = True
+                update_permissions(request.user, grant_id, request.POST.getlist("tools"))
+                return redirect(f"/data/?tab=integrations&integration={grant_id}#integration-{grant_id}")
             elif action == "api_save":
                 save_connection(request.user, int(request.POST.get("grant_id", "0")),
                     request.POST.get("api_url", ""), request.POST.get("api_token", ""),
@@ -89,6 +97,9 @@ def _integrations(request):
     for grant in grants:
         grant.active = grant.revoked_at is None and (grant.expires_at is None or grant.expires_at > now)
         grant.tool_labels = ", ".join(labels.get(t, t) for t in grant.tools)
+        grant.expanded = str(grant.pk) == opened or grant.pk == new_grant_id
+        grant.editing_permissions = editing_permissions and str(grant.pk) == opened
+        grant.selected_tools = grant.tools
         grant.recent_calls = list(grant.calls.filter(created_at__gte=now - timedelta(days=1)).order_by("-pk")[:10])
         config = getattr(grant, "agent_connection", None)
         grant.api = config if config is not None and config.owner_id == request.user.pk else None
@@ -100,7 +111,7 @@ def _integrations(request):
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,
         "read_options": options, "mcp_enabled": _enabled(), "pending_connections": pending,
-        "mcp_url": "https://" + HOST + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error,
+        "mcp_url": "https://" + HOST + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
     })
     response["Referrer-Policy"] = "same-origin"
     return response
