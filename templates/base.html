@@ -7,7 +7,7 @@
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
     <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261209-fluid-selects">
-    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-approved-header">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-edge-permissions">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -47,8 +47,8 @@
     {% block content %}{% endblock %}
     <div class="app-workspace-stack" id="app-workspace-stack" aria-live="polite"></div>
     {% if request.user.is_superuser and not request.GET.workspace %}
-    <button type="button" class="assistant-launcher" id="assistant-launcher" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
-    <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true">
+    <button type="button" class="assistant-launcher" id="assistant-launcher" aria-label="Открыть ассистента" title="Ассистент" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
+    <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true" inert>
         <header class="assistant-drawer__header">
           <div class="assistant-header-content">
             <div class="assistant-header-main">
@@ -302,8 +302,8 @@
           hideHistory(); create(requested);
         });
         function hideHistory() { history.hidden = true; historyToggle.setAttribute("aria-expanded", "false"); hideMore(); }
-        function open() { drawer.classList.add("is-open"); document.body.classList.add("assistant-open"); drawer.setAttribute("aria-hidden", "false"); launcher.setAttribute("aria-expanded", "true"); renderCurrentContext(); (active ? Promise.resolve() : create()).then(function () { input.focus(); }); }
-        function shut(focusLauncher) { if (settingsDialog.open) settingsDialog.close(); lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); hideHistory(); if (focusLauncher) launcher.focus(); }
+        function open() { drawer.classList.add("is-open"); document.body.classList.add("assistant-open"); drawer.inert = false; drawer.setAttribute("aria-hidden", "false"); launcher.setAttribute("aria-expanded", "true"); launcher.setAttribute("aria-label", "Свернуть ассистента"); renderCurrentContext(); (active ? Promise.resolve() : create()).then(function () { input.focus(); }); }
+        function shut(focusLauncher) { if (settingsDialog.open) settingsDialog.close(); lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.inert = true; drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); launcher.setAttribute("aria-label", "Открыть ассистента"); hideHistory(); if (focusLauncher) launcher.focus(); }
         launcher.addEventListener("click", function () { if (drawer.classList.contains("is-open")) shut(false); else open(); }); close.addEventListener("click", function () { shut(true); }); fresh.addEventListener("click", function () { create(); hideHistory(); });
         historyToggle.addEventListener("click", function () { hideMore(); const hidden = history.hidden; history.hidden = !hidden; historyToggle.setAttribute("aria-expanded", String(hidden)); });
         historyClear.addEventListener("click", function () { hideMore(); if (!window.confirm("Очистить историю бесед? Беседы Hermes и OpenClaw и беседы с запросами и квитанциями бизнес-операций сохранятся в архиве. Остальные беседы и их вложения будут удалены. Прайсы, расчёты и сохранённые знания не будут затронуты.")) return; if (busy || creating) return; busy = true; syncControls(); fetch("/tenders/assistant/conversations/clear/", {method:"POST", headers:{"X-CSRFToken":csrf()}}).then(function (response) { if (!response.ok) throw new Error(); active = null; busy = false; return create(); }).catch(showError).finally(function () { busy = false; syncControls(); }); });
