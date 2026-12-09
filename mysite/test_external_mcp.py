@@ -71,6 +71,51 @@ class ExternalMCPTests(TestCase):
 
 
     @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_calculator_catalogue_contract_and_real_catalog_rows(self, enabled):
+        from decimal import Decimal
+        from calculator.models import Estimate, PriceItem, CalculatorSettings
+        from core.mcp_access import issue_grant, PILOT_CALCULATE
+        from calculator.actions import calculate_estimate
+
+        CalculatorSettings.objects.update_or_create(pk=1, defaults={"hourly_rate": Decimal("550")})
+        paper = PriceItem.objects.create(category="paper", name="Synthetic SRA3",
+                                        unit_name="лист", unit_price=Decimal("12"))
+        printing = PriceItem.objects.create(category="xerox", name="Synthetic duplex side",
+                                            unit_name="отпечаток", unit_price=Decimal("10"))
+        token = issue_grant(self.actor, "Calculation", [PILOT_CALCULATE, "read_calculator_price_items"], None)
+        response = self.request("tools/list", {}, token)
+        self.assertEqual(response.status_code, 200, response.content)
+        entry = next(t for t in json.loads(response.content)["result"]["tools"] if t["name"] == PILOT_CALCULATE)
+        schema = entry["inputSchema"]
+        self.assertEqual(set(schema["required"]), {"product_quantity", "lines"})
+        self.assertNotIn("psadmin_turn_ref", schema["properties"])
+        line = schema["properties"]["lines"]["items"]
+        self.assertEqual(line["type"], "object")
+        self.assertEqual(set(line["required"]), {"category", "quantity"})
+        self.assertIn("item_id", line["properties"])
+        self.assertIn("paper", line["properties"]["category"]["enum"])
+        self.assertIn("read_calculator_price_items", entry["description"])
+        read = self.request("tools/call", {"name": "read_calculator_price_items", "arguments": {
+            "plan": {"fields": ["id", "category", "name", "unit_name"], "filters": [
+                {"field": "id", "op": "in", "value": [paper.pk, printing.pk]}], "limit": 2}}}, token)
+        self.assertEqual(read.status_code, 200, read.content)
+        data = json.loads(read.content)["result"]
+        self.assertFalse(data.get("isError"), data)
+        self.assertEqual({row["id"] for row in data["structuredContent"]["records"]}, {paper.pk, printing.pk})
+        args = {"calculator_type": "sheet", "product_quantity": 100, "work_hours": 1,
+                "lines": [{"category": "paper", "item_id": paper.pk, "quantity": 5},
+                          {"category": "xerox", "item_id": printing.pk, "quantity": 10}]}
+        response = self.request("tools/call", {"name": PILOT_CALCULATE, "arguments": args}, token)
+        self.assertEqual(response.status_code, 200, response.content)
+        result = json.loads(response.content)["result"]
+        self.assertFalse(result.get("isError"), result)
+        summary = result["structuredContent"]["summary"]
+        self.assertEqual(summary, {k: str(v) for k, v in calculate_estimate(args)[-1].items()})
+        self.assertEqual(Decimal(summary["material_cost"]), Decimal("160"))
+        self.assertEqual(Decimal(summary["cost_price"]), Decimal("710"))
+        self.assertFalse(Estimate.objects.exists())
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
     def test_existing_bearer_uses_edited_catalogue_on_next_request(self, enabled):
         from core.mcp_access import issue_grant, update_permissions, read_options
         token = issue_grant(self.actor, "Editable", ["read_cash_transactions"], None)
