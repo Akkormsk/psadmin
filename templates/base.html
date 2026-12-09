@@ -7,7 +7,7 @@
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
     <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261209-fluid-selects">
-    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-agent-dropdown">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-assistant-settings">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -49,10 +49,21 @@
     {% if request.user.is_superuser and not request.GET.workspace %}
     <button type="button" class="assistant-launcher" id="assistant-launcher" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
     <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true">
-        <header class="assistant-drawer__header"><div class="assistant-header-content"><div class="assistant-header-main"><div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><input id="assistant-title-input" class="assistant-title-input" aria-label="Название беседы" maxlength="120" hidden><button type="button" id="assistant-rename" class="assistant-rename" aria-label="Редактировать тему беседы" title="Редактировать тему беседы"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div><section id="assistant-mode" class="assistant-mode" hidden><select id="assistant-mode-select" data-customized="true" aria-label="Выбор агента"></select></section></div><div class="assistant-meta-row"><small id="assistant-engine"></small><small id="assistant-context-summary">Контекст: текущий экран</small></div><small id="assistant-usage" hidden></small><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
+        <header class="assistant-drawer__header"><div class="assistant-header-content"><div class="assistant-header-main"><div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><input id="assistant-title-input" class="assistant-title-input" aria-label="Название беседы" maxlength="120" hidden><button type="button" id="assistant-rename" class="assistant-rename" aria-label="Редактировать тему беседы" title="Редактировать тему беседы"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div></div><div class="assistant-meta-row"><small id="assistant-engine"></small><small id="assistant-context-summary">Контекст: текущий экран</small></div><small id="assistant-usage" class="assistant-debug-info" hidden></small><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" id="assistant-settings-open" class="assistant-settings-button" aria-label="Настройки ассистента" title="Настройки ассистента" aria-haspopup="dialog"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 2h3.4l.7 2.5 2 .9 2.3-1.2 2.4 2.4-1.2 2.3.9 2 2.2.8v3.2l-2.2.7-.9 2 1.2 2.3-2.4 2.4-2.3-1.2-2 .9-.7 2H10.3l-.7-2-2-.9-2.3 1.2-2.4-2.4 1.2-2.3-.9-2-2.2-.7v-3.2l2.2-.8.9-2-1.2-2.3 2.4-2.4 2.3 1.2 2-.9z" transform="translate(1 1) scale(.91)"/><circle cx="12" cy="12" r="3.2"/></svg></button><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
         <div class="assistant-drawer__history"><button type="button" class="assistant-history__new" id="assistant-new">+ Новая беседа</button><div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div><button type="button" class="assistant-history__export" id="assistant-export">Ссылка</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить</button></div>
         <main class="assistant-drawer__messages" id="assistant-messages" aria-live="polite"></main>
         <form class="assistant-drawer__composer" id="assistant-composer"><input id="assistant-file" type="file" hidden><button class="assistant-composer__attach" id="assistant-attach" type="button" aria-label="Прикрепить файл">📎</button><textarea id="assistant-input" rows="2" placeholder="Спросите о расчёте или прикрепите файл…"></textarea><button class="assistant-composer__send" type="submit" aria-label="Отправить">➜</button></form>
+        <dialog id="assistant-settings" class="assistant-settings" aria-labelledby="assistant-settings-title">
+          <header class="assistant-settings__header"><h2 id="assistant-settings-title">Настройки ассистента</h2><button id="assistant-settings-close" type="button" class="modal-close" aria-label="Закрыть настройки">×</button></header>
+          <div class="assistant-settings__body">
+            <section id="assistant-mode" class="assistant-mode" hidden>
+              <label for="assistant-mode-select">Агент</label>
+              <select id="assistant-mode-select" data-customized="true" aria-label="Выбор агента"></select>
+              <p>При смене агента создаётся новая беседа. Предыдущая сохраняется в истории.</p>
+            </section>
+            <section><label class="assistant-debug-toggle"><span><strong>Режим отладки</strong><small>Модель, время ответа, токены и стоимость, если она известна.</small></span><input type="checkbox" id="assistant-debug-toggle"></label></section>
+          </div>
+        </dialog>
     </aside>
     <script src="{% static 'core/chat-format.js' %}?v=20261209-bold"></script>
     <script>
@@ -70,6 +81,21 @@
         const modePanel = document.getElementById("assistant-mode");
         const modeSelect = document.getElementById("assistant-mode-select");
         const engineLabel = document.getElementById("assistant-engine");
+        const settingsDialog = document.getElementById("assistant-settings");
+        const settingsOpen = document.getElementById("assistant-settings-open");
+        const settingsClose = document.getElementById("assistant-settings-close");
+        const debugToggle = document.getElementById("assistant-debug-toggle");
+        const debugKey = "psadmin-assistant-debug";
+        try { debugToggle.checked = localStorage.getItem(debugKey) === "1"; } catch (error) {}
+        function applyDebug() { drawer.classList.toggle("assistant-debug-on", debugToggle.checked); }
+        applyDebug();
+        debugToggle.addEventListener("change", function () {
+          applyDebug();
+          try { localStorage.setItem(debugKey, debugToggle.checked ? "1" : "0"); } catch (error) {}
+        });
+        settingsOpen.addEventListener("click", function () { hideHistory(); if (!settingsDialog.open) settingsDialog.showModal(); });
+        settingsClose.addEventListener("click", function () { settingsDialog.close(); });
+        settingsDialog.addEventListener("close", function () { if (drawer.classList.contains("is-open")) settingsOpen.focus(); });
         let modeLabels = {};
         const engineName = engine => modeLabels[engine] || ({hermes:"Hermes", legacy:"Legacy", openclaw:"OpenClaw", timeweb:"Timeweb (архив)"})[engine] || "Внешний агент";
         const externalMode = engine => typeof engine === "string" && engine.startsWith("external:");
@@ -79,7 +105,7 @@
           modeSelect.disabled = locked;
           if (selectedMode) modeSelect.value = selectedMode;
           modeSelect.title = modeSelect.selectedOptions[0]?.textContent || "Выбор агента";
-          engineLabel.hidden = !modePanel.hidden && selectedMode === activeEngine;
+          engineLabel.hidden = !activeEngine;
           fresh.disabled = locked; historyToggle.disabled = locked; historyClear.disabled = locked; rename.disabled = locked || !active;
           const readOnly = locked || incompatible() || !active;
           input.disabled = readOnly; attachmentButton.disabled = readOnly || ["openclaw", "timeweb"].includes(activeEngine) || externalMode(activeEngine); composer.querySelector("button[type=submit]").disabled = readOnly;
@@ -136,7 +162,7 @@
         function render(items, usage) {
           const usageLine = document.getElementById("assistant-usage");
           usageLine.hidden = !usage;
-          if (usage && usage.engine === "external") usageLine.textContent = "Внешний агент · " + usage.turns + " сообщ. · " + (usage.total_tokens == null ? "токены неизвестны" : usage.total_tokens.toLocaleString("ru-RU") + " токенов") + " · стоимость не подтверждена";
+          if (usage && usage.engine === "external") usageLine.textContent = "Внешний агент · " + usage.turns + " сообщ. · " + (usage.total_tokens == null ? "токены неизвестны" : usage.total_tokens.toLocaleString("ru-RU") + " токенов") + (usage.actual_rub == null ? " · стоимость не подтверждена" : " · " + Number(usage.actual_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽");
           else if (usage) usageLine.textContent = "Hermes · " + usage.turns + " сообщ. · " + (usage.ordinary_tariff_estimate_rub == null ? "стоимость не определена" : "≈ " + Number(usage.ordinary_tariff_estimate_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽ без учёта кэша");
           updateLengthNotice(items);
           if (!items.length) {
@@ -150,18 +176,19 @@
             if (item.kind === "confirmation_required") { const action = item.data.action || {}; const details = (action.arguments || []).map(function (entry) { const value = entry.items ? "<ul class=\"assistant-card__detail-items\">" + entry.items.map(function (part) { return "<li>" + escape(part.text) + (part.hint ? "<small>" + escape(part.hint) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : escape(entry.value); return "<div><dt>" + escape(entry.label) + "</dt><dd>" + value + "</dd></div>"; }).join(""); extra = "<form class=\"assistant-card\" data-action-confirm>" + (action.name ? "<strong>" + escape(action.name) + "</strong>" : "") + (details ? "<dl class=\"assistant-card__details\">" + details + "</dl>" : "") + (action.description ? "<p><small>" + escape(action.description) + "</small></p>" : "") + "<div class=\"assistant-card__actions\"><button name=\"accept\" value=\"yes\" type=\"submit\">Подтвердить</button><button name=\"accept\" value=\"no\" type=\"submit\">Отменить</button></div></form>"; }
             const tw = item.data.external_usage || item.data.timeweb_usage;
             if (tw) {
-              const info = [tw.model || "Внешний агент", (tw.duration_ms / 1000).toFixed(1) + " с",
+              const info = [tw.model || "Внешний агент", tw.duration_ms == null ? "время неизвестно" : (tw.duration_ms / 1000).toFixed(1) + " с",
                 tw.input_tokens == null || tw.output_tokens == null ? "токены неизвестны" : tw.input_tokens + " вход / " + tw.output_tokens + " выход"];
+              info.push(tw.actual_rub == null ? "стоимость не подтверждена" : Number(tw.actual_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽");
               if (tw.cache_read_tokens != null) info.push("кэш: " + tw.cache_read_tokens);
               if (tw.cache_write_tokens != null) info.push("запись кэша: " + tw.cache_write_tokens);
               if (tw.reasoning_tokens != null) info.push("размышления: " + tw.reasoning_tokens);
               if (tw.finish_reason) info.push(tw.finish_reason === "length" ? "достигнут лимит ответа" : "завершение: " + tw.finish_reason);
-              extra += "<p><small>" + escape(info.join(" · ")) + "</small></p>";
+              extra += "<p class=\"assistant-debug-info\"><small>" + escape(info.join(" · ")) + "</small></p>";
             }
             const ocMetric = item.data.openclaw_usage;
-            if (ocMetric) extra += "<p><small>" + escape("OpenClaw · " + (ocMetric.duration_ms / 1000).toFixed(1) + " с · " + (ocMetric.input_tokens == null || ocMetric.output_tokens == null ? "токены неизвестны" : ocMetric.input_tokens + " вход / " + ocMetric.output_tokens + " выход")) + "</small></p>";
+            if (ocMetric) extra += "<p class=\"assistant-debug-info\"><small>" + escape("OpenClaw · " + (ocMetric.duration_ms / 1000).toFixed(1) + " с · " + (ocMetric.input_tokens == null || ocMetric.output_tokens == null ? "токены неизвестны" : ocMetric.input_tokens + " вход / " + ocMetric.output_tokens + " выход")) + "</small></p>";
             const metric = item.data.hermes_usage;
-            if (metric) extra += "<p><small>" + escape((metric.model ? (metric.model_source === "runtime" ? metric.model : "Настройка: " + metric.model) + " · " : "") + (metric.duration_ms == null ? "" : (metric.duration_ms / 1000).toFixed(1) + " с · ") + (metric.input_tokens == null || metric.output_tokens == null ? "токены неизвестны" : metric.input_tokens + " вход / " + metric.output_tokens + " выход") + (metric.ordinary_tariff_estimate_rub == null ? " · расход неизвестен" : " · ≈ " + Number(metric.ordinary_tariff_estimate_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽")) + "</small></p>";
+            if (metric) extra += "<p class=\"assistant-debug-info\"><small>" + escape((metric.model ? (metric.model_source === "runtime" ? metric.model : "Настройка: " + metric.model) + " · " : "") + (metric.duration_ms == null ? "" : (metric.duration_ms / 1000).toFixed(1) + " с · ") + (metric.input_tokens == null || metric.output_tokens == null ? "токены неизвестны" : metric.input_tokens + " вход / " + metric.output_tokens + " выход") + (metric.ordinary_tariff_estimate_rub == null ? " · расход неизвестен" : " · ≈ " + Number(metric.ordinary_tariff_estimate_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽")) + "</small></p>";
             const body = item.role === "assistant" && window.psAssistantFormat ? window.psAssistantFormat.render(item.text) : "<p>" + escape(item.text) + "</p>";
             return "<article data-event-id=\"" + item.id + "\" class=\"assistant-message assistant-message--" + escape(item.role) + "\">" + body + extra + messageTime(item.created_at) + "</article>";
           }).join("");
@@ -243,7 +270,7 @@
         });
         function hideHistory() { history.hidden = true; historyToggle.setAttribute("aria-expanded", "false"); }
         function open() { drawer.classList.add("is-open"); document.body.classList.add("assistant-open"); drawer.setAttribute("aria-hidden", "false"); launcher.setAttribute("aria-expanded", "true"); renderCurrentContext(); (active ? Promise.resolve() : create()).then(function () { input.focus(); }); }
-        function shut(focusLauncher) { lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); hideHistory(); if (focusLauncher) launcher.focus(); }
+        function shut(focusLauncher) { if (settingsDialog.open) settingsDialog.close(); lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); hideHistory(); if (focusLauncher) launcher.focus(); }
         launcher.addEventListener("click", function () { if (drawer.classList.contains("is-open")) shut(false); else open(); }); close.addEventListener("click", function () { shut(true); }); fresh.addEventListener("click", function () { create(); hideHistory(); });
         historyToggle.addEventListener("click", function () { const hidden = history.hidden; history.hidden = !hidden; historyToggle.setAttribute("aria-expanded", String(hidden)); });
         historyClear.addEventListener("click", function () { if (!window.confirm("Очистить историю бесед? Беседы Hermes и OpenClaw и беседы с запросами и квитанциями бизнес-операций сохранятся в архиве. Остальные беседы и их вложения будут удалены. Прайсы, расчёты и сохранённые знания не будут затронуты.")) return; if (busy || creating) return; busy = true; syncControls(); fetch("/tenders/assistant/conversations/clear/", {method:"POST", headers:{"X-CSRFToken":csrf()}}).then(function (response) { if (!response.ok) throw new Error(); active = null; busy = false; return create(); }).catch(showError).finally(function () { busy = false; syncControls(); }); });
@@ -265,7 +292,7 @@
             .finally(function () { historyExport.disabled = false; });
         });
         history.addEventListener("click", function (event) { const more = event.target.closest("[data-history-page]"); if (more) { more.disabled = true; refreshHistory(Number(more.dataset.historyPage)).catch(function () { more.disabled = false; }); return; } const choice = event.target.closest("[data-conversation-id]"); if (!choice) return; if (busy || creating) return; load(Number(choice.dataset.conversationId)); hideHistory(); });
-        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); if (!titleInput.hidden) { finishRename(false); rename.focus(); } else shut(true); } }, true);
+        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); if (settingsDialog.open) { settingsDialog.close(); } else if (!titleInput.hidden) { finishRename(false); rename.focus(); } else shut(true); } }, true);
         document.addEventListener("click", function (event) { if (!drawer.classList.contains("is-open") || event.target.closest("#assistant-drawer, #assistant-launcher, .tender-requirements-drawer, .tender-requirements-overlay, .custom-select")) return; event.preventDefault(); event.stopImmediatePropagation(); shut(false); }, true);
         input.addEventListener("keydown", function (event) {
           if (event.key === "Enter" && !event.shiftKey) {
