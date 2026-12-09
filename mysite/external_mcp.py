@@ -51,14 +51,15 @@ def _grant(auth):
     except DatabaseError:
         return None
     if managed is not None:
-        from core.mcp_access import PILOT_ACTIONS, PILOT_CASH_CREATE
+        from core.mcp_access import external_action_catalogue
+        actions = external_action_catalogue(managed.owner)
         tools = managed.tools
         if (managed.revoked_at is not None or (managed.expires_at is not None and managed.expires_at <= timezone.now())
                 or not isinstance(tools, list) or not 1 <= len(tools) <= 128
-                or any(not isinstance(t, str) or (t not in PILOT_ACTIONS and not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t)) for t in tools)):
+                or any(not isinstance(t, str) or (t not in actions and not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t)) for t in tools)):
             return None
         allowed = frozenset(tools) | {"describe_read"}
-        if PILOT_CASH_CREATE in allowed:
+        if any(name in allowed and not t["mcp_direct_read"] for name, t in actions.items()):
             allowed |= {"action_status"}
         return digest, managed.owner_id, allowed
     # Compatibility for existing operator-issued TEST pilot grants.
@@ -120,8 +121,7 @@ class ExternalMCPMiddleware:
         digest, actor_id, allowed = grant
         from tenders.mcp_bridge import MCPReadBridge
         from tenders.business_registry import AssistantToolError
-        from core.mcp_access import PILOT_ACTIONS
-        if allowed & PILOT_ACTIONS:
+        if any(name.startswith("action_") for name in allowed):
             from tenders.external_action_pilot import ExternalActionBridge
             bridge = ExternalActionBridge(actor_id=actor_id, digest=digest, allowed_tools=allowed)
         else:

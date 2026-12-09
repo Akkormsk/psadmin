@@ -37,7 +37,7 @@ class ManagedMCPGrantTests(TestCase):
     def test_invalid_scope(self, enabled):
         self.client.force_login(self.owner)
         self.client.post(self.url, {"action": "issue", "name": "Invalid",
-            "days": "7", "tools": ["action_cash_transaction_delete"]}, secure=True)
+            "days": "7", "tools": ["action_unregistered_example"]}, secure=True)
         self.assertFalse(ExternalMCPGrant.objects.exists())
 
     @patch("mysite.external_mcp._enabled", return_value=True)
@@ -118,7 +118,7 @@ class ManagedMCPGrantTests(TestCase):
         self.assertEqual(ExternalMCPGrant.objects.count(), 1)
         self.assertTrue(ExternalAgentConnection.objects.filter(pk=connection.pk, grant=grant).exists())
         self.assertTrue(ExternalMCPCall.objects.filter(pk=call.pk, grant=grant).exists())
-        for invalid in ([], ["action_cash_transaction_delete"], ["*"]):
+        for invalid in ([], ["action_unregistered_example"], ["*"]):
             response = self.client.post(self.url, {**payload, "tools": invalid}, secure=True)
             self.assertEqual(response.status_code, 200)
             self.assertContains(response, f'id="integration-{grant.pk}" open')
@@ -161,7 +161,9 @@ class ManagedMCPGrantTests(TestCase):
             return {tool["name"] for cell in by_id[section]["cells"] if cell["kind"] == kind for tool in cell["tools"]}
         self.assertIn(PILOT_CALCULATE, names("calculator", "read"))
         self.assertNotIn(PILOT_CALCULATE, names("calculator", "write"))
-        self.assertEqual(names("cash", "write"), {PILOT_CASH_CREATE})
+        self.assertIn(PILOT_CASH_CREATE, names("cash", "write"))
+        self.assertIn("action_cash_transaction_delete", names("cash", "write"))
+        self.assertIn("action_workboard_task_create", names("workboards", "write"))
         self.assertNotIn("read_finance_payroll_lines", names("finance", "read"))
         self.assertNotIn("read_finance_payroll_lines", names("payroll", "read"))
         self.assertIn("read_finance_payroll_lines", names("shared:finance+payroll", "read"))
@@ -178,3 +180,20 @@ class ManagedMCPGrantTests(TestCase):
         self.assertNotContains(response, 'value="action_cash_transaction_create" checked')
         self.client.post(self.url, {"action": "permissions", "grant_id": grant.pk, "tools": selected}, secure=True)
         self.assertEqual(_grant("Bearer " + token)[2], set(selected) | {"describe_read"})
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_all_registered_actions_selectable_without_auto_grant(self, enabled):
+        from core.mcp_access import issue_grant, read_options, action_options, update_permissions, permission_rows
+        from tenders.business_registry import published_business_actions, tool_name
+        token = issue_grant(self.owner, "Existing", ["read_cash_transactions"], None)
+        grant = ExternalMCPGrant.objects.get()
+        expected = {tool_name("action:" + t["id"]) for t in published_business_actions(self.owner)}
+        self.assertEqual(set(dict(action_options(self.owner))), expected)
+        self.assertEqual(_grant("Bearer " + token)[2], {"read_cash_transactions", "describe_read"})
+        rows = permission_rows(self.owner)
+        all_tools = [tool["name"] for row in rows for cell in row["cells"] for tool in cell["tools"]]
+        self.assertEqual(len(all_tools), len(set(all_tools)))
+        self.assertLessEqual(len(all_tools), 128)
+        update_permissions(self.owner, grant.pk, all_tools)
+        self.assertEqual(_grant("Bearer " + token)[2], set(all_tools) | {"describe_read", "action_status"})
+        self.assertNotIn("confirm_action", _grant("Bearer " + token)[2])
