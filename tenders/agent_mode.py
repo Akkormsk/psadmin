@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from .chat_errors import ChatEngineError
 
 
-MODES = {"hermes", "legacy", "auto", "openclaw", "timeweb"}
+MODES = {"hermes", "legacy", "auto", "openclaw"}
 
 
 def openclaw_available():
@@ -24,11 +24,11 @@ def switching_enabled():
 def configured_mode(user=None):
     """Persisted TEST choice takes precedence over the startup default."""
     if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
-        from core.timeweb_access import available as timeweb_available
+        from core.external_agent_access import available_modes
         from .models import ChatEngineControl
         saved = ChatEngineControl.objects.filter(pk=1).values_list("mode", flat=True).first()
-        if saved == "timeweb" and timeweb_available(user):
-            return "timeweb"
+        if saved in available_modes(user):
+            return saved
         if saved == "openclaw" and openclaw_available():
             return "openclaw"
         return "legacy"
@@ -39,7 +39,7 @@ def configured_mode(user=None):
         saved = ChatEngineControl.objects.filter(pk=1).values_list("mode", flat=True).first()
         if saved:
             mode = saved
-    if mode not in MODES or mode in {"openclaw", "timeweb"}:
+    if mode not in MODES or mode == "openclaw":
         raise ChatEngineError("Недопустимый режим ассистента. Требуется решение владельца.")
     return mode
 
@@ -91,20 +91,28 @@ def ensure_engine_allowed(engine_key, user=None):
     """Historical blank engine keys belong to Legacy, never to Hermes."""
     engine = engine_key or "legacy"
     mode = configured_mode(user)
-    if engine not in {"hermes", "legacy", "openclaw", "timeweb"} or (engine in {"openclaw", "timeweb"} and mode != engine) or mode not in {engine, "auto"}:
+    from core.external_agent_access import engine_id, configuration
+    if engine_id(engine) is not None:
+        if mode == engine and configuration(user, engine):
+            return engine
+        raise ChatEngineError("Эта интеграция недоступна или выбран другой агент.")
+    if engine not in {"hermes", "legacy", "openclaw"} or (engine == "openclaw" and mode != engine) or mode not in {engine, "auto"}:
         raise ChatEngineError("Эта беседа принадлежит другому агенту. Откройте беседу выбранного агента.")
     return engine
 
 
 def mode_state(user=None):
-    from core.timeweb_access import available as timeweb_available
+    from core.external_agent_access import available_modes
     modes = ["legacy"]
     if openclaw_available():
         modes.append("openclaw")
-    if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1" and timeweb_available(user):
-        modes.append("timeweb")
+    external = available_modes(user) if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1" else {}
+    modes.extend(external)
     if len(modes) > 1:
-        return {"mode": configured_mode(user), "switchable": True, "available_modes": modes}
+        state = {"mode": configured_mode(user), "switchable": True, "available_modes": modes}
+        if external:
+            state["mode_labels"] = external
+        return state
     return {"mode": configured_mode(user), "switchable": switching_enabled()
             and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") != "1"}
 
@@ -142,13 +150,14 @@ def create_with_mode(user, title, context, requested=None):
         from .openclaw_chat import owner_enabled
         if not owner_enabled(user):
             raise ChatEngineError("OpenClaw недоступен.")
-    if requested == "timeweb":
-        from core.timeweb_access import configuration
-        if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") != "1" or not configuration(user):
-            raise ChatEngineError("Подключите Timeweb в разделе Данные → Интеграции.")
-    if requested not in (None, "legacy", "openclaw", "timeweb") and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
-        raise ChatEngineError("Локальный Hermes отключён.")
-    if requested is not None and (not switching_enabled() or requested not in MODES):
+    from core.external_agent_access import engine_id, configuration
+    external = engine_id(requested) is not None
+    if external:
+        if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") != "1" or not configuration(user, requested):
+            raise ChatEngineError("Настройте API интеграции в разделе Данные → Интеграции.")
+    if requested not in (None, "legacy", "openclaw") and not external and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
+        raise ChatEngineError("Этот режим недоступен.")
+    if requested is not None and (not switching_enabled() or (requested not in MODES and not external)):
         raise ChatEngineError("Выбор этого режима недоступен.")
     if switching_enabled():
         control = _locked_control()

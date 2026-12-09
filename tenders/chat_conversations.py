@@ -144,6 +144,7 @@ def clear_conversations(user):
         payload__kind="confirmation_required", payload__data__origin="external_mcp_action",
     ).values_list("interaction_id", flat=True))
     protected.update(conversations.filter(engine_key__in=["hermes", "openclaw", "timeweb"]).values_list("pk", flat=True))
+    protected.update(conversations.filter(engine_key__startswith="external:").values_list("pk", flat=True))
     if conversations.filter(engine_key="hermes", context__hermes_turn__state__in=["running", "unknown"]).exists():
         raise ValueError("Нельзя очищать историю до завершения или сверки запуска Hermes.")
     protected.update(OwnerFeedbackEvent.objects.filter(
@@ -159,12 +160,15 @@ def create_conversation(user, title="", context=None):
     context = context if isinstance(context, dict) else {}
     context = {key: str(value)[:240] for key, value in context.items() if key in {"page", "label", "tender_id", "line_id"} and value not in (None, "")}
     from .agent_mode import new_engine
-    return OwnerInteraction.objects.create(
-        status="open",
-        engine_key=new_engine(user),
-        question=title,
-        context={"kind": CONVERSATION_KIND, "title": title, "owner_id": user.pk, "business_context": context},
-    )
+    from core.external_agent_access import engine_id
+    engine = new_engine(user)
+    state = {"kind": CONVERSATION_KIND, "title": title, "owner_id": user.pk, "business_context": context}
+    if engine_id(engine) is not None:
+        from core.models import ExternalMCPGrant
+        grant = ExternalMCPGrant.objects.get(pk=engine_id(engine), owner=user)
+        state["integration_id"] = grant.pk
+        state["engine_label"] = grant.name
+    return OwnerInteraction.objects.create(status="open", engine_key=engine, question=title, context=state)
 
 
 def conversation_for_user(user, conversation_id):
@@ -178,6 +182,7 @@ def serialize_conversation(conversation):
         "business_context": conversation.context.get("business_context", {}),
         "created_at": conversation.created_at.isoformat(),
         "engine": conversation.engine_key or "legacy",
+        "engine_label": conversation.context.get("engine_label"),
     }
 
 
@@ -224,8 +229,9 @@ def add_assistant_message(conversation, text, kind="text", data=None):
 def respond(conversation, user, text, context=None, attachments=None):
     from .agent_mode import ensure_engine_allowed
     engine = ensure_engine_allowed(conversation.engine_key, user)
-    if engine == "timeweb":
-        from .timeweb_chat import respond_native
+    from core.external_agent_access import engine_id
+    if engine_id(engine) is not None:
+        from .external_agent_chat import respond_native
         return respond_native(conversation, user, text, context, attachments)
     if engine == "openclaw":
         from .openclaw_chat import respond_native

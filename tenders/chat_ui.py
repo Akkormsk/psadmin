@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
+from core.external_agent_access import engine_id
 from .agent_mode import ensure_engine_allowed, mode_state, create_with_mode, chat_operation
 from .business_registry import AssistantToolError
 from .chat_conversations import add_assistant_message, clear_conversations, conversation_for_user, create_conversation, message_attachments, respond, serialize_conversation, serialize_debug_journal, serialize_messages, upload_attachment
@@ -207,7 +208,7 @@ def conversation_attachment(request, conversation_id):
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
     try:
         ensure_engine_allowed(conversation.engine_key, request.user)
-        if conversation.engine_key in {"openclaw", "timeweb"}:
+        if conversation.engine_key in {"openclaw", "timeweb"} or engine_id(conversation.engine_key) is not None:
             raise ChatEngineError("Этот агент в TEST поддерживает только текст.")
         attachment = upload_attachment(conversation, request.user, request.FILES.get("file"))
     except ChatEngineError as exc:
@@ -231,7 +232,7 @@ def conversation_action_confirm(request, conversation_id, event_id):
             ensure_engine_allowed(conversation.engine_key, request.user)
         except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
-        if conversation.engine_key in {"openclaw", "timeweb"}:
+        if conversation.engine_key in {"openclaw", "timeweb"} or engine_id(conversation.engine_key) is not None:
             return JsonResponse({"detail": "Этот агент подключён только для чтения."}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}

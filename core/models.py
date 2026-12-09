@@ -75,9 +75,14 @@ class ExternalMCPGrant(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
 
 
-class TimewebAgentConnection(models.Model):
-    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    base_url = models.URLField("OpenAI URL", max_length=240)
+class ExternalAgentConnection(models.Model):
+    # A null grant is an unassigned historical configuration, never executable.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    grant = models.OneToOneField(ExternalMCPGrant, on_delete=models.PROTECT,
+                                related_name="agent_connection", null=True, blank=True)
+    base_url = models.URLField("URL агента", max_length=2048)
+    api_kind = models.CharField(max_length=32, default="chat_completions")
+    api_model = models.CharField("Модель API", max_length=200, blank=True, default="")
     encrypted_token = models.BinaryField(editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
