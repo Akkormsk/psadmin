@@ -1,16 +1,16 @@
 import json
 from decimal import Decimal
+from uuid import uuid4
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .models import CalculatorSettings, Estimate, EstimateGroup, PriceItem
-from .actions import CalculatorActionError, bulk_estimates as run_bulk_estimates, delete_estimate as delete_saved_estimate, duplicate_estimate as duplicate_saved_estimate, save_estimate as save_shared_estimate
+from .actions import CalculatorActionError, estimate_lines, bulk_estimates as run_bulk_estimates, delete_estimate as delete_saved_estimate, duplicate_estimate as duplicate_saved_estimate, save_estimate as save_shared_estimate
 
 
 def _settings():
@@ -26,10 +26,13 @@ def _estimate_for_user(request, pk):
 
 def _persist_estimate(request, estimate):
     """Parse the posted calculator state and write it to ``estimate``
-    (creating one when it is ``None``). Returns ``(estimate, error)`` —
+    (creating one when it is ``None``). Returns ``(result, error)`` —
     ``error`` is a message string when nothing was saved. Shared by the
     plain form POST and the autosave endpoint."""
     values = {
+        "request_key": request.POST.get("request_key"),
+        "revision": request.POST.get("revision"),
+        "removed_line_ids": request.POST.get("removed_line_ids", "[]"),
         "calculator_type": request.POST.get("calculator_type", Estimate.TYPE_SHEET),
         "lines": request.POST.get("lines_json", "[]"),
         "product_quantity": request.POST.get("product_quantity", 1),
@@ -40,13 +43,15 @@ def _persist_estimate(request, estimate):
     try:
         result = save_shared_estimate(request.user, values, estimate.pk if estimate else None)
     except CalculatorActionError as exc:
-        return estimate, str(exc)
-    return Estimate.objects.get(pk=result["estimate_id"]), None
+        return None, str(exc)
+    return result, None
 
 
 @login_required
 def home(request, pk=None):
     estimate = _estimate_for_user(request, pk) if pk else None
+    if pk and estimate is None:
+        raise Http404
     settings = _settings()
     calculator_type = estimate.calculator_type if estimate else request.GET.get("calculator", Estimate.TYPE_SHEET)
     if calculator_type not in {Estimate.TYPE_SHEET, Estimate.TYPE_WIDE}:
@@ -55,16 +60,14 @@ def home(request, pk=None):
         posted_type = request.POST.get("calculator_type")
         if posted_type in {Estimate.TYPE_SHEET, Estimate.TYPE_WIDE}:
             calculator_type = posted_type
-        estimate, error = _persist_estimate(request, estimate)
+        result, error = _persist_estimate(request, estimate)
         if error:
             messages.error(request, error)
         else:
             messages.success(request, "Расчёт сохранён.")
-            return redirect("calculator_estimate", pk=estimate.pk)
+            return redirect("calculator_estimate", pk=result["estimate_id"])
 
-    initial_lines = []
-    if estimate:
-        initial_lines = [{"category": line.category, "item_id": line.price_item_id, "name": line.name_snapshot, "unit_price": str(line.unit_price_snapshot), "quantity": str(line.quantity), "custom": line.is_custom} for line in estimate.lines.select_related("price_item")]
+    initial_lines = estimate_lines(estimate) if estimate else []
     items = [{"id": item.pk, "category": item.category, "name": item.name, "unit_name": item.unit_name, "unit_price": str(item.effective_unit_price)} for item in PriceItem.objects.filter(is_active=True).select_related("base_item")]
     estimates = Estimate.objects.filter(owner=request.user) if not request.user.is_superuser else Estimate.objects.all()
     estimates = list(estimates.filter(calculator_type=calculator_type).select_related("owner", "owner__profile", "group").defer("owner__profile__avatar_data"))
@@ -78,7 +81,7 @@ def home(request, pk=None):
         estimate_sections.append({"group": group, "estimates": grouped_estimates, "total": total})
     if ungrouped:
         estimate_sections.append({"group": None, "estimates": ungrouped, "total": None})
-    return render(request, "calculator/sheet.html", {"settings": settings, "calculator_type": calculator_type, "items_json": json.dumps(items, ensure_ascii=False), "initial_lines_json": json.dumps(initial_lines, ensure_ascii=False), "estimate": estimate, "estimate_sections": estimate_sections})
+    return render(request, "calculator/sheet.html", {"settings": settings, "calculator_type": calculator_type, "items_json": json.dumps(items, ensure_ascii=False), "initial_lines_json": json.dumps(initial_lines, ensure_ascii=False), "estimate": estimate, "estimate_sections": estimate_sections, "request_key": str(uuid4()), "revision": estimate.updated_at.isoformat() if estimate else ""})
 
 
 @login_required
@@ -91,14 +94,14 @@ def save_estimate(request, pk=None):
         estimate = _estimate_for_user(request, pk)
         if estimate is None:
             raise Http404
-    estimate, error = _persist_estimate(request, estimate)
+    result, error = _persist_estimate(request, estimate)
     if error:
         return JsonResponse({"error": error}, status=400)
     return JsonResponse({
-        "pk": estimate.pk,
-        "url": reverse("calculator_estimate", args=[estimate.pk]),
-        "saved_at": timezone.localtime(estimate.updated_at).strftime("%H:%M"),
-        "standard": estimate.summary_snapshot.get("standard", ""),
+        **result,
+        "pk": result["estimate_id"],
+        "url": reverse("calculator_estimate", args=[result["estimate_id"]]),
+        "standard": result["summary"].get("standard", ""),
     })
 
 

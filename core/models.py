@@ -63,3 +63,35 @@ class ProfileBackground(models.Model):
     class Meta:
         verbose_name = "Фон пользователя"
         verbose_name_plural = "Фоны пользователей"
+
+
+class ExternalMCPGrant(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    name = models.CharField("Интеграция", max_length=120)
+    digest = models.CharField(max_length=64, unique=True, editable=False)
+    tools = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+
+class ExternalAgentConnection(models.Model):
+    # A null grant is an unassigned historical configuration, never executable.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    grant = models.OneToOneField(ExternalMCPGrant, on_delete=models.PROTECT,
+                                related_name="agent_connection", null=True, blank=True)
+    base_url = models.URLField("URL агента", max_length=2048)
+    api_kind = models.CharField(max_length=32, default="chat_completions")
+    api_model = models.CharField("Модель API", max_length=200, blank=True, default="")
+    encrypted_token = models.BinaryField(editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ExternalMCPCall(models.Model):
+    grant = models.ForeignKey(ExternalMCPGrant, on_delete=models.CASCADE, related_name="calls")
+    tool = models.CharField(max_length=120)
+    arguments = models.TextField()
+    result = models.TextField()
+    status = models.PositiveSmallIntegerField()
+    duration_ms = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)

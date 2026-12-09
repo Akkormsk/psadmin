@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -175,21 +176,41 @@ class SheetCalculatorTests(TestCase):
 
     def test_autosave_creates_then_updates_a_single_estimate(self):
         self.client.force_login(self.user)
-        lines = json.dumps([{"category": "paper", "item_id": self.item.pk, "quantity": 25, "custom": False}])
-
-        created = self.client.post(reverse("calculator_estimate_create"), {
-            "name": "Автосохранение", "product_quantity": 100, "work_hours": "1.0", "lines_json": lines,
-        })
+        row = {"category": "paper", "item_id": self.item.pk, "quantity": 25, "custom": False,
+               "creation_key": str(uuid4())}
+        payload = {"name": "Автосохранение", "product_quantity": 100, "work_hours": "1.0",
+                   "request_key": str(uuid4()), "lines_json": json.dumps([row])}
+        created = self.client.post(reverse("calculator_estimate_create"), payload)
         self.assertEqual(created.status_code, 200)
-        pk = created.json()["pk"]
+        saved = created.json()
+        pk, line_id = saved["pk"], saved["lines"][0]["id"]
+        retry = self.client.post(reverse("calculator_estimate_create"), payload).json()
+        self.assertEqual((retry["pk"], retry["lines"][0]["id"]), (pk, line_id))
         self.assertEqual(Estimate.objects.filter(owner=self.user).count(), 1)
-
-        updated = self.client.post(reverse("calculator_estimate_save", args=[pk]), {
-            "name": "Автосохранение 2", "product_quantity": 200, "work_hours": "1.0", "lines_json": lines,
-        })
-        self.assertEqual(updated.status_code, 200)
-        self.assertEqual(Estimate.objects.filter(owner=self.user).count(), 1)
-        self.assertEqual(Estimate.objects.get().name, "Автосохранение 2")
+        url = reverse("calculator_estimate_save", args=[pk])
+        row["id"], row["quantity"] = line_id, 40
+        payload.update(name="Автосохранение 2", product_quantity=200, revision=saved["revision"],
+                       lines_json=json.dumps([row]))
+        updated = self.client.post(url, payload)
+        self.assertEqual(updated.status_code, 200, updated.content)
+        saved = updated.json()
+        estimate = Estimate.objects.get(pk=pk)
+        self.assertEqual(estimate.name, "Автосохранение 2")
+        self.assertEqual(estimate.lines.get().pk, line_id)
+        self.assertEqual(estimate.lines.get().quantity, Decimal("40"))
+        # A stale repeat or an omitted row cannot overwrite the calculation.
+        self.assertEqual(self.client.post(url, payload).status_code, 400)
+        payload.update(revision=saved["revision"], lines_json="[]")
+        self.assertEqual(self.client.post(url, payload).status_code, 400)
+        self.assertTrue(estimate.lines.get().is_active)
+        # Explicit removal retains the old line and its financial snapshot.
+        payload["removed_line_ids"] = json.dumps([line_id])
+        removed = self.client.post(url, payload)
+        self.assertEqual(removed.status_code, 200, removed.content)
+        self.assertEqual(removed.json()["lines"], [])
+        self.assertEqual(estimate.lines.get().pk, line_id)
+        self.assertFalse(estimate.lines.get().is_active)
+        self.assertEqual(estimate.lines.get().quantity, Decimal("40"))
 
     def test_autosave_reports_invalid_input_without_saving(self):
         self.client.force_login(self.user)

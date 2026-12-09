@@ -67,7 +67,7 @@ def page(request, pk=None):
     saved = visible_estimates(request.user).select_related("order__workboard_card__board")
     estimate = get_object_or_404(saved, pk=pk) if pk is not None else None
     if estimate:
-        lines = [stored_line(estimate, line) for line in estimate.lines.all()]
+        lines = [stored_line(estimate, line) for line in estimate.lines.filter(is_active=True)]
         card = getattr(estimate.order, "workboard_card", None)
         board_url = None
         if card and card.board.created_by_id == request.user.pk:
@@ -80,6 +80,7 @@ def page(request, pk=None):
         card, board_url, summary, lines = None, None, _display_summary({}, delivery=0, extra=0), []
     initial = {
         "lines": lines, "request_key": str(uuid4()),
+        "revision": estimate.updated_at.isoformat() if estimate else None,
         "summary": summary,
         "coefficient": str(estimate.coefficient if estimate else OrderEstimate._meta.get_field("coefficient").default),
         "vat": str(estimate.vat_rate_snapshot if estimate else OrderEstimate._meta.get_field("vat_rate_snapshot").default),

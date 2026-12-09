@@ -8,3 +8,5 @@
 **/*.dump
 __pycache__
 **/__pycache__
+
+legacy_agent/archive/

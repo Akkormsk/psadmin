@@ -6,6 +6,11 @@ from .models import AttributeConceptHint, CascadeConfigVersion, CascadeLabPreset
 class TenderLineInline(admin.TabularInline):
     model = TenderLine
     extra = 0
+    can_delete = False
+    readonly_fields = tuple(field.name for field in TenderLine._meta.fields)
+
+    def has_add_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(TenderEstimate)
@@ -15,6 +20,15 @@ class TenderEstimateAdmin(admin.ModelAdmin):
     search_fields = ("tender_number", "name", "owner__first_name", "owner__last_name")
     autocomplete_fields = ("owner",)
     inlines = (TenderLineInline,)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(UnitAlias)

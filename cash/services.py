@@ -22,8 +22,8 @@ def balance_for_date(operation_date, account):
         opening = reconciliation.cash_balance if account == CashTransaction.ACCOUNT_CASH else reconciliation.card_balance
         start_date = reconciliation.effective_date
 
-    before_day = CashTransaction.objects.filter(account=account, operation_date__lt=operation_date)
-    today = CashTransaction.objects.filter(account=account, operation_date=operation_date)
+    before_day = CashTransaction.objects.filter(is_active=True, account=account, operation_date__lt=operation_date)
+    today = CashTransaction.objects.filter(is_active=True, account=account, operation_date=operation_date)
     if start_date:
         before_day = before_day.filter(operation_date__gte=start_date)
         today = today.filter(operation_date__gte=start_date)

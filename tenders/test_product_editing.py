@@ -52,6 +52,8 @@ class ProductEditingTests(TestCase):
             self.save(state)
 
     def test_add_exclude_and_keep_route_history(self):
+        self.save(product_editor(self.tender))
+        old_line = self.tender.estimates.get().lines.get()
         component = self.good.components.get()
         plan = ComponentRoutePlan.objects.create(commercial_item=self.good, component=component)
         state = product_editor(self.tender)
@@ -59,6 +61,9 @@ class ProductEditingTests(TestCase):
         self.save(state)
         self.good.refresh_from_db()
         self.assertEqual(self.good.status, 'excluded')
+        old_line.refresh_from_db()
+        self.assertFalse(old_line.is_active)
+        self.assertEqual(old_line.commercial_item_id, self.good.pk)
         self.assertTrue(ComponentRoutePlan.objects.filter(pk=plan.pk).exists())
         self.assertEqual(product_editor(self.tender)['items'][0]['name'], 'Коробка')
         build_commercial_items(tender=self.tender)
@@ -265,6 +270,9 @@ class ProductEditingTests(TestCase):
         self.assertEqual(tender2.v2_source_items.get().original_text, 'Ручка')
 
     def test_component_removal_does_not_repurpose_historical_component(self):
+        original_component = self.good.components.get()
+        self.save(product_editor(self.tender))
+        original_line = self.tender.estimates.get().lines.get()
         state = product_editor(self.tender)
         state['items'][0]['components'] = [dict(key='new-part', name='Лента', quantity='2', unit='шт', mode='manual', cost_entry='total', total='3')]
         self.save(state)
@@ -275,7 +283,8 @@ class ProductEditingTests(TestCase):
         component.refresh_from_db()
         self.assertEqual(component.name, 'Лента')
         self.assertEqual(component.status, 'superseded')
-        self.assertNotEqual(self.good.components.get(status='active').pk, component.pk)
+        self.assertEqual(self.good.components.get(status='active').pk, original_component.pk)
+        self.assertEqual(self.tender.estimates.get().lines.get(is_active=True).pk, original_line.pk)
 
     def test_edited_route_uses_working_inputs_and_retains_plan(self):
         from .models import ProcessDefinition, TenderComputeJob
@@ -636,7 +645,7 @@ class ProductEditingTests(TestCase):
         self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
         other.refresh_from_db()
         self.assertEqual((other.pk, other.material_unit, other.nmck_unit, other.requirements), before)
-        reconcile_working_route_prices(plan, plan.component, [])
+        reconcile_working_route_prices(plan, plan.component)
         self.assertEqual(set(estimate.lines.values_list('pk', flat=True)), ids)
         other.refresh_from_db()
         self.assertEqual((other.pk, other.material_unit, other.nmck_unit, other.requirements), before)
@@ -671,7 +680,7 @@ class ProductEditingTests(TestCase):
 
     def test_route_structure_edit_keeps_prices_and_records_observation(self):
         from django.urls import reverse
-        from .models import ProcessDefinition, TenderComputeJob, OwnerFeedbackEvent, OwnerInteraction
+        from .models import ComponentOperationStep, ProcessDefinition, TenderComputeJob, OwnerFeedbackEvent, OwnerInteraction, TenderComputeWorkUnit
         from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
         from .product_editing import save_manual_step
         self.save(product_editor(self.tender))
@@ -687,6 +696,9 @@ class ProductEditingTests(TestCase):
         job.save(update_fields=['status'])
         route = source_route_snapshots(self.tender)[self.source.pk]
         a, b = route['steps']
+        work = TenderComputeWorkUnit.objects.create(job=job, operation_step_id=b['id'],
+            engine_key='test', dedupe_key='old-price', input_fingerprint='saved', result={'cost': '2000'})
+        work.operation_steps.add(b['id'])
         save_manual_step(self.user, self.tender.pk, self.source.pk, route['plan_id'], a['id'], 'total', '1000')
         save_manual_step(self.user, self.tender.pk, self.source.pk, route['plan_id'], b['id'], 'total', '2000')
         line_id = self.tender.estimates.get().lines.get().pk
@@ -703,6 +715,11 @@ class ProductEditingTests(TestCase):
         new = source_route_snapshots(self.tender)[self.source.pk]
         self.assertEqual(new['steps'][0]['id'], a['id'])
         self.assertNotEqual(new['steps'][1]['id'], b['id'])
+        self.assertEqual(ComponentOperationStep.objects.get(pk=b['id']).status, 'superseded')
+        work.refresh_from_db()
+        self.assertEqual(work.operation_step_id, b['id'])
+        self.assertEqual(list(work.operation_steps.values_list('pk', flat=True)), [b['id']])
+        self.assertEqual(work.result, {'cost': '2000'})
         self.assertEqual(new['steps'][0]['price_total'], '1000.00')
         self.assertNotIn('price_total', new['steps'][1])
         line = self.tender.estimates.get().lines.get()
@@ -723,6 +740,7 @@ class ProductEditingTests(TestCase):
         response = self.client.post(url, payload, content_type='application/json', secure=True)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(len(source_route_snapshots(self.tender)[self.source.pk]['steps']), 1)
+        self.assertEqual(ComponentOperationStep.objects.get(pk=a['id']).status, 'superseded')
         self.assertFalse(self.tender.estimates.get().lines.get().requirements['card_edit']['known'])
 
         # An additional step uses the same registry and remains unpriced.

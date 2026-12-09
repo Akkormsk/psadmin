@@ -1,0 +1,154 @@
+name: MCP READ contract
+on:
+  push:
+    branches: [feature/hermes-implementation, feature/identity-hermes-test-integration, feature/hermes-id-test-final, feature/external-mcp-openclaw]
+    paths:
+      - 'tenders/mcp_bridge.py'
+      - 'templates/base.html'
+      - 'calculator/actions.py'
+      - 'calculator/business_capabilities.py'
+      - 'tenders/chat_conversations.py'
+      - 'tenders/agent_mode.py'
+      - 'tenders/chat_errors.py'
+      - 'tenders/chat_usage.py'
+      - 'tenders/models.py'
+      - 'tenders/migrations/0073_chat_engine_control.py'
+      - 'static/core/chat-mode.css'
+      - 'tenders/test_chat_admin_gate.py'
+      - 'tenders/test_chat_sharing.py'
+      - 'tenders/test_document_evidence.py'
+      - 'tender_selection/test_card_navigation.py'
+      - 'tenders/test_agent_mode.py'
+      - 'mysite/hermes_private_mcp.py'
+      - 'mysite/mcp_transport.py'
+      - 'mysite/external_mcp.py'
+      - 'mysite/test_external_mcp.py'
+      - 'deploy/vds/retire_test_hermes.py'
+      - 'tenders/hermes_chat.py'
+      - 'deploy/vds/activate_test_hermes.py'
+      - 'tenders/test_mcp_bridge.py'
+      - 'tenders/test_mcp_business.py'
+      - 'legacy_agent/test_assistant_confirmations.py'
+      - 'legacy_agent/test_assistant_read_sources.py'
+      - 'orders/business_capabilities.py'
+      - 'tenders/management/commands/audit_business_capabilities.py'
+      - 'tenders/business_action_requests.py'
+      - 'tenders/business_registry.py'
+      - 'legacy_agent/**'
+      - 'tenders/test_agent_boundaries.py'
+      - 'tenders/board_access.py'
+      - 'tenders/model_call_policy.py'
+      - 'tenders/services.py'
+      - 'tender_selection/ai_gateway.py'
+      - 'tender_selection/services.py'
+      - 'tenders/views.py'
+      - 'tenders/business_capabilities.py'
+      - 'tenders/provider_knowledge.py'
+      - 'tenders/production_actions.py'
+      - 'tender_selection/business_capabilities.py'
+      - 'legacy_agent/test_assistant_tools.py'
+      - 'tenders/business_read.py'
+      - 'tenders/chat_ui.py'
+      - 'tender_selection/models.py'
+      - 'tenders/mcp_http.py'
+      - 'tenders/test_mcp_http.py'
+      - 'requirements-mcp.txt'
+      - 'mysite/mcp_test_proxy.py'
+      - 'mysite/mcp_pilot_settings.py'
+      - 'tenders/management/commands/run_mcp_pilot.py'
+      - 'scripts/test_mcp_public_pilot.py'
+      - 'deploy/vds/compose.test.yml'
+      - 'tender_selection/test_eis_intake_rules.py'
+      - '.github/workflows/mcp-read-contract.yml'
+      - '**/business_capabilities.py'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: sqlite
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: MCP SDK, shared READ and real loopback HTTP tests
+        run: python manage.py test tenders.test_agent_boundaries tenders.test_agent_mode tenders.test_chat_admin_gate tenders.test_mcp_bridge tenders.test_mcp_http mysite.test_external_mcp legacy_agent.test_assistant_external tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
+      - name: Structured business operations must not call a second model
+        run: python manage.py test legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_counterparty_creation_reuses_the_provider_form_workflow legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_production_counterparty_draft_uses_the_shared_executor legacy_agent.test_assistant_tools.AssistantToolRegistryTests.test_feedback_draft_is_reviewable_before_global_mutation --noinput -v 2
+      - name: Verify monitor regressions under TEST manual environment
+        env:
+          PSADMIN_MANUAL_SYNC_UI: '1'
+          TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+        run: python manage.py test tender_selection.test_eis_intake_rules.LiveMonitorStatusTests tender_selection.test_eis_intake_rules.UniversalMonitorTests --noinput -v 2
+      - name: Exercise isolated fixture and actual TEST proxy over Unix socket
+        run: |
+          sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /mcp-socket
+          PYTHONPATH="$PWD" python scripts/test_mcp_public_pilot.py
+  postgres:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin
+          POSTGRES_USER: psadmin
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U psadmin -d psadmin"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin
+      DB_USER: psadmin
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: Verify the shared registry, real SQL ranking and confirmation on PostgreSQL
+        run: python manage.py test tenders.test_mcp_business legacy_agent.test_assistant_confirmations legacy_agent.test_assistant_read_sources --noinput -v 2
+
+      - name: Reproduce real TEST mode and previously failing release regressions
+        env:
+          PSADMIN_MANUAL_SYNC_UI: '1'
+          TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+          CALCULATION_V2_SOURCE_MEMORY_ENABLED: '1'
+          EIS_DIRECT_INTAKE: '0'
+        run: python manage.py test tenders.test_chat_sharing tenders.test_agent_mode tenders.test_document_evidence tender_selection.test_card_navigation --noinput -v 2
+
+  legacy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: sqlite
+      PSADMIN_AGENT_MODE: legacy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
+      - name: Legacy and shared regression suite (offline)
+        run: python manage.py test legacy_agent tenders.test_chat_history tenders.test_chat_sharing tenders.test_business_read_presentation tenders.test_board_access --noinput -v 1

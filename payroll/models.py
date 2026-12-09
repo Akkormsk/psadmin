@@ -29,6 +29,7 @@ class OrderRecord(models.Model):
 
     order_number = models.CharField("Номер заказа", max_length=100)
     gross_profit = models.DecimalField("Валовая прибыль", max_digits=12, decimal_places=2)
+    is_active = models.BooleanField("Учитывать в прибыли", default=True)
     record_type = models.CharField(
         "Тип записи",
         max_length=10,
@@ -45,12 +46,12 @@ class OrderRecord(models.Model):
     )
     manager = models.ForeignKey(
         settings.AUTH_USER_MODEL, verbose_name="Менеджер",
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="managed_order_records",
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, verbose_name="Создал",
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="created_order_records",
     )
     created_at = models.DateTimeField("Создано", auto_now_add=True)

@@ -47,19 +47,36 @@ class OperatingExpenseActionTests(TestCase):
     def setUp(self):
         self.admin = get_user_model().objects.create_superuser(username="expense-admin", password="password")
 
-    def test_shared_expense_actions_update_open_periods_and_delete_only_open_copies(self):
+    def test_shared_expense_actions_preserve_period_ids_and_closed_values(self):
         open_period = FinancialPeriod.objects.create(code="2026-10")
         closed_period = FinancialPeriod.objects.create(code="2026-09", is_closed=True)
-        created = save_operating_expenses(self.admin, {"new": {"name": "Аренда", "amount": "10000"}})
+        from .views import period_financials
+        from .actions import FinanceActionError
+        baseline = period_financials(open_period.code)["expense_total"]
+        created = save_operating_expenses(self.admin, {"new": {"name": "Тестовый расход", "amount": "10000"}})
+        with self.assertRaises(FinanceActionError):
+            save_operating_expenses(self.admin, {"new": {"name": "Тестовый расход", "amount": "1"}})
         expense_id = created["created_id"]
-        self.assertEqual(open_period.expenses.get(template_id=expense_id).amount, Decimal("10000"))
-        save_operating_expenses(self.admin, {"updates": [{"id": expense_id, "name": "Аренда офиса", "amount": "12000"}]})
+        original = open_period.expenses.get(template_id=expense_id)
+        self.assertEqual(original.amount, Decimal("10000"))
+        save_operating_expenses(self.admin, {"updates": [{"id": expense_id, "name": "Тестовый расход — уточнён", "amount": "12000"}]})
         self.assertEqual(open_period.expenses.get(template_id=expense_id).amount, Decimal("12000"))
         from .models import PeriodExpense
-        PeriodExpense.objects.create(period=closed_period, template_id=expense_id, name="Аренда офиса", amount="12000")
+        closed = PeriodExpense.objects.create(period=closed_period, template_id=expense_id, name="Тестовый расход — уточнён", amount="12000")
         delete_operating_expense(self.admin, expense_id)
-        self.assertFalse(open_period.expenses.filter(template_id=expense_id).exists())
-        self.assertTrue(PeriodExpense.objects.filter(period=closed_period, template_id=None, name="Аренда офиса").exists())
+        original.refresh_from_db(); closed.refresh_from_db()
+        self.assertFalse(original.is_active)
+        self.assertTrue(closed.is_active)
+        self.assertEqual(closed.template_id, expense_id)
+        self.assertEqual(closed.amount, Decimal("12000"))
+        self.assertEqual(period_financials(open_period.code)["expense_total"], baseline)
+        save_operating_expenses(self.admin, {"updates": [{"id": expense_id, "is_active": True, "amount": "13000"}]})
+        original.refresh_from_db(); closed.refresh_from_db()
+        self.assertTrue(original.is_active)
+        self.assertEqual(original.amount, Decimal("13000"))
+        self.assertEqual(closed.amount, Decimal("12000"))
+        self.assertEqual(open_period.expenses.get(template_id=expense_id).pk, original.pk)
+        self.assertEqual(period_financials(open_period.code)["expense_total"], baseline + Decimal("13000"))
 
 
 class CalculationPeriodOptionsTests(TestCase):
@@ -287,4 +304,23 @@ class OrderRecordsOnSalaryPageTests(TestCase):
             reverse("finance:orders_delete", args=[self.manager_record.pk]), {"period": "2026-04"}
         )
         self.assertEqual(response.status_code, 302)
-        self.assertFalse(OrderRecord.objects.filter(pk=self.manager_record.pk).exists())
+        self.manager_record.refresh_from_db()
+        self.assertFalse(self.manager_record.is_active)
+        self.assertEqual(self.manager_record.gross_profit, Decimal("150000.00"))
+        from .views import period_financials
+        self.assertEqual(period_financials("2026-04")["order_total"], Decimal("250000.00"))
+
+    def test_closed_period_rejects_record_changes_and_retains_identity(self):
+        from .actions import FinanceActionError, create_order_record, update_order_record, delete_order_record, set_financial_period_state
+        set_financial_period_state(self.admin, "2026-04", closed=True)
+        data = {"record_type": OrderRecord.RECORD_ORDER, "order_number": "5005",
+                "gross_profit": "1", "accounting_period": "2026-04", "manager": self.manager.pk}
+        for method, args in ((create_order_record, (data,)),
+                             (update_order_record, (self.manager_record.pk, data | {"accounting_period": "2026-08"})),
+                             (delete_order_record, (self.manager_record.pk,))):
+            with self.assertRaises(FinanceActionError):
+                method(self.admin, *args)
+        self.manager_record.refresh_from_db()
+        self.assertTrue(self.manager_record.is_active)
+        self.assertEqual(self.manager_record.accounting_period, "2026-04")
+        self.assertEqual(self.manager_record.gross_profit, Decimal("150000.00"))

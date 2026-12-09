@@ -1,7 +1,16 @@
+from datetime import timedelta
+import hashlib
+
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_http_methods
+from .mcp_access import issue_grant, revoke_grant, read_options, action_options, permission_rows, update_permissions
+from .models import ExternalMCPGrant
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
@@ -15,15 +24,100 @@ def index(request):
     return render(request, "core/index.html")
 
 
+@sensitive_post_parameters("api_token")
 @login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
 def data(request):
+    if not request.user.is_superuser or not request.user.is_active:
+        raise PermissionDenied
     tab = request.GET.get("tab", "counterparties")
+    if tab == "integrations":
+        return _integrations(request)
+    if request.method == "POST":
+        return HttpResponse(status=405)
     return render(request, "core/data.html", {
         "tab": tab if tab in {"counterparties", "capabilities"} else "counterparties",
         "navigation_title": "Данные",
         "counterparties": Counterparty.objects.filter(is_active=True).prefetch_related("stage_links__stage").order_by("name"),
         "capabilities": ProcessDefinition.objects.filter(is_active=True).prefetch_related("counterparty_links").order_by("name"),
     })
+
+
+def _integrations(request):
+    from mysite.external_mcp import _enabled, public_host, PATH
+    from .external_agent_access import save_connection, remove_connection, adopt_connection, engine_key
+    from .models import ExternalAgentConnection
+    from tenders.models import OwnerFeedbackEvent
+    from tenders.chat_usage import dialogue_usage
+    token = error = new_grant_id = None
+    opened = request.GET.get("integration", "")
+    editing_permissions = False
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action in {"issue", "permissions", "api_save", "api_remove", "api_adopt"} and not request.is_secure():
+                raise PermissionDenied
+            if action == "issue":
+                duration = request.POST.get("days", "0")
+                token = issue_grant(request.user, request.POST.get("name", ""),
+                    request.POST.getlist("tools"), None if duration == "unlimited" else int(duration),
+                    api_url=request.POST.get("api_url", ""), api_token=request.POST.get("api_token", ""),
+                    api_model=request.POST.get("api_model", ""), api_kind=request.POST.get("api_kind", "chat_completions"))
+                new_grant_id = ExternalMCPGrant.objects.get(digest=hashlib.sha256(token.encode("ascii")).hexdigest()).pk
+            elif action == "permissions":
+                grant_id = int(request.POST.get("grant_id", "0"))
+                opened = str(grant_id)
+                editing_permissions = True
+                update_permissions(request.user, grant_id, request.POST.getlist("tools"))
+                return redirect(f"/data/?tab=integrations&integration={grant_id}#integration-{grant_id}")
+            elif action == "api_save":
+                save_connection(request.user, int(request.POST.get("grant_id", "0")),
+                    request.POST.get("api_url", ""), request.POST.get("api_token", ""),
+                    request.POST.get("api_model", ""), request.POST.get("api_kind", "chat_completions"))
+                return redirect("/data/?tab=integrations")
+            elif action == "api_remove":
+                remove_connection(request.user, int(request.POST.get("grant_id", "0")))
+                return redirect("/data/?tab=integrations")
+            elif action == "api_adopt":
+                adopt_connection(request.user, int(request.POST.get("grant_id", "0")), int(request.POST.get("connection_id", "0")))
+                return redirect("/data/?tab=integrations")
+            elif action == "revoke":
+                revoke_grant(request.user, int(request.POST.get("grant_id", "0")))
+                return redirect("/data/?tab=integrations")
+            else:
+                return HttpResponse(status=400)
+        except ValueError as exc:
+            error = str(exc)
+    options = read_options(request.user)
+    actions = action_options(request.user)
+    labels = dict(options + actions)
+    now = timezone.now()
+    grants = list(ExternalMCPGrant.objects.filter(owner=request.user).select_related("agent_connection").order_by("-created_at"))
+    pending = list(ExternalAgentConnection.objects.filter(owner=request.user, grant__isnull=True).order_by("pk"))
+    for grant in grants:
+        grant.active = grant.revoked_at is None and (grant.expires_at is None or grant.expires_at > now)
+        grant.tool_labels = ", ".join(labels.get(t, t) for t in grant.tools)
+        grant.expanded = str(grant.pk) == opened or grant.pk == new_grant_id
+        grant.editing_permissions = editing_permissions and str(grant.pk) == opened
+        grant.selected_tools = grant.tools
+        grant.permission_rows = permission_rows(request.user, grant.tools)
+        grant.tool_labels = "; ".join(row["label"] + ": " + ", ".join(("чтение" if cell["kind"] == "read" else "запись") + (" (частично)" if cell["partial"] else "") for cell in row["cells"] if cell["count"]) for row in grant.permission_rows if any(cell["count"] for cell in row["cells"]))
+        grant.recent_calls = list(grant.calls.filter(created_at__gte=now - timedelta(days=1)).order_by("-pk")[:10])
+        config = getattr(grant, "agent_connection", None)
+        grant.api = config if config is not None and config.owner_id == request.user.pk else None
+        receipts = OwnerFeedbackEvent.objects.filter(
+            interaction__engine_key=engine_key(grant.pk), interaction__context__owner_id=request.user.pk,
+            scope="assistant_conversation", payload__data__external_usage__isnull=False,
+        ).order_by("-pk").values_list("payload", flat=True)[:100]
+        grant.usage = dialogue_usage(list(receipts))
+    response = render(request, "core/data.html", {
+        "tab": "integrations", "navigation_title": "Данные", "grants": grants,
+        "read_options": options, "action_options": actions, "permission_rows": permission_rows(request.user), "mcp_enabled": _enabled(), "pending_connections": pending,
+        "mcp_url": "https://" + public_host() + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
+    })
+    response["Referrer-Policy"] = "same-origin"
+    return response
 
 
 def _initials(user):

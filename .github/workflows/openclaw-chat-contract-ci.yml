@@ -1,0 +1,36 @@
+name: OpenClaw chat contract CI
+on:
+  pull_request:
+    branches: [test-server]
+    paths:
+      - 'tenders/openclaw_chat.py'
+      - 'tenders/test_openclaw_chat.py'
+      - 'tenders/agent_mode.py'
+      - 'tenders/chat_conversations.py'
+      - 'tenders/chat_ui.py'
+      - 'templates/base.html'
+      - '.github/workflows/openclaw-chat-contract-ci.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+      MODULBANK_AUTOSYNC_ENABLED: '0'
+      OASIS_AUTOSYNC_ENABLED: '0'
+      TENDER_AUTOPULL_ENABLED: '0'
+      EIS_DIRECT_INTAKE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py check
+      - run: python manage.py test tenders.test_openclaw_chat tenders.test_agent_mode --noinput -v 2

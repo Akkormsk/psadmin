@@ -557,8 +557,8 @@ class TenderHistory(models.Model):
     updated_at = models.DateTimeField("История обновлена", default=timezone.now, editable=False)
 
     # Compact direct-EIS search index. Never retains raw XML or attachments.
-    eis_index = models.JSONField(default=dict, blank=True)
-    eis_observed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    eis_index = models.JSONField("Индекс ЕИС", default=dict, blank=True)
+    eis_observed_at = models.DateTimeField("Дата наблюдения в ЕИС", null=True, blank=True, db_index=True)
 
     class Meta:
         db_table = "tender_selection_incomingtrace"
@@ -566,6 +566,28 @@ class TenderHistory(models.Model):
         indexes = [models.Index(fields=["archived_at", "source"], name="tender_history_archive_idx")]
         verbose_name = "История тендера"
         verbose_name_plural = "История тендеров"
+
+    @classmethod
+    def assistant_read_annotations(cls):
+        """Rank saved complete economics, not guessed prices or incomplete costs."""
+        from django.db.models import Case, Value, When
+        from django.db.models.fields.json import KeyTextTransform
+        from django.db.models.functions import Cast
+
+        result = {}
+        for snapshot, prefix, label in (
+            ("participation_snapshot", "planned", "Перед торгами"),
+            ("completion_snapshot", "completed", "При завершении"),
+        ):
+            for key, unit in (("profit", "чистая прибыль, ₽"), ("roi", "ROI, %")):
+                field = models.DecimalField(f"{label}: {unit}", max_digits=24, decimal_places=4, null=True)
+                result[f"{prefix}_{key}"] = Case(
+                    When(**{f"{snapshot}__complete": True,
+                            f"{snapshot}__{key}__regex": r"^-?[0-9]{1,20}(\.[0-9]{1,4})?$"},
+                         then=Cast(KeyTextTransform(key, snapshot), field)),
+                    default=Value(None), output_field=field,
+                )
+        return result
 
     def __str__(self):
         return self.purchase_number

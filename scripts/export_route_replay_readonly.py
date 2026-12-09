@@ -5,7 +5,7 @@ import os
 import zlib
 
 
-def collect_snapshot():
+def collect_snapshot(number=None):
     from django.conf import settings
     from django.core import serializers
     from django.db.models import Q
@@ -17,14 +17,19 @@ def collect_snapshot():
     from tenders.gateway_budget import model_catalog
 
     tenders = Tender.objects.exclude(status=Tender.DISMISSED).filter(v2_compute_jobs__isnull=False).distinct().order_by('pk')
+    if number:
+        tenders = tenders.filter(purchase_number=number)
     tender_ids = list(tenders.values_list('pk', flat=True))
+    if number and len(tender_ids) != 1:
+        raise ValueError('Expected exactly one tender with a saved analysis')
     sources = TenderSourceItem.objects.filter(tender_id__in=tender_ids).order_by('pk')
     links = TenderDocument.objects.filter(tender_id__in=tender_ids).order_by('pk')
     urls = {doc['url'] for tender in tenders for doc in parse_notification(tender.notification_raw).get('documents', []) if doc.get('url')}
     fixtures = []
     def append(query, fields=None):
         fixtures.extend(json.loads(serializers.serialize('json', query, **({'fields': fields} if fields else {}))))
-    append(tenders, ['purchase_number', 'law', 'title', 'object_info', 'notification_raw', 'status', 'review', 'conditions', 'outcome_status'])
+    append(tenders, ['purchase_number', 'law', 'title', 'object_info', 'notification_raw', 'status', 'review', 'conditions', 'outcome_status', 'risk_assessment',
+        'risk_assessment_docs', 'risk_checked_at', 'risk_error', 'data_version', 'source'])
     append(ProcessDefinition.objects.order_by('pk'))
     append(TenderComputeJob.objects.filter(tender_id__in=tender_ids).order_by('pk'))
     append(sources)
@@ -50,7 +55,8 @@ def main():
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute('SET TRANSACTION READ ONLY')
-        snapshot = collect_snapshot()
+        # Existing export can now be scoped to one explicitly selected case.
+        snapshot = collect_snapshot(os.getenv('INSPECT_TENDER_NUMBER') or None)
         encoded = base64.b64encode(zlib.compress(json.dumps(snapshot, ensure_ascii=False).encode())).decode()
         print(json.dumps({'offline_intake_snapshot': encoded, 'tenders': len(snapshot['tender_ids']),
             'records': len(snapshot['fixtures']), 'read_only': True, 'model_called': False}), flush=True)

@@ -1,0 +1,27 @@
+<fieldset class="mcp-permission-fieldset">
+  <legend>Разрешения приложений</legend>
+  <p class="provider-muted mcp-permission-intro">Выберите, в каких приложениях агент может читать данные и выполнять действия.</p>
+  <table class="mcp-permission-table" data-mcp-permissions>
+    <colgroup><col class="mcp-permission-app"><col><col></colgroup>
+    <thead><tr>
+      <th scope="col">Приложение</th>
+      <th scope="col">Чтение<label class="mcp-permission-master"><input type="checkbox" data-mcp-master="read"{% if select_id %} id="{{ select_id }}"{% endif %} aria-label="Всё чтение">Все</label></th>
+      <th scope="col">Запись<label class="mcp-permission-master"><input type="checkbox" data-mcp-master="write" aria-label="Вся доступная запись">Все</label></th>
+    </tr></thead>
+    <tbody>
+    {% for row in permission_rows %}
+    <tr data-mcp-section="{{ row.id }}">
+      <th scope="row"><strong>{{ row.label }}</strong><small>{{ row.description }}</small></th>
+      {% for cell in row.cells %}
+      <td data-mcp-cell="{{ cell.kind }}">
+        <input type="checkbox" data-mcp-group aria-label="{{ row.label }}: {% if cell.kind == 'read' %}чтение{% else %}запись{% endif %}"{% if cell.checked %} checked{% endif %}{% if cell.partial %} aria-checked="mixed"{% endif %}{% if not cell.tools %} disabled title="Нет зарегистрированных функций"{% endif %}>
+        <span hidden>{% for tool in cell.tools %}<input type="checkbox" name="tools" value="{{ tool.name }}"{% if tool.checked %} checked{% endif %} tabindex="-1" aria-hidden="true">{% endfor %}</span>
+      </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="mcp-permission-note"><span aria-hidden="true">♧</span><span>Безопасные расчёты относятся к чтению. Запись и остальные действия требуют подтверждения в PSADMIN. Некоторые действия могут запускать отдельную обработку или платные запросы после подтверждения. Общие разрешения выбираются отдельно; частичные права сохраняются, пока вы не измените галочку.</span></p>
+  <noscript><p role="alert">Для изменения групп разрешений включите JavaScript. Сохранение без изменения галочек оставит прежние разрешения.</p></noscript>
+</fieldset>

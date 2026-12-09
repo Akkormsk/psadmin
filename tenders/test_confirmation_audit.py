@@ -12,7 +12,7 @@ from django.apps import apps
 from django.db import models
 from django.test import TestCase
 
-from .assistant_tools import _preview_field, _reference_model, available_tools, confirmation_arguments
+from .business_registry import _preview_field, _reference_model, available_tools, confirmation_arguments
 
 
 class ConfirmationDeclarationAuditTests(TestCase):

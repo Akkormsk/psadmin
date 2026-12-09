@@ -1,0 +1,61 @@
+name: Tender canonical structure CI
+on:
+  push:
+    branches: [feature/tender-canonical-structure]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin
+          POSTGRES_USER: psadmin
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U psadmin" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin
+      DB_USER: psadmin
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+      MODULBANK_AUTOSYNC_ENABLED: '0'
+      OASIS_AUTOSYNC_ENABLED: '0'
+      TENDER_AUTOPULL_ENABLED: '0'
+      EIS_DIRECT_INTAKE: '0'
+      PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - name: Reproduce missing canonical structure IDs on previous TEST
+        run: |
+          git show b071f62b65e7f6b4ae8343224fb67866b2bbbf78:tenders/calculation_v2_pipeline.py > tenders/calculation_v2_pipeline.py
+          trap 'git restore -- tenders/calculation_v2_pipeline.py' EXIT
+          set +e
+          python manage.py test tenders.test_document_acceptance.AcceptedSourceLineageReplayTests.test_canonical_structure_identity_survives_evidence_revision --noinput -v 2 > "$RUNNER_TEMP/canonical-baseline.log" 2>&1
+          status=$?
+          set -e
+          grep -F 'FAIL: test_canonical_structure_identity_survives_evidence_revision' "$RUNNER_TEMP/canonical-baseline.log"
+          grep -F 'AssertionError:' "$RUNNER_TEMP/canonical-baseline.log"
+          test "$status" -eq 1
+      - name: Verify canonical identities and Update
+        run: |
+          python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
+      - name: Verify consumers
+        run: |
+          python manage.py test tenders.test_product_editing tenders.test_input_dependencies tenders.test_document_components tenders.test_intake_worker tender_selection.test_product_workspace --noinput -v 2

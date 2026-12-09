@@ -27,6 +27,7 @@
   let dragging;
   let changed = false;
   let saving = false;
+  const removedLineIds = [];
 
   function message(text = "") {
     error.textContent = text;
@@ -73,6 +74,8 @@
       name: form.elements.name.value,
       notes: form.elements.notes.value,
       request_key: initial.request_key,
+      revision: initial.revision,
+      removed_line_ids: removedLineIds,
       lines: Array.from(lines.children, row => ({
         ...Object.fromEntries(Array.from(row.querySelectorAll("[data-field]"), el => [el.dataset.field, el.value])),
         id: row.lineId, manual: row.manual
@@ -174,6 +177,7 @@
     }
     if (event.target.closest(".order-remove")) {
       changed = true;
+      if (row.lineId !== null) removedLineIds.push(row.lineId);
       row.remove();
       if (!lines.children.length) addRow();
       else renderMode(lines.firstElementChild);

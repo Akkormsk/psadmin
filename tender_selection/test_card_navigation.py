@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from .card_navigation import document_readiness, result_badge
 
 
-class CardNavigationTests(SimpleTestCase):
+class CardNavigationTests(TestCase):
     def test_document_readiness_matches_current_file_urls_and_not_old_files(self):
         documents = [{'url': 'current-a'}, {'url': 'current-b'}]
         diagnostics = {'stages': {'documents': {'result': {'documents': [
@@ -48,7 +48,7 @@ class CardNavigationTests(SimpleTestCase):
                     self.attrs[attrs['id']] = attrs
 
         html = render_to_string('tender_selection/detail.html', {
-            'tender': Tender(pk=7, title='Блокноты', law='fz44', max_price=25000,
+            'tender': Tender.objects.create(purchase_number='001', title='Блокноты', law='fz44', max_price=25000,
                 eis_url='https://example.org/notice'),
             'request': SimpleNamespace(user=SimpleNamespace(is_superuser=True, is_authenticated=False)),
             'display_purchase_number': '001', 'display_item_count': 2,
@@ -69,7 +69,10 @@ class CardNavigationTests(SimpleTestCase):
         self.assertNotIn('https://example.org/notice', html[:header_end])
         self.assertIn('https://example.org/notice', html[header_end:])
         self.assertEqual(html.count('href="https://example.org/print"'), 1)
-        self.assertLess(html.index('Электронный аукцион'), html.index('data-copy-notice="001"'))
+        # The standalone mobile close bar has its own copy button above the card.
+        card_header = html[html.index('<section class="panel ts-sheet ts-detail__card">'):header_end]
+        self.assertLess(card_header.index('Электронный аукцион'), card_header.index('data-copy-notice="001"'))
+        self.assertIn('id="ts-mobile-close-row"', html[:html.index(card_header)])
         self.assertEqual(html.count('class="ts-processing-step"'), 6)
         self.assertEqual(html.count('role="tab"'), 5)
         self.assertIn('Частичный', html)

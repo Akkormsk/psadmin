@@ -570,7 +570,7 @@ def save_card_estimate(request, pk, estimate_id):
         return JsonResponse({"error": error}, status=400)
     return JsonResponse({
         "pk": saved.pk,
-        "line_ids": list(saved.lines.values_list("pk", flat=True)),
+        "line_ids": list(saved.lines.filter(is_active=True).values_list("pk", flat=True)),
         "incomplete": meta["incomplete"],
     })
 

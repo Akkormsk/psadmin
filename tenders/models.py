@@ -97,6 +97,7 @@ class ProcessDefinition(models.Model):
         (TERMINAL_SOMETIMES, "Иногда"),
     ]
 
+    knowledge_id = models.UUIDField("ID переноса этапа", default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField("Процесс", max_length=200)
     role = models.CharField("Роль", max_length=20, choices=ROLE_CHOICES)
     description = models.CharField("Когда применяется", max_length=500, blank=True)
@@ -585,6 +586,7 @@ class TenderEstimate(models.Model):
 
 class TenderLine(models.Model):
     estimate = models.ForeignKey(TenderEstimate, verbose_name="Расчёт тендера", on_delete=models.CASCADE, related_name="lines")
+    is_active = models.BooleanField("Включена в расчёт", default=True)
     commercial_item = models.ForeignKey("TenderCommercialItem", verbose_name="Рабочий товар", null=True, blank=True, on_delete=models.PROTECT, related_name="estimate_lines")
     component = models.ForeignKey("CalculationComponent", verbose_name="Компонент", null=True, blank=True, on_delete=models.PROTECT, related_name="estimate_lines")
     name = models.CharField("Наименование", max_length=500)
@@ -966,6 +968,12 @@ class TenderComputePreparation(models.Model):
     work_unit=models.ForeignKey(TenderComputeWorkUnit,on_delete=models.CASCADE,related_name="preparations"); engine_key=models.CharField(max_length=100); preparation_key=models.CharField(max_length=100); status=models.CharField(max_length=32,default="queued"); payload=models.JSONField(default=dict,blank=True); freshness=models.CharField(max_length=64,blank=True); cost=models.DecimalField(max_digits=12,decimal_places=4,default=0); attempt_count=models.PositiveIntegerField(default=0); started_at=models.DateTimeField(null=True,blank=True); completed_at=models.DateTimeField(null=True,blank=True); error=models.JSONField(default=dict,blank=True)
     class Meta: constraints=[models.UniqueConstraint(fields=["work_unit","engine_key","preparation_key"],name="unique_v2_preparation")]
 
+class ChatEngineControl(models.Model):
+    """TEST-only operator mode and cross-worker chat-write guard; not business data."""
+    mode = models.CharField(max_length=100, blank=True, default="")
+    busy_token = models.CharField(max_length=32, blank=True, default="")
+
+
 class OwnerInteraction(models.Model):
     tender=models.ForeignKey("tender_selection.Tender",null=True,blank=True,on_delete=models.SET_NULL); source_item=models.ForeignKey(TenderSourceItem,null=True,blank=True,on_delete=models.SET_NULL); compute_line=models.ForeignKey(TenderComputeLine,null=True,blank=True,on_delete=models.SET_NULL); work_unit=models.ForeignKey(TenderComputeWorkUnit,null=True,blank=True,on_delete=models.SET_NULL)
     status=models.CharField(max_length=24,default="open"); engine_key=models.CharField(max_length=100,blank=True); question=models.TextField(); reason=models.TextField(blank=True); confidence=models.DecimalField(max_digits=5,decimal_places=4,null=True,blank=True); context=models.JSONField(default=dict,blank=True); possible_answers=models.JSONField(default=dict,blank=True); created_at=models.DateTimeField(auto_now_add=True); answered_at=models.DateTimeField(null=True,blank=True)
@@ -1339,6 +1347,10 @@ class ComponentRoutePlan(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def current_steps(self):
+        """Working operations in order; superseded operations retain their original records."""
+        return [step for step in self.steps.all() if step.status != ComponentOperationStep.SUPERSEDED]
+
 
 class ComponentOperationStep(models.Model):
     """Одно внешнее execution requirement в плане.
@@ -1346,6 +1358,8 @@ class ComponentOperationStep(models.Model):
     `position` задаёт порядок только если несколько providers действительно
     должны исполняться последовательно; один step является полным valid route.
     """
+    SUPERSEDED = "superseded"
+
     route_plan = models.ForeignKey(ComponentRoutePlan, on_delete=models.CASCADE, related_name="steps")
     process = models.ForeignKey(ProcessDefinition, on_delete=models.PROTECT, related_name="v2_operation_steps", null=True, blank=True)
     manual_name = models.CharField("Название ручного этапа", max_length=300, blank=True, default="")
@@ -1356,7 +1370,7 @@ class ComponentOperationStep(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["route_plan", "position"], name="unique_v2_route_step_position"),
+            models.UniqueConstraint(fields=["route_plan", "position"], condition=~models.Q(status="superseded"), name="unique_v2_route_step_position"),
             models.CheckConstraint(condition=(
                 models.Q(process__isnull=False, manual_name="") |
                 (models.Q(process__isnull=True) & ~models.Q(manual_name=""))

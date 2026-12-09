@@ -55,7 +55,7 @@ class TenderDataOperationsTests(TestCase):
         _, error, _ = persist_tender_estimate(self.owner, data, estimate, settings)
         self.assertIsNone(error)
         self.assertEqual(estimate.lines.get().pk, line.pk)
-        for rows in ([{**row, 'id': line.pk + 1}], [row, row]):
+        for rows in ([], [{**row, 'id': line.pk + 1}], [row, row]):
             _, error, _ = persist_tender_estimate(self.owner, {**data, 'lines_json': json.dumps(rows)}, estimate, settings)
             self.assertIsNotNone(error)
             self.assertEqual(estimate.lines.get().pk, line.pk)

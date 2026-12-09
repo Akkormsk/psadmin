@@ -73,7 +73,11 @@ class CalculatorSettingsAdmin(admin.ModelAdmin):
 class EstimateLineInline(admin.TabularInline):
     model = EstimateLine
     extra = 0
-    readonly_fields = ("name_snapshot", "unit_price_snapshot")
+    can_delete = False
+    readonly_fields = ("name_snapshot", "unit_price_snapshot", "is_active")
+
+    def has_add_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Estimate)
@@ -82,6 +86,15 @@ class EstimateAdmin(admin.ModelAdmin):
     list_filter = ("calculator_type", "owner")
     search_fields = ("name",)
     inlines = (EstimateLineInline,)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(ProductionRule)

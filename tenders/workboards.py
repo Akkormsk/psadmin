@@ -180,7 +180,7 @@ def send_order_to_board(estimate, actor):
         if not boards.filter(pk=existing.board_id).exists():
             raise PermissionDenied
         return existing
-    lines = list(estimate.lines.all())
+    lines = list(estimate.lines.filter(is_active=True))
     if not lines:
         raise ValidationError("Добавьте товары, чтобы передать заказ в работу.")
     # Use the order owner's preferences even when an administrator sends it.
@@ -334,7 +334,8 @@ def _move_in_order(queryset, target_id, direction, anchor_id=None):
 
 
 def _delete_checkpoints(checkpoints):
-    WorkCheckpointEvent.objects.filter(checkpoint__in=checkpoints).delete()
+    if checkpoints.filter(completed_at__isnull=False).exists() or WorkCheckpointEvent.objects.filter(checkpoint__in=checkpoints).exists():
+        raise ValidationError("Нельзя удалить критерии с историей исполнения. Сохраните историю работы.")
     checkpoints.delete()
 
 
@@ -499,7 +500,7 @@ def create_task_from_plan(board, actor, payload):
 
 @transaction.atomic
 def delete_card(card, actor):
-    """Delete execution tasks and their own history, never the source tender."""
+    """Delete unstarted tasks; preserve recorded execution history and source tenders."""
     from django.core.exceptions import PermissionDenied
     from django.db.models.deletion import ProtectedError
 
@@ -508,15 +509,13 @@ def delete_card(card, actor):
         raise PermissionDenied
     try:
         if locked.task_id:
-            # PROTECT is intentional for ordinary route edits. Only explicit
-            # whole-task deletion removes its own checkpoints and their events.
+            # Deletion is permitted only before execution history exists.
             checkpoints = WorkCheckpoint.objects.filter(
                 step__route_plan__commercial_item__task_id=locked.task_id,
                 step__route_plan__commercial_item__tender__isnull=True,
                 step__route_plan__commercial_item__order__isnull=True,
             )
-            WorkCheckpointEvent.objects.filter(checkpoint__in=checkpoints).delete()
-            checkpoints.delete()
+            _delete_checkpoints(checkpoints)
             locked.task.delete()
         else:
             locked.delete()

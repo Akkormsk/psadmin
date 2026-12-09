@@ -94,7 +94,7 @@ def persist_tender_estimate(user, data, estimate, settings):
         lines = []
         line_ids, seen_ids = [], set()
         group_names = {}
-        existing_lines = {line.pk: line for line in estimate.lines.all()} if estimate and estimate.pk else {}
+        existing_lines = {line.pk: line for line in estimate.lines.filter(is_active=True)} if estimate and estimate.pk else {}
         if (any(line.group_key for line in existing_lines.values()) and
                 not any(isinstance(row, dict) and ("group_key" in row or row.get("id") in existing_lines) for row in meta["posted_lines"])):
             raise ValueError
@@ -152,6 +152,8 @@ def persist_tender_estimate(user, data, estimate, settings):
             if not line["name"] or line["quantity"] <= 0 or not has_expense:
                 calculation_complete = False
             lines.append(line)
+        if set(existing_lines) != seen_ids:
+            return estimate, "В сохранении отсутствуют существующие строки. Изменяйте состав через редактор товаров.", meta
         if not lines:
             lines.append({"name": "", "quantity": Decimal("0"), "nmck_unit": Decimal("0"), "material_unit": Decimal("0"), "application_unit": Decimal("0"), "logistics_unit": Decimal("0"), "product_url": "", "comment": "", "requirements": {}})
             line_ids.append(None)
@@ -184,7 +186,7 @@ def persist_tender_estimate(user, data, estimate, settings):
         estimate.summary_snapshot['conditions_fingerprint'] = conditions_basis
     estimate.document_analysis = meta["posted_analysis"] or {}
     estimate.save()
-    kept, created, updated = [], [], []
+    created, updated = [], []
     for index, (line, pk) in enumerate(zip(lines, line_ids)):
         if pk is None:
             created.append(TenderLine(estimate=estimate, sort_order=index, **line))
@@ -194,8 +196,6 @@ def persist_tender_estimate(user, data, estimate, settings):
             for field, value in line.items():
                 setattr(obj, field, value)
             updated.append(obj)
-            kept.append(pk)
-    estimate.lines.exclude(pk__in=kept).delete()
     if updated:
         TenderLine.objects.bulk_update(updated, ['sort_order', *lines[0].keys()])
     if created:
@@ -254,7 +254,7 @@ def preview_tender_economy(user, tender_id, reduction_percent, russia_delivery, 
         vat_rate = (TenderSettings.objects.first() or TenderSettings()).vat_rate
         freshness = "unknown"
     else:
-        lines = list(estimate.lines.values("id", "commercial_item_id", "component_id",
+        lines = list(estimate.lines.filter(is_active=True).values("id", "commercial_item_id", "component_id",
                                            "name", "quantity", "nmck_unit", "material_unit",
                                            "application_unit", "logistics_unit", "group_key",
                                            "requirements"))
@@ -313,7 +313,7 @@ def save_tender_economy(user, tender_id, reduction_percent, russia_delivery, *, 
     if estimate is None:
         estimate = TenderEstimate.objects.get(pk=create_tender_estimate(user, tender.pk)["estimate_id"])
         estimate.vat_rate_snapshot = (TenderSettings.objects.first() or TenderSettings()).vat_rate
-    lines = list(estimate.lines.values("id", "commercial_item_id", "component_id", "name", "quantity", "nmck_unit", "material_unit", "application_unit",
+    lines = list(estimate.lines.filter(is_active=True).values("id", "commercial_item_id", "component_id", "name", "quantity", "nmck_unit", "material_unit", "application_unit",
                                       "logistics_unit", "group_key", "requirements"))
     from .services import actual_sale_price
     if tender.outcome_status == Tender.OUTCOME_WON and estimate is not None:

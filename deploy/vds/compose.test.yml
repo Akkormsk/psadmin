@@ -7,9 +7,14 @@ services:
     build:
       context: ../..
       dockerfile: deploy/vds/Dockerfile
+      args:
+        INSTALL_MCP: "1"
     env_file: ../../../psadmin-test.env
     environment:
       PSADMIN_MANUAL_SYNC_UI: "1"
+      PSADMIN_LOCAL_HERMES_RETIRED: "1"
+      PSADMIN_HERMES_CHAT_ENABLED: "0"
+      PSADMIN_MCP_TEST_PROXY: "1"
       GOSPLAN_API_DISABLED: "1"
       EIS_DIRECT_INTAKE: "1"
       EAT_PULL_ENABLED: "0"
@@ -35,6 +40,7 @@ services:
       TIMEWEB_AI_BASE_URL: https://api.timeweb.ai/v1
     restart: unless-stopped
     volumes:
+      - mcp_socket:/mcp-socket:ro
       - test_discovery:/var/lib/psadmin-test-discovery
       - shared_quota:/var/lib/psadmin-shared-quota
     depends_on:
@@ -49,6 +55,42 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  # Explicit profile only; no real database, network, environment file or credentials.
+  mcp-pilot:
+    profiles: [mcp-pilot]
+    image: psadmin-test-test-web
+    pull_policy: never
+    command: ["python", "manage.py", "run_mcp_pilot"]
+    network_mode: none
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    environment:
+      DJANGO_SETTINGS_MODULE: mysite.mcp_pilot_settings
+      DJANGO_SECRET_KEY: disposable-fixture-only
+      DB_ENGINE: sqlite
+      PYTHONPATH: /opt/mcp-deps:/app
+      HOME: /tmp
+      OASIS_AUTOSYNC_ENABLED: "0"
+      TENDER_AUTOPULL_ENABLED: "0"
+      TENDER_AUTOPULL_WEB_ENABLED: "0"
+      TENDER_DISCOVERY_BACKGROUND_ENABLED: "0"
+      PSADMIN_MCP_TEST_TOKEN_SHA256: ${PSADMIN_MCP_TEST_TOKEN_SHA256:-}
+    volumes:
+      - mcp_socket:/mcp-socket
+      - /home/deploy/psadmin-mcp-pilot-deps:/opt/mcp-deps:ro
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "1"
 
   test-db:
     image: postgres:16
@@ -69,6 +111,7 @@ networks:
     external: true
 
 volumes:
+  mcp_socket:
   test_discovery:
   shared_quota:
     name: psadmin-discovery-feed

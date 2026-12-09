@@ -35,7 +35,7 @@ def estimate_input_status(estimate, *, financial_only=False):
     from django.db.models import Prefetch
     from .models import TenderSourceItem
     sources = TenderSourceItem.objects.select_related('supersedes', 'parent')
-    lines = estimate.lines.select_related('commercial_item', 'component__commercial_item').prefetch_related(
+    lines = estimate.lines.filter(is_active=True).select_related('commercial_item', 'component__commercial_item').prefetch_related(
         Prefetch('commercial_item__source_items', queryset=sources), Prefetch('component__commercial_item__source_items', queryset=sources))
     for line in lines:
         component = line.component
