@@ -1,7 +1,7 @@
-"""TEST-only provider-neutral external READ access; no model or write executor.
+"""TEST-only provider-neutral external access; no model or direct write executor.
 
 Each separately issued bearer is matched to a server-configured SHA-256 digest,
-expiry, active owner and explicit READ tool grant. No agent-supplied identity.
+expiry, active owner and explicit tool grant. No agent-supplied identity.
 Existing isolated /mcp fixture remains separate. No credential configured = closed.
 """
 import hashlib
@@ -51,12 +51,16 @@ def _grant(auth):
     except DatabaseError:
         return None
     if managed is not None:
+        from core.mcp_access import PILOT_ACTIONS, PILOT_CASH_CREATE
         tools = managed.tools
         if (managed.revoked_at is not None or (managed.expires_at is not None and managed.expires_at <= timezone.now())
                 or not isinstance(tools, list) or not 1 <= len(tools) <= 128
-                or any(not isinstance(t, str) or not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t) for t in tools)):
+                or any(not isinstance(t, str) or (t not in PILOT_ACTIONS and not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t)) for t in tools)):
             return None
-        return digest, managed.owner_id, frozenset(tools) | {"describe_read"}
+        allowed = frozenset(tools) | {"describe_read"}
+        if PILOT_CASH_CREATE in allowed:
+            allowed |= {"action_status"}
+        return digest, managed.owner_id, allowed
     # Compatibility for existing operator-issued TEST pilot grants.
     try:
         raw = os.environ.get("PSADMIN_EXTERNAL_MCP_GRANTS", "")
@@ -116,8 +120,13 @@ class ExternalMCPMiddleware:
         digest, actor_id, allowed = grant
         from tenders.mcp_bridge import MCPReadBridge
         from tenders.business_registry import AssistantToolError
-        bridge = MCPReadBridge(actor_id=actor_id, scopes={}, all_resources=True,
-                               actions=False, allowed_tools=allowed)
+        from core.mcp_access import PILOT_ACTIONS
+        if allowed & PILOT_ACTIONS:
+            from tenders.external_action_pilot import ExternalActionBridge
+            bridge = ExternalActionBridge(actor_id=actor_id, digest=digest, allowed_tools=allowed)
+        else:
+            bridge = MCPReadBridge(actor_id=actor_id, scopes={}, all_resources=True,
+                                   actions=False, allowed_tools=allowed)
         try:
             bridge._actor()
         except AssistantToolError:
