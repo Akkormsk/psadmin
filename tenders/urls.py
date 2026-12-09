@@ -23,6 +23,7 @@ urlpatterns = [
     path("assistant/conversations/clear/", chat_ui.conversations_clear, name="assistant_conversations_clear"),
     path("assistant/conversations/new/", chat_ui.conversation_new, name="assistant_conversation_new"),
     path("assistant/conversations/<int:conversation_id>/", chat_ui.conversation_detail, name="assistant_conversation_detail"),
+    path("assistant/conversations/<int:conversation_id>/rename/", chat_ui.conversation_rename, name="assistant_conversation_rename"),
     path("assistant/conversations/<int:conversation_id>/link/", chat_ui.conversation_link, name="assistant_conversation_link"),
     path("assistant/conversations/<int:conversation_id>/export/", chat_ui.conversation_export, name="assistant_conversation_export"),
     path("assistant/conversations/<int:conversation_id>/debug/", chat_ui.conversation_debug, name="assistant_conversation_debug"),

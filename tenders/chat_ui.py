@@ -94,6 +94,23 @@ def conversation_detail(request, conversation_id):
 
 
 @admin_required
+@require_POST
+@serialized_chat_write
+def conversation_rename(request, conversation_id):
+    title = request.POST.get("title", "").strip()
+    if not title or len(title) > 120:
+        return JsonResponse({"detail": "Название должно содержать от 1 до 120 символов."}, status=400)
+    with transaction.atomic():
+        conversation = conversation_for_user(request.user, conversation_id)
+        if not conversation:
+            return JsonResponse({"detail": "Беседа не найдена"}, status=404)
+        conversation = type(conversation).objects.select_for_update().get(pk=conversation.pk)
+        conversation.context = {**conversation.context, "title": title}
+        conversation.save(update_fields=["context"])
+    return JsonResponse({"conversation": serialize_conversation(conversation)})
+
+
+@admin_required
 def conversation_debug(request, conversation_id):
     conversation = conversation_for_user(request.user, conversation_id)
     if not conversation:

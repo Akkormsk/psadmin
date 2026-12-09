@@ -5,6 +5,13 @@
       return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char];
     });
   }
+  // Escape every fragment, including the contents of bold spans.
+  function inline(text) {
+    const chunks = String(text).split(/(\*\*[^*\n]+\*\*)/g);
+    return chunks.map((chunk, index) => index % 2
+      ? '<strong>' + escape(chunk.slice(2, -2)) + '</strong>'
+      : escape(chunk)).join('');
+  }
   function cells(text) {
     const line = text.trim(), result = [];
     let value = '', delimiter = -1;
@@ -25,7 +32,19 @@
     let fence = null;
     function flush() {
       const text = plain.join('\n').replace(/^\n+|\n+$/g, '');
-      if (text) output.push('<p>' + escape(text) + '</p>');
+      if (text) {
+        let code = null;
+        const formatted = text.split('\n').map(line => {
+          const marker = line.match(/^\s*(`{3,}|~{3,})/);
+          if (marker) {
+            if (!code) code = marker[1];
+            else if (marker[1][0] === code[0] && marker[1].length >= code.length) code = null;
+            return escape(line);
+          }
+          return code ? escape(line) : inline(line);
+        }).join('\n');
+        output.push('<p>' + formatted + '</p>');
+      }
       plain.length = 0;
     }
     for (let index = 0; index < lines.length; index++) {
@@ -63,13 +82,13 @@
         if (shared.length === headers.length) shared.shift();
         const individual = columns.filter(column => !shared.includes(column));
         function pair(row, column) {
-          return '<div><dt>' + escape(headers[column]) + '</dt><dd>' + escape(row[column]) + '</dd></div>';
+          return '<div><dt>' + inline(headers[column]) + '</dt><dd>' + inline(row[column]) + '</dd></div>';
         }
         const common = shared.length ? '<div class="assistant-records__common"><span>Для всех:</span><dl>' +
           shared.map(column => pair(rows[0], column)).join('') + '</dl></div>' : '';
         const summary = individual.length <= 3;
         const heading = summary ? '<div class="assistant-records__columns" aria-hidden="true">' +
-          individual.map(column => escape(headers[column])).join(' · ') + '</div>' : '';
+          individual.map(column => inline(headers[column])).join(' · ') + '</div>' : '';
         output.push('<div class="assistant-records"' + (summary ? ' data-layout="summary"' : '') + '>' + common + heading + rows.map(row =>
           '<dl class="assistant-record">' + individual.map(column => pair(row, column)).join('') + '</dl>'
         ).join('') + '</div>');

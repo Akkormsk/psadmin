@@ -7,3 +7,22 @@
 .assistant-mode__options button:disabled { opacity:.6; cursor:wait; }
 .assistant-mode__options button:focus-visible { outline:2px solid var(--positive-ink); outline-offset:1px; }
 #assistant-engine { margin-bottom:3px; color:var(--positive-ink); }
+
+/* Compact chat header; context is informational, not an expandable panel. */
+.assistant-drawer__header { padding:12px 22px 10px; gap:10px; }
+.assistant-topic-row { display:flex; align-items:center; gap:6px; min-width:0; }
+.assistant-topic-row #assistant-topic { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; margin:0; }
+.assistant-rename { display:grid; place-items:center; flex:none; width:28px; height:28px; border:0; border-radius:6px; color:var(--ink-3); background:transparent; cursor:pointer; }
+.assistant-rename:hover { background:var(--tint-neutral); color:var(--ink); }
+.assistant-rename:disabled { opacity:.5; cursor:default; }
+.assistant-rename:focus-visible { outline:2px solid var(--positive-ink); }
+.assistant-meta-row { display:flex; align-items:center; gap:8px; min-width:0; margin-top:3px; }
+.assistant-meta-row #assistant-engine { margin:0; flex:none; font-weight:700; }
+.assistant-meta-row #assistant-context-summary { border-left:1px solid var(--border); padding-left:8px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.assistant-history__toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.assistant-history__toggle::after { content:""; display:block; float:none; width:7px; height:7px; flex:none; margin:0 3px 3px 0; border-right:1.7px solid currentColor; border-bottom:1.7px solid currentColor; transform:rotate(45deg); transition:transform .15s; }
+.assistant-history__toggle[aria-expanded="true"]::after { transform:rotate(225deg); margin-top:4px; }
+
+.assistant-topic-row [hidden] { display:none !important; }
+.assistant-title-input { min-width:0; width:100%; max-width:320px; font:inherit; font-size:16px; font-weight:650; color:var(--ink); background:var(--surface); border:1px solid var(--field-border); border-radius:6px; padding:3px 6px; }
+.assistant-title-input:focus { outline:1px solid var(--positive-ink); }
