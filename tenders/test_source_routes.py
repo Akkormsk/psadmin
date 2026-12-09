@@ -81,6 +81,16 @@ class SourceRouteTests(TestCase):
         self.assertEqual(ComponentRoutePlan.objects.count(), 1)
         self.assertEqual(list(plan.steps.values_list('pk', 'process_id')), previous_steps)
         self.assertEqual(source_route_snapshots(self.tender)[self.source.pk]['state'], 'ready')
+        # A genuine replacement retires the old operation without breaking its ID.
+        replacement = ProcessDefinition.objects.create(name='Другая операция')
+        self.source.requirements = {'characteristics': [{'name': 'Материал', 'value': 'Другой'}]}
+        self.source.save(update_fields=['requirements'])
+        self.router.route.side_effect = lambda **kwargs: [RouteDecision(item.pk, (replacement.pk,), Decimal('.9'), {}) for item in kwargs['items']]
+        self.run_route()
+        plan.refresh_from_db()
+        self.assertEqual(list(plan.steps.filter(status='superseded').values_list('pk', 'process_id')), previous_steps)
+        self.assertEqual([step.process_id for step in plan.current_steps()], [replacement.pk])
+        self.assertEqual(source_route_snapshots(self.tender)[self.source.pk]['steps'][0]['id'], plan.current_steps()[0].pk)
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True,
         CALCULATION_V2_CONTEXT_LIMITS={'anthropic/claude-haiku-5-5': {

@@ -257,7 +257,7 @@ class CascadeJevTriageTests(TestCase):
         self.assertEqual(self.cascade.diagnostics["jev_triage"], {"checked": 2, "dropped": 1})
 
     def test_confident_yes_and_unsure_never_get_a_fabricated_verdict(self):
-        # Ключевой инвариант (см. docs/assistant_protocol.md §10.4): триаж
+        # Ключевой инвариант (см. docs/psadmin_protocol.md §10.4): триаж
         # никогда не заполняет матрицу сам, даже при полной уверенности "да".
         cards = [self.card("A"), self.card("B")]
         with patch("tenders.jev.decide_matrix", return_value=({"c1": {"noul": 0.95}, "c2": {"noul": 0.5}}, {})):

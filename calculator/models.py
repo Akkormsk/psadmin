@@ -116,6 +116,7 @@ class Estimate(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Ответственный", on_delete=models.CASCADE, related_name="calculator_estimates")
     group = models.ForeignKey("EstimateGroup", verbose_name="Группа", null=True, blank=True, on_delete=models.SET_NULL, related_name="estimates")
     calculator_type = models.CharField("Калькулятор", max_length=20, choices=TYPE_CHOICES, default=TYPE_SHEET)
+    request_key = models.UUIDField("Ключ создания", unique=True, null=True, blank=True, editable=False)
     name = models.CharField("Название", max_length=200, default="Новый расчёт")
     comment = models.CharField("Комментарий", max_length=300, blank=True)
     product_quantity = models.PositiveIntegerField("Тираж конечного изделия", default=1)
@@ -150,17 +151,20 @@ class EstimateGroup(models.Model):
 
 
 class EstimateLine(models.Model):
-    estimate = models.ForeignKey(Estimate, on_delete=models.CASCADE, related_name="lines")
-    category = models.CharField(max_length=20, choices=PriceItem.CATEGORY_CHOICES)
-    price_item = models.ForeignKey(PriceItem, null=True, blank=True, on_delete=models.SET_NULL)
-    name_snapshot = models.CharField(max_length=200)
-    unit_name = models.CharField(max_length=40, default="ед.")
-    unit_price_snapshot = models.DecimalField(max_digits=12, decimal_places=4)
-    quantity = models.DecimalField(max_digits=12, decimal_places=2)
-    is_custom = models.BooleanField(default=False)
+    estimate = models.ForeignKey(Estimate, on_delete=models.CASCADE, related_name="lines", verbose_name="Расчёт")
+    creation_key = models.UUIDField("Ключ создания строки", null=True, blank=True, editable=False)
+    is_active = models.BooleanField("Включена в расчёт", default=True)
+    category = models.CharField("Раздел", max_length=20, choices=PriceItem.CATEGORY_CHOICES)
+    price_item = models.ForeignKey(PriceItem, null=True, blank=True, on_delete=models.SET_NULL, verbose_name="Позиция каталога")
+    name_snapshot = models.CharField("Название позиции", max_length=200)
+    unit_name = models.CharField("Единица измерения", max_length=40, default="ед.")
+    unit_price_snapshot = models.DecimalField("Цена за единицу", max_digits=12, decimal_places=4)
+    quantity = models.DecimalField("Количество", max_digits=12, decimal_places=2)
+    is_custom = models.BooleanField("Ручная позиция", default=False)
 
     class Meta:
         ordering = ["pk"]
+        constraints = [models.UniqueConstraint(fields=["estimate", "creation_key"], name="calculator_unique_line_creation")]
 
     @property
     def total(self):

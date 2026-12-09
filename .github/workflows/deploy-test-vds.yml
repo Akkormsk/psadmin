@@ -299,8 +299,8 @@ jobs:
           if [ "${{ github.event_name }}" != "push" ] || [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
             base_ref="HEAD^"
           fi
-          python manage.py audit_assistant_capabilities --coverage --base-ref "$base_ref" --strict
-          python manage.py audit_assistant_capabilities --coverage --strict
+          python manage.py audit_business_capabilities --coverage --base-ref "$base_ref" --strict
+          python manage.py audit_business_capabilities --coverage --strict
 
       - name: Configure strict SSH
         shell: bash
@@ -486,15 +486,15 @@ jobs:
             tenders.test_intake_worker \
             tenders.test_workboards \
             tenders.test_task_routes \
-            tenders.test_assistant_board_access \
-            tenders.test_assistant_admin_gate \
-            tenders.test_assistant_sharing \
-            tenders.test_assistant_history \
+            tenders.test_board_access \
+            tenders.test_chat_admin_gate \
+            tenders.test_chat_sharing \
+            tenders.test_chat_history \
             tenders.test_workboard_capabilities \
             core.test_navigation \
             tender_selection.test_import_number \
             tender_selection.test_workspace_navigation --noinput -v 1 </dev/null
-          docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
+          docker compose -f compose.test.yml exec -T -e PSADMIN_AGENT_MODE=legacy -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
           test "$(sed -n 's/^sha=//p' ../../.twin-version)" = "$deploy_sha"
           docker compose -f compose.test.yml exec -T test-web python - <<'PY'
           import json
@@ -579,6 +579,19 @@ jobs:
           echo "Previous SHA: $previous_sha"
           echo "Rollback source directory: $rollback_dir"
           REMOTE
+
+      - name: Retire local TEST Hermes (preserve history, no inference)
+        if: github.ref == 'refs/heads/test-server'
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            "$SSH_USER@$SSH_HOST" "cd /home/deploy/psadmin-test/deploy/vds && python3 retire_test_hermes.py"
+          for url in https://test.admin.psodin.ru/ https://admin.psodin.ru/; do
+            code=$(curl -sS --max-time 15 -o /dev/null -w "%{http_code}" "$url")
+            printf '%s HTTP %s\n' "$url" "$code"
+            case "$code" in 200|301|302|303|307|308) ;; *) exit 1 ;; esac
+          done
 
       - name: Verify public test URL
         shell: bash
@@ -778,6 +791,13 @@ jobs:
           df -h /
           printf '%s\n' '--- containers ---'
           docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          printf '%s\n' '--- source collector failure ---'
+          docker exec -e PGOPTIONS='-c default_transaction_read_only=on' psadmin-test-test-web-1 python manage.py shell --no-imports -c 'import json,os; from tender_selection.models import EisIntakeSettings; from tender_selection.manual_collection import manual_environment; from tender_selection.eis_intake_rules import source_network_enabled; from tender_selection.intake_shared_budget import ready; c=EisIntakeSettings.objects.get(pk=1); print("TEST_MANUAL",json.dumps({"sha":open("/app/.release-sha").read().strip(),"button":os.getenv("PSADMIN_MANUAL_SYNC_UI")=="1","manual_environment":manual_environment(),"network":source_network_enabled(),"budget":ready(),"activation":bool(c.controller.get("activation_verified")),"sources":c.scope.get("sources"),"authorized":c.controller.get("authorized_sources",{}),"faults":c.controller.get("source_faults",{})}))'
+          docker inspect -f '{{json .State}} restarts={{.RestartCount}}' psadmin-source-collector-1
+          docker inspect -f 'command={{json .Config.Cmd}} restart={{json .HostConfig.RestartPolicy}}' psadmin-source-collector-1
+          docker events --since 15m --until "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --filter container=psadmin-source-collector-1 --format '{{.Time}} {{.Action}} {{json .Actor.Attributes}}' | grep -E ' (die|oom|restart|kill) ' | tail -20 || true
+          docker logs --tail 30 psadmin-source-collector-1 2>&1 | sed -E 's#https?://[^ ]+#[URL]#g; s/(token|password|key)=[^ ]+/\1=[REDACTED]/Ig' | tail -15
+          docker logs --tail 100 psadmin-source-collector-1 2>&1 | grep -E 'Traceback|Error|Exception|No space left|Killed|fatal|failed|Missing source|Direct source|Source activation' | tail -30 || true
           printf '%s\n' '--- docker disk ---'
           docker system df
           printf '%s\n' '--- top-level directories, bytes ---'
@@ -892,7 +912,7 @@ jobs:
           print('import os')
           print('os.environ["ASSISTANT_TEST_REQUEST"] = ' + repr(json.dumps(request)))
           print('os.environ["ASSISTANT_RUN_URL"] = ' + repr(os.environ['GITHUB_SERVER_URL'] + '/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + os.environ['GITHUB_RUN_ID']))
-          print(Path('scripts/assistant_test_access.py').read_text())
+          print(Path('scripts/board_test_access.py').read_text())
           PYCODE
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \

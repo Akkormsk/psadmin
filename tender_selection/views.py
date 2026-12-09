@@ -570,7 +570,7 @@ def save_card_estimate(request, pk, estimate_id):
         return JsonResponse({"error": error}, status=400)
     return JsonResponse({
         "pk": saved.pk,
-        "line_ids": list(saved.lines.values_list("pk", flat=True)),
+        "line_ids": list(saved.lines.filter(is_active=True).values_list("pk", flat=True)),
         "incomplete": meta["incomplete"],
     })
 
@@ -1367,26 +1367,6 @@ def eis_diag(request):
     probe_tcp("TCP ya.ru (обычный рунет, контроль)", "ya.ru")
 
     return JsonResponse({"results": results, "my_ip": my_ip})
-
-
-@superuser_required
-def collector_control(request):
-    from .collector_control import status, request_state
-    from .eis_intake_rules import direct_mode
-    if not direct_mode():
-        return JsonResponse({"detail": "Управление недоступно"}, status=409)
-    if request.method == "GET":
-        result = status()
-    elif request.method == "POST":
-        try:
-            result = request_state(request.POST.get("desired"))
-        except (ValueError, OSError):
-            return JsonResponse({"detail": "Не удалось изменить состояние сборщика"}, status=409)
-    else:
-        return JsonResponse({"detail": "GET or POST required"}, status=405)
-    response = JsonResponse(result)
-    response["Cache-Control"] = "no-store"
-    return response
 
 
 @superuser_required

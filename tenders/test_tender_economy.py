@@ -287,7 +287,7 @@ class TenderEconomyTests(TestCase):
         self.assertEqual(history.completion_snapshot, final)
 
     def test_assistant_uses_same_save_and_invalid_values_rejected(self):
-        from .assistant_tools import execute_tool
+        from .business_registry import execute_tool
         from .estimate_actions import economy_revision
         result = self.client.post(self.save_url, {"reduction_percent":"NaN", "russia_delivery":"0",
             "revision":economy_revision(self.estimate)}, content_type="application/json", secure=True)

@@ -6,7 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
-    <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261206-app-switcher">
+    <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261209-fluid-selects">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-edge-actions">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -46,25 +47,122 @@
     {% block content %}{% endblock %}
     <div class="app-workspace-stack" id="app-workspace-stack" aria-live="polite"></div>
     {% if request.user.is_superuser and not request.GET.workspace %}
-    <button type="button" class="assistant-launcher" id="assistant-launcher" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
-    <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true">
-        <header class="assistant-drawer__header"><div><small class="assistant-drawer__eyebrow">Тема беседы</small><strong id="assistant-topic">Новая рабочая беседа</strong><details class="assistant-context" id="assistant-context"><summary id="assistant-context-summary">Контекст: текущий экран</summary><p id="assistant-context-meta">Ассистенту передаётся только открытый раздел.</p></details><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
-        <div class="assistant-drawer__history"><button type="button" class="assistant-history__new" id="assistant-new">+ Новая беседа</button><div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div><button type="button" class="assistant-history__export" id="assistant-export">Ссылка</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить</button></div>
+    <button type="button" class="assistant-launcher" id="assistant-launcher" aria-label="Открыть ассистента" title="Ассистент" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
+    <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true" inert>
+        <header class="assistant-drawer__header">
+          <div class="assistant-header-content">
+            <div class="assistant-header-main">
+              <div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><input id="assistant-title-input" class="assistant-title-input" aria-label="Название беседы" maxlength="120" hidden><button type="button" id="assistant-rename" class="assistant-icon-button assistant-rename" aria-label="Редактировать тему беседы" title="Переименовать"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7l-4-4L4 15z"/></svg></button></div>
+              <div class="assistant-header-icons">
+                <button type="button" id="assistant-settings-open" class="assistant-icon-button" aria-label="Настройки ассистента" title="Настройки" aria-haspopup="dialog"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.55V21a2 2 0 1 1-4 0v-.08A1.7 1.7 0 0 0 8.97 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1.03H3a2 2 0 1 1 0-4h.08A1.7 1.7 0 0 0 4.6 8.97a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.55V3a2 2 0 1 1 4 0v.08A1.7 1.7 0 0 0 15.03 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1.03H21a2 2 0 1 1 0 4h-.08A1.7 1.7 0 0 0 19.4 15Z"/></svg></button>
+                <button type="button" id="assistant-close" class="assistant-icon-button" aria-label="Закрыть ассистент" title="Закрыть"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+              </div>
+            </div>
+            <div class="assistant-meta-row"><small id="assistant-engine" hidden></small><small id="assistant-context-summary">Контекст: текущий экран</small></div>
+            <small id="assistant-usage" class="assistant-debug-info" hidden></small>
+            <div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div>
+          </div>
+        </header>
+        <div class="assistant-drawer__history">
+          <button type="button" class="assistant-history__new" id="assistant-new"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Новая беседа</button>
+          <div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false" aria-controls="assistant-history">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div>
+          <button type="button" id="assistant-more" class="assistant-icon-button" aria-label="Действия с беседой" aria-expanded="false" aria-controls="assistant-more-menu"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          <div id="assistant-more-menu" class="assistant-more-menu" hidden><button type="button" class="assistant-history__export" id="assistant-export">Копировать ссылку</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить историю</button></div>
+        </div>
         <main class="assistant-drawer__messages" id="assistant-messages" aria-live="polite"></main>
         <form class="assistant-drawer__composer" id="assistant-composer"><input id="assistant-file" type="file" hidden><button class="assistant-composer__attach" id="assistant-attach" type="button" aria-label="Прикрепить файл">📎</button><textarea id="assistant-input" rows="2" placeholder="Спросите о расчёте или прикрепите файл…"></textarea><button class="assistant-composer__send" type="submit" aria-label="Отправить">➜</button></form>
+        <dialog id="assistant-settings" class="assistant-settings" aria-labelledby="assistant-settings-title">
+          <header class="assistant-settings__header"><button type="button" id="assistant-settings-back" class="assistant-icon-button" aria-label="Назад к чату"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button><h2 id="assistant-settings-title">Настройки ассистента</h2><button type="button" id="assistant-settings-close" class="assistant-icon-button" aria-label="Закрыть настройки"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+          <div class="assistant-settings__body">
+            <section id="assistant-mode" class="assistant-mode" hidden>
+              <div class="assistant-section-label">Подключение</div>
+              <label for="assistant-mode-select">Агент</label>
+              <select id="assistant-mode-select" data-customized="true" aria-label="Выбор агента"></select>
+              <p>Смена агента создаёт новую беседу. Предыдущая остаётся в истории.</p>
+            </section>
+            <section><div class="assistant-section-label">Интерфейс</div><label class="assistant-debug-toggle"><span><strong>Режим отладки</strong><small>Показывать модель, время ответа, токены и стоимость.</small></span><span class="assistant-switch"><input type="checkbox" id="assistant-debug-toggle" aria-label="Режим отладки"><span class="assistant-switch-track"></span></span></label><p class="assistant-settings-hint">Не влияет на работу агента и сбор статистики.</p></section>
+          </div>
+          <footer class="assistant-settings__footer"><button type="button" id="assistant-settings-done">Готово</button></footer>
+        </dialog>
     </aside>
-    <script src="{% static 'core/assistant-format.js' %}?v=list-20261027"></script>
+    <script src="{% static 'core/chat-format.js' %}?v=20261209-bold"></script>
     <script>
       (function () {
         const launcher = document.getElementById("assistant-launcher"), drawer = document.getElementById("assistant-drawer");
         const close = document.getElementById("assistant-close"), fresh = document.getElementById("assistant-new");
-        const history = document.getElementById("assistant-history"), historyToggle = document.getElementById("assistant-history-toggle"), historyExport = document.getElementById("assistant-export"), historyClear = document.getElementById("assistant-history-clear"), messages = document.getElementById("assistant-messages"), topic = document.getElementById("assistant-topic"), context = document.getElementById("assistant-context"), contextSummary = document.getElementById("assistant-context-summary"), contextMeta = document.getElementById("assistant-context-meta");
+        const history = document.getElementById("assistant-history"), historyToggle = document.getElementById("assistant-history-toggle"), historyExport = document.getElementById("assistant-export"), historyClear = document.getElementById("assistant-history-clear"), messages = document.getElementById("assistant-messages"), topic = document.getElementById("assistant-topic"), contextSummary = document.getElementById("assistant-context-summary"), rename = document.getElementById("assistant-rename"), titleInput = document.getElementById("assistant-title-input");
         const composer = document.getElementById("assistant-composer"), input = document.getElementById("assistant-input"), attachmentInput = document.getElementById("assistant-file"), attachmentButton = document.getElementById("assistant-attach");
         const lengthNotice = document.getElementById("assistant-length-notice"), lengthNoticeClose = document.getElementById("assistant-length-notice-close");
         const lengthNoticeSeen = new Set();
         let lengthNoticeConversation = null;
         let active = null;
         let creating = null;
+        let busy = false, selectedMode = null, activeEngine = null;
+        const modePanel = document.getElementById("assistant-mode");
+        const modeSelect = document.getElementById("assistant-mode-select");
+        const engineLabel = document.getElementById("assistant-engine");
+        const settingsDialog = document.getElementById("assistant-settings");
+        const settingsOpen = document.getElementById("assistant-settings-open");
+        const settingsClose = document.getElementById("assistant-settings-close");
+        const debugToggle = document.getElementById("assistant-debug-toggle");
+        const moreButton = document.getElementById("assistant-more"), moreMenu = document.getElementById("assistant-more-menu");
+        function hideMore() { moreMenu.hidden = true; moreButton.setAttribute("aria-expanded", "false"); }
+        moreButton.addEventListener("click", function () {
+          const wasHidden = moreMenu.hidden;
+          hideHistory();
+          moreMenu.hidden = !wasHidden;
+          moreButton.setAttribute("aria-expanded", String(wasHidden));
+        });
+        drawer.addEventListener("click", function(event) {
+          if (!event.target.closest("#assistant-more, #assistant-more-menu")) hideMore();
+        });
+        const debugKey = "psadmin-assistant-debug";
+        try { debugToggle.checked = localStorage.getItem(debugKey) === "1"; } catch (error) {}
+        function applyDebug() { drawer.classList.toggle("assistant-debug-on", debugToggle.checked); }
+        applyDebug();
+        debugToggle.addEventListener("change", function () {
+          applyDebug();
+          try { localStorage.setItem(debugKey, debugToggle.checked ? "1" : "0"); } catch (error) {}
+        });
+        settingsOpen.addEventListener("click", function () { hideHistory(); if (!settingsDialog.open) settingsDialog.showModal(); });
+        for (const button of [settingsClose, document.getElementById("assistant-settings-back"), document.getElementById("assistant-settings-done")]) {
+          button.addEventListener("click", function () { settingsDialog.close(); });
+        }
+        settingsDialog.addEventListener("close", function () { if (drawer.classList.contains("is-open")) settingsOpen.focus(); });
+        let modeLabels = {};
+        const engineName = engine => modeLabels[engine] || ({hermes:"Hermes", legacy:"Legacy", openclaw:"OpenClaw", timeweb:"Timeweb (архив)"})[engine] || "Внешний агент";
+        const externalMode = engine => typeof engine === "string" && engine.startsWith("external:");
+        function incompatible() { return selectedMode && activeEngine && selectedMode !== "auto" && selectedMode !== activeEngine; }
+        function syncControls() {
+          const locked = busy || !!creating;
+          modeSelect.disabled = locked;
+          if (selectedMode) modeSelect.value = selectedMode;
+          modeSelect.title = modeSelect.selectedOptions[0]?.textContent || "Выбор агента";
+          engineLabel.hidden = !activeEngine;
+          fresh.disabled = locked; historyToggle.disabled = locked; moreButton.disabled = locked; historyClear.disabled = locked; rename.disabled = locked || !active;
+          const readOnly = locked || incompatible() || !active;
+          input.disabled = readOnly; attachmentButton.disabled = readOnly || ["openclaw", "timeweb"].includes(activeEngine) || externalMode(activeEngine); composer.querySelector("button[type=submit]").disabled = readOnly;
+          messages.querySelectorAll("[data-action-confirm] button").forEach(button => { button.disabled = readOnly; });
+          input.placeholder = incompatible() ? "Для продолжения выберите режим этой беседы" : "Спросите о расчёте или прикрепите файл…";
+        }
+        function applyMode(data) {
+          if (data.mode) {
+            selectedMode = data.mode; modePanel.hidden = !data.switchable;
+            modeLabels = data.mode_labels || {};
+            const available = data.available_modes || ["hermes", "legacy", "auto"];
+            modeSelect.replaceChildren();
+            available.forEach(key => {
+              const option = document.createElement("option");
+              option.value = key;
+              option.textContent = key === "auto" ? "Auto" : engineName(key);
+              modeSelect.appendChild(option);
+            });
+          }
+          if (data.conversation) { activeEngine = data.conversation.engine || "legacy"; engineLabel.textContent = data.conversation.engine_label || engineName(activeEngine); }
+          syncControls();
+        }
+        function checkedJson(response) { return response.json().then(data => { if (!response.ok) throw new Error(data.detail || "Ошибка чата"); return data; }); }
+        function showError(error) { window.alert(error.message || "Ошибка чата"); }
         let workspaceContext = null;
         window.addEventListener("ps-workspace-context", function (event) {
           workspaceContext = event.detail || null;
@@ -94,7 +192,11 @@
           lengthNotice.hidden = false;
         }
         lengthNoticeClose.addEventListener("click", function () { lengthNotice.hidden = true; });
-        function render(items) {
+        function render(items, usage) {
+          const usageLine = document.getElementById("assistant-usage");
+          usageLine.hidden = !usage;
+          if (usage && usage.engine === "external") usageLine.textContent = "Внешний агент · " + usage.turns + " сообщ. · " + (usage.total_tokens == null ? "токены неизвестны" : usage.total_tokens.toLocaleString("ru-RU") + " токенов") + (usage.actual_rub == null ? " · стоимость не подтверждена" : " · " + Number(usage.actual_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽");
+          else if (usage) usageLine.textContent = "Hermes · " + usage.turns + " сообщ. · " + (usage.ordinary_tariff_estimate_rub == null ? "стоимость не определена" : "≈ " + Number(usage.ordinary_tariff_estimate_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽ без учёта кэша");
           updateLengthNotice(items);
           if (!items.length) {
             messages.innerHTML = "<section class=\"assistant-empty\"><span class=\"assistant-empty__mark\">✦</span><h2>Начните рабочую беседу</h2><p>Контекст текущего экрана сохранится.</p></section>";
@@ -105,6 +207,21 @@
             if (item.kind === "capabilities") extra = "<ul>" + item.data.tools.filter(function (tool) { return tool.available; }).map(function (tool) { return "<li><strong>" + escape(tool.name) + "</strong><br><small>" + escape(tool.description) + "</small></li>"; }).join("") + "</ul>";
             if (item.kind === "plan") extra = "<section class=\"assistant-tool-result\"><ol>" + (item.data.steps || []).map(function (step) { const missing = step.missing_inputs && step.missing_inputs.length ? " · нужны: " + escape(step.missing_inputs.join(", ")) : ""; const after = step.depends_on && step.depends_on.length ? " · после шагов " + escape(step.depends_on.join(", ")) : ""; const confirm = step.requires_confirmation ? " · потребуется подтверждение" : ""; const result = step.expected_result ? "<br><small>Ожидаемый результат: " + escape(step.expected_result) + "</small>" : ""; return "<li><strong>" + escape(step.name) + "</strong><br><small>" + escape(step.purpose) + missing + after + confirm + "</small>" + result + "</li>"; }).join("") + "</ol>" + ((item.data.gaps || []).length ? "<p><small>Ограничения: " + escape(item.data.gaps.join("; ")) + "</small></p>" : "") + "</section>";
             if (item.kind === "confirmation_required") { const action = item.data.action || {}; const details = (action.arguments || []).map(function (entry) { const value = entry.items ? "<ul class=\"assistant-card__detail-items\">" + entry.items.map(function (part) { return "<li>" + escape(part.text) + (part.hint ? "<small>" + escape(part.hint) + "</small>" : "") + "</li>"; }).join("") + "</ul>" : escape(entry.value); return "<div><dt>" + escape(entry.label) + "</dt><dd>" + value + "</dd></div>"; }).join(""); extra = "<form class=\"assistant-card\" data-action-confirm>" + (action.name ? "<strong>" + escape(action.name) + "</strong>" : "") + (details ? "<dl class=\"assistant-card__details\">" + details + "</dl>" : "") + (action.description ? "<p><small>" + escape(action.description) + "</small></p>" : "") + "<div class=\"assistant-card__actions\"><button name=\"accept\" value=\"yes\" type=\"submit\">Подтвердить</button><button name=\"accept\" value=\"no\" type=\"submit\">Отменить</button></div></form>"; }
+            const tw = item.data.external_usage || item.data.timeweb_usage;
+            if (tw) {
+              const info = [tw.model || "Внешний агент", tw.duration_ms == null ? "время неизвестно" : (tw.duration_ms / 1000).toFixed(1) + " с",
+                tw.input_tokens == null || tw.output_tokens == null ? "токены неизвестны" : tw.input_tokens + " вход / " + tw.output_tokens + " выход"];
+              info.push(tw.actual_rub == null ? "стоимость не подтверждена" : Number(tw.actual_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽");
+              if (tw.cache_read_tokens != null) info.push("кэш: " + tw.cache_read_tokens);
+              if (tw.cache_write_tokens != null) info.push("запись кэша: " + tw.cache_write_tokens);
+              if (tw.reasoning_tokens != null) info.push("размышления: " + tw.reasoning_tokens);
+              if (tw.finish_reason) info.push(tw.finish_reason === "length" ? "достигнут лимит ответа" : "завершение: " + tw.finish_reason);
+              extra += "<p class=\"assistant-debug-info\"><small>" + escape(info.join(" · ")) + "</small></p>";
+            }
+            const ocMetric = item.data.openclaw_usage;
+            if (ocMetric) extra += "<p class=\"assistant-debug-info\"><small>" + escape("OpenClaw · " + (ocMetric.duration_ms / 1000).toFixed(1) + " с · " + (ocMetric.input_tokens == null || ocMetric.output_tokens == null ? "токены неизвестны" : ocMetric.input_tokens + " вход / " + ocMetric.output_tokens + " выход")) + "</small></p>";
+            const metric = item.data.hermes_usage;
+            if (metric) extra += "<p class=\"assistant-debug-info\"><small>" + escape((metric.model ? (metric.model_source === "runtime" ? metric.model : "Настройка: " + metric.model) + " · " : "") + (metric.duration_ms == null ? "" : (metric.duration_ms / 1000).toFixed(1) + " с · ") + (metric.input_tokens == null || metric.output_tokens == null ? "токены неизвестны" : metric.input_tokens + " вход / " + metric.output_tokens + " выход") + (metric.ordinary_tariff_estimate_rub == null ? " · расход неизвестен" : " · ≈ " + Number(metric.ordinary_tariff_estimate_rub).toLocaleString("ru-RU", {maximumFractionDigits:4}) + " ₽")) + "</small></p>";
             const body = item.role === "assistant" && window.psAssistantFormat ? window.psAssistantFormat.render(item.text) : "<p>" + escape(item.text) + "</p>";
             return "<article data-event-id=\"" + item.id + "\" class=\"assistant-message assistant-message--" + escape(item.role) + "\">" + body + extra + messageTime(item.created_at) + "</article>";
           }).join("");
@@ -124,38 +241,72 @@
         function renderCurrentContext() {
           const current = pageContext();
           contextSummary.textContent = "Контекст: " + current.label + (current.tender_id ? " · тендер №" + current.tender_id : "");
-          contextMeta.textContent = "Ассистенту передаётся открытый раздел" + (current.tender_id ? " и тендер №" + current.tender_id : "") + ".";
+          contextSummary.title = contextSummary.textContent;
         }
         function showContext(conversation) {
           const value = conversation.business_context || {};
-          topic.textContent = value.label || conversation.title || "Новая рабочая беседа";
+          topic.textContent = conversation.title || value.label || "Новая рабочая беседа";
+          topic.title = topic.textContent;
           renderCurrentContext();
         }
+        function finishRename(save) {
+          if (titleInput.hidden) return;
+          const title = titleInput.value.trim(), id = active;
+          titleInput.hidden = true; topic.hidden = false; rename.hidden = false;
+          if (!save || !title || title === topic.textContent || !id || busy || creating) return;
+          busy = true; syncControls();
+          fetch("/tenders/assistant/conversations/" + id + "/rename/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({title})})
+            .then(checkedJson).then(data => { if (active === id) showContext(data.conversation); return refreshHistory(); })
+            .catch(showError).finally(() => { busy = false; syncControls(); });
+        }
+        rename.addEventListener("click", function () {
+          if (!active || busy || creating) return;
+          titleInput.value = topic.textContent; topic.hidden = true; rename.hidden = true;
+          titleInput.hidden = false; titleInput.focus(); titleInput.select();
+        });
+        titleInput.addEventListener("blur", () => finishRename(true));
+        titleInput.addEventListener("keydown", function(event) {
+          if (event.key === "Enter") { event.preventDefault(); finishRename(true); }
+        });
         function load(id) {
-          return fetch("/tenders/assistant/conversations/" + id + "/").then(function (response) { return response.json(); }).then(function (data) { active = data.conversation.id; showContext(data.conversation); render(data.messages); });
+          if (busy || creating) return Promise.resolve();
+          busy = true; syncControls();
+          return fetch("/tenders/assistant/conversations/" + id + "/").then(checkedJson).then(function (data) { active = data.conversation.id; showContext(data.conversation); render(data.messages, data.usage); applyMode(data); }).catch(showError).finally(function () { busy = false; syncControls(); });
         }
         function refreshHistory(page = 1) {
           return fetch("/tenders/assistant/conversations/?page=" + page).then(function (response) { return response.json(); }).then(function (data) {
             const previous = history.querySelector("[data-history-page]");
             if (previous) previous.remove();
-            const choices = data.conversations.map(function (item) { return "<button type=\"button\" data-conversation-id=\"" + item.id + "\" title=\"" + escape(item.title) + "\">" + escape(item.title) + "</button>"; }).join("");
+            const choices = data.conversations.map(function (item) { return "<button type=\"button\" data-conversation-id=\"" + item.id + "\" title=\"" + escape(item.title) + "\">" + escape(item.engine_label || engineName(item.engine)) + " · " + escape(item.title) + "</button>"; }).join("");
             if (page === 1) history.innerHTML = choices || "<p>Сохранённых бесед пока нет.</p>";
             else history.insertAdjacentHTML("beforeend", choices);
             if (data.next_page) history.insertAdjacentHTML("beforeend", "<button type=\"button\" data-history-page=\"" + data.next_page + "\">Ещё беседы</button>");
           });
         }
-        function create() {
+        function create(mode) {
           if (creating) return creating;
-          const data = pageContext(); data.title = data.label;
-          creating = fetch("/tenders/assistant/conversations/new/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams(data)}).then(function (response) { return response.json(); }).then(function (data) { active = data.conversation.id; showContext(data.conversation); render([]); return refreshHistory(); }).finally(function () { creating = null; });
+          if (busy) return Promise.resolve();
+          const data = {...pageContext()}; data.title = data.label;
+          if (mode) data.mode = mode;
+          creating = fetch("/tenders/assistant/conversations/new/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams(data)}).then(checkedJson).then(function (data) {
+            active = data.conversation.id; showContext(data.conversation); input.value = ""; attachmentInput.value = ""; attachmentButton.textContent = "📎"; render([]); applyMode(data); return refreshHistory();
+          }).catch(showError).finally(function () { creating = null; syncControls(); });
+          syncControls();
           return creating;
         }
-        function hideHistory() { history.hidden = true; historyToggle.setAttribute("aria-expanded", "false"); }
-        function open() { drawer.classList.add("is-open"); document.body.classList.add("assistant-open"); drawer.setAttribute("aria-hidden", "false"); launcher.setAttribute("aria-expanded", "true"); renderCurrentContext(); (active ? Promise.resolve() : create()).then(function () { input.focus(); }); }
-        function shut(focusLauncher) { lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); hideHistory(); if (focusLauncher) launcher.focus(); }
+        modeSelect.addEventListener("change", function () {
+          const requested = modeSelect.value;
+          modeSelect.value = selectedMode;
+          if (!requested || busy || creating || modeSelect.disabled || requested === selectedMode) return;
+          if ((input.value.trim() || attachmentInput.files.length) && !window.confirm("Начать новую беседу? Неотправленный текст и вложение будут сброшены.")) return;
+          hideHistory(); create(requested);
+        });
+        function hideHistory() { history.hidden = true; historyToggle.setAttribute("aria-expanded", "false"); hideMore(); }
+        function open() { drawer.classList.add("is-open"); document.body.classList.add("assistant-open"); drawer.inert = false; drawer.setAttribute("aria-hidden", "false"); launcher.setAttribute("aria-expanded", "true"); launcher.setAttribute("aria-label", "Свернуть ассистента"); renderCurrentContext(); (active ? Promise.resolve() : create()).then(function () { input.focus(); }); }
+        function shut(focusLauncher) { if (settingsDialog.open) settingsDialog.close(); lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.inert = true; drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); launcher.setAttribute("aria-label", "Открыть ассистента"); hideHistory(); if (focusLauncher) launcher.focus(); }
         launcher.addEventListener("click", function () { if (drawer.classList.contains("is-open")) shut(false); else open(); }); close.addEventListener("click", function () { shut(true); }); fresh.addEventListener("click", function () { create(); hideHistory(); });
-        historyToggle.addEventListener("click", function () { const hidden = history.hidden; history.hidden = !hidden; historyToggle.setAttribute("aria-expanded", String(hidden)); });
-        historyClear.addEventListener("click", function () { if (!window.confirm("Удалить все беседы, включая архивные, их сообщения, журналы и вложения? Ссылки на беседы перестанут работать. Прайсы, расчёты и сохранённые знания не будут затронуты.")) return; historyClear.disabled = true; fetch("/tenders/assistant/conversations/clear/", {method:"POST", headers:{"X-CSRFToken":csrf()}}).then(function (response) { if (!response.ok) throw new Error(); active = null; return create(); }).finally(function () { historyClear.disabled = false; }); });
+        historyToggle.addEventListener("click", function () { hideMore(); const hidden = history.hidden; history.hidden = !hidden; historyToggle.setAttribute("aria-expanded", String(hidden)); });
+        historyClear.addEventListener("click", function () { hideMore(); if (!window.confirm("Очистить историю бесед? Беседы Hermes и OpenClaw и беседы с запросами и квитанциями бизнес-операций сохранятся в архиве. Остальные беседы и их вложения будут удалены. Прайсы, расчёты и сохранённые знания не будут затронуты.")) return; if (busy || creating) return; busy = true; syncControls(); fetch("/tenders/assistant/conversations/clear/", {method:"POST", headers:{"X-CSRFToken":csrf()}}).then(function (response) { if (!response.ok) throw new Error(); active = null; busy = false; return create(); }).catch(showError).finally(function () { busy = false; syncControls(); }); });
         historyExport.addEventListener("click", function () {
           if (!active) return;
           const conversationId = active;
@@ -167,14 +318,14 @@
               if (!navigator.clipboard || !navigator.clipboard.writeText) { window.prompt("Скопируйте ссылку на беседу:", data.url); return; }
               return navigator.clipboard.writeText(data.url).then(function () {
                 historyExport.textContent = "Скопировано";
-                window.setTimeout(function () { historyExport.textContent = "Ссылка"; }, 1500);
+                window.setTimeout(function () { historyExport.textContent = "Копировать ссылку"; }, 1500);
               }).catch(function () { window.prompt("Скопируйте ссылку на беседу:", data.url); });
             })
             .catch(function (error) { window.alert(error.message); })
             .finally(function () { historyExport.disabled = false; });
         });
-        history.addEventListener("click", function (event) { const more = event.target.closest("[data-history-page]"); if (more) { more.disabled = true; refreshHistory(Number(more.dataset.historyPage)).catch(function () { more.disabled = false; }); return; } const choice = event.target.closest("[data-conversation-id]"); if (!choice) return; active = Number(choice.dataset.conversationId); load(active); hideHistory(); });
-        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); shut(true); } }, true);
+        history.addEventListener("click", function (event) { const more = event.target.closest("[data-history-page]"); if (more) { more.disabled = true; refreshHistory(Number(more.dataset.historyPage)).catch(function () { more.disabled = false; }); return; } const choice = event.target.closest("[data-conversation-id]"); if (!choice) return; if (busy || creating) return; load(Number(choice.dataset.conversationId)); hideHistory(); });
+        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); if (settingsDialog.open) { settingsDialog.close(); } else if (!moreMenu.hidden || !history.hidden) { const focus = !moreMenu.hidden ? moreButton : historyToggle; hideHistory(); focus.focus(); } else if (!titleInput.hidden) { finishRename(false); rename.focus(); } else shut(true); } }, true);
         document.addEventListener("click", function (event) { if (!drawer.classList.contains("is-open") || event.target.closest("#assistant-drawer, #assistant-launcher, .tender-requirements-drawer, .tender-requirements-overlay, .custom-select")) return; event.preventDefault(); event.stopImmediatePropagation(); shut(false); }, true);
         input.addEventListener("keydown", function (event) {
           if (event.key === "Enter" && !event.shiftKey) {
@@ -187,16 +338,17 @@
         composer.addEventListener("submit", function (event) {
           event.preventDefault();
           const text = input.value.trim(), file = attachmentInput.files[0];
-          if ((!text && !file) || !active || input.disabled) return;
+          if ((!text && !file) || !active || input.disabled || busy || creating || incompatible()) return;
+          busy = true; syncControls();
           input.value = ""; input.disabled = true; attachmentButton.disabled = true;
           const send = composer.querySelector("button[type=submit]"); send.disabled = true;
           const pending = appendPending(text || ("Прикреплён файл: " + file.name));
           const upload = file ? fetch("/tenders/assistant/conversations/" + active + "/attachments/", {method:"POST", headers:{"X-CSRFToken":csrf()}, body:(function(){const form = new FormData(); form.append("file", file); return form;})()}).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.detail || "Не удалось прикрепить файл"); return data.attachment.id; }); }) : Promise.resolve(null);
           upload.then(function (attachmentId) {
             return fetch("/tenders/assistant/conversations/" + active + "/message/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/json"}, body:JSON.stringify({message:text, attachment_ids:attachmentId ? [attachmentId] : [], context:pageContext()})});
-          }).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.detail || "Не удалось обработать сообщение"); return data; }); }).then(function (data) { attachmentInput.value = ""; attachmentButton.textContent = "📎"; render(data.messages); }).catch(function (error) { pending.remove(); messages.insertAdjacentHTML("beforeend", "<article class=\"assistant-message assistant-message--assistant\"><p>" + escape(error.message) + "</p></article>"); }).finally(function () { input.disabled = false; attachmentButton.disabled = false; send.disabled = false; input.focus(); });
+          }).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.detail || "Не удалось обработать сообщение"); return data; }); }).then(function (data) { attachmentInput.value = ""; attachmentButton.textContent = "📎"; render(data.messages, data.usage); }).catch(function (error) { pending.remove(); messages.insertAdjacentHTML("beforeend", "<article class=\"assistant-message assistant-message--assistant\"><p>" + escape(error.message) + "</p></article>"); }).finally(function () { busy = false; syncControls(); input.focus(); });
         });
-        messages.addEventListener("submit", function (event) { const form = event.target; if (!form.matches("[data-action-confirm]")) return; event.preventDefault(); const button = event.submitter || form.querySelector("button"); button.disabled = true; const message = button.closest("article"); const eventId = message && message.dataset.eventId; fetch("/tenders/assistant/conversations/" + active + "/actions/" + eventId + "/confirm/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({accept: button.value})}).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.detail || "Ошибка"); return data; }); }).then(function (data) { render(data.messages); }).catch(function (error) { form.insertAdjacentHTML("beforeend", "<p class=\"assistant-card__error\">" + escape(error.message) + "</p>"); button.disabled = false; }); });
+        messages.addEventListener("submit", function (event) { const form = event.target; if (!form.matches("[data-action-confirm]")) return; event.preventDefault(); if (busy || creating || incompatible()) return; busy = true; syncControls(); const button = event.submitter || form.querySelector("button"); button.disabled = true; const message = button.closest("article"); const eventId = message && message.dataset.eventId; fetch("/tenders/assistant/conversations/" + active + "/actions/" + eventId + "/confirm/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({accept: button.value})}).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.detail || "Ошибка"); return data; }); }).then(function (data) { render(data.messages, data.usage); }).catch(function (error) { form.insertAdjacentHTML("beforeend", "<p class=\"assistant-card__error\">" + escape(error.message) + "</p>"); button.disabled = false; }).finally(function () { busy = false; syncControls(); }); });
       })();
     </script>
     {% endif %}
@@ -246,6 +398,9 @@
           const button = document.createElement("button");
           button.type = "button";
           button.className = "custom-select__button";
+          const buttonLabel = document.createElement("span");
+          buttonLabel.className = "custom-select__label";
+          button.appendChild(buttonLabel);
           button.setAttribute("aria-haspopup", "listbox");
           button.setAttribute("aria-expanded", "false");
           const menu = document.createElement("ul");
@@ -279,7 +434,8 @@
 
           function sync() {
             const selected = select.options[select.selectedIndex];
-            button.textContent = selected ? selected.textContent : "Выберите";
+            buttonLabel.textContent = selected ? selected.textContent : "Выберите";
+            button.title = buttonLabel.textContent;
             menu.querySelectorAll(".custom-select__option").forEach(function (item, index) {
               const active = index === select.selectedIndex;
               item.classList.toggle("is-selected", active);

@@ -8,7 +8,7 @@ def estimate_workspace(estimate, user):
     from .input_freshness import estimate_input_status
     freshness = estimate_input_status(estimate)
     lines = []
-    for line in estimate.lines.all():
+    for line in estimate.lines.filter(is_active=True):
         lines.append({
             'id': line.pk, 'commercial_item_id': getattr(line, 'commercial_item_id', None),
             'component_id': getattr(line, 'component_id', None), 'group_key': line.group_key, 'group_name': line.group_name,

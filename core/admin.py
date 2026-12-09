@@ -32,6 +32,11 @@ class CustomUserAdmin(UserAdmin):
     list_display = ("username", "last_name", "first_name", "is_staff", "is_active")
     search_fields = ("username", "first_name", "last_name")
 
+    def has_delete_permission(self, request, obj=None):
+        # User deletion cascades into orders, estimates and payroll history.
+        # Deactivate the account instead of removing its identity.
+        return False
+
 
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):

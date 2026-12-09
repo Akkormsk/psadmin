@@ -126,7 +126,7 @@ class PrimarySearchTests(TestCase):
         self.assertContains(self.client.get(url), 'value="2"')
 
     def test_assistant_uses_same_validation_and_requires_confirmation(self):
-        from tenders.assistant_tools import execute_tool, AssistantToolError
+        from tenders.business_registry import execute_tool, AssistantToolError
         admin = get_user_model().objects.create_superuser('assistant-admin', 'a@example.test', 'pass')
         with self.assertRaises(AssistantToolError):
             execute_tool('tender.discovery_settings', admin, {'primary_filters': {'stage': []}})

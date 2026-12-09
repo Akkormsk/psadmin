@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 API_ROOT = "https://api.modulbank.ru/v1"
@@ -83,9 +84,10 @@ def _digest_accounts(companies):
 
 def _to_decimal(value):
     try:
-        return Decimal(str(value or "0"))
-    except (InvalidOperation, ValueError):
-        return Decimal("0")
+        amount = Decimal(str(value))
+        return amount if amount.is_finite() else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
 
 
 def _parse_moscow(value):
@@ -115,7 +117,9 @@ def fetch_incoming(account_id, date_from, date_till):
                 "skip": skip,
             },
         )
-        if not isinstance(page, list) or not page:
+        if not isinstance(page, list):
+            raise ModulbankError("Некорректный ответ истории операций")
+        if not page:
             break
         collected.extend(page)
         if len(page) < 50:
@@ -131,7 +135,8 @@ def _is_internal(operation, own_keys):
     )
 
 
-def upsert_operation(operation, own_keys=None):
+@transaction.atomic
+def upsert_operation(operation, own_keys=None, *, account_numbers=None):
     """Сохранить одну транзакцию из банка. Возвращает (BankPayment, created) или None."""
     from .models import BankPayment, BankSyncState
 
@@ -140,32 +145,52 @@ def upsert_operation(operation, own_keys=None):
     if operation.get("category") != INCOMING:
         return None
 
-    if own_keys is None:
-        own_keys = set(BankSyncState.load().own_identifiers)
+    if own_keys is None or account_numbers is None:
+        state = BankSyncState.load()
+        if own_keys is None:
+            own_keys = set(state.own_identifiers)
+        if account_numbers is None:
+            selected = set(_account_ids())
+            if selected and selected.issubset(state.synced_accounts):
+                account_numbers = {state.synced_accounts[key] for key in selected}
 
     executed_at = _parse_moscow(operation.get("executed") or operation.get("created"))
-    operation_date = executed_at.astimezone(MOSCOW).date() if executed_at else timezone.localdate()
+    amount = _to_decimal(operation.get("amount"))
+    payments = BankPayment.objects.select_for_update()
+    payment = payments.filter(external_id=operation["id"]).first()
+    created = False
+    if payment is None:
+        if amount is None:
+            return None
+        payment, created = payments.get_or_create(external_id=operation["id"],
+            defaults={"amount": amount, "operation_date": executed_at.astimezone(MOSCOW).date() if executed_at else timezone.localdate()})
 
-    payment, created = BankPayment.objects.update_or_create(
-        external_id=operation["id"],
-        defaults={
-            "status": operation.get("status") or "",
-            "direction": operation.get("category") or "",
-            "amount": _to_decimal(operation.get("amount")),
-            "currency": operation.get("currency") or "RUR",
-            "counterparty_name": operation.get("contragentName") or "",
-            "counterparty_inn": operation.get("contragentInn") or "",
-            "counterparty_account": operation.get("contragentBankAccountNumber") or "",
-            "counterparty_bank": operation.get("contragentBankName") or "",
-            "payment_purpose": operation.get("paymentPurpose") or "",
-            "doc_number": operation.get("docNumber") or "",
-            "account_number": operation.get("bankAccountNumber") or "",
-            "executed_at": executed_at,
-            "operation_date": operation_date,
-            "is_internal": _is_internal(operation, own_keys),
-            "raw": operation,
-        },
-    )
+    # A partial bank response cannot erase already received details or
+    # manufacture a zero amount. Preserve the bank identity and local flags.
+    fields = {
+        "status": "status", "direction": "category", "currency": "currency",
+        "counterparty_name": "contragentName", "counterparty_inn": "contragentInn",
+        "counterparty_account": "contragentBankAccountNumber", "counterparty_bank": "contragentBankName",
+        "payment_purpose": "paymentPurpose", "doc_number": "docNumber", "account_number": "bankAccountNumber",
+    }
+    defaults = {field: operation[key] for field, key in fields.items()
+                if operation.get(key) not in (None, "")}
+    if amount is not None:
+        defaults["amount"] = amount
+    if executed_at is not None:
+        defaults.update(executed_at=executed_at, operation_date=executed_at.astimezone(MOSCOW).date())
+    for field, value in defaults.items():
+        setattr(payment, field, value)
+    payment.is_internal = _is_internal({
+        "contragentInn": payment.counterparty_inn,
+        "contragentBankAccountNumber": payment.counterparty_account,
+    }, own_keys)
+    defaults["is_internal"] = payment.is_internal
+    if account_numbers is not None and payment.account_number:
+        payment.is_in_scope = payment.account_number in account_numbers
+        defaults["is_in_scope"] = payment.is_in_scope
+    payment.raw = operation
+    payment.save(update_fields=[*defaults, "raw", "updated_at"])
     return payment, created
 
 
@@ -175,43 +200,40 @@ def _account_ids():
 
 
 def sync(days=WINDOW_DAYS):
-    """Забрать входящие платежи по настроенным счетам за последние ``days`` дней.
-
-    В окне синхронизации база приводится к тому, что банк отдаёт сейчас: платежи по
-    больше не настроенным счетам удаляются.
-    """
+    """Refresh incoming payments without deleting records or manual visibility."""
     from .models import BankPayment, BankSyncState
 
     account_ids = _account_ids()
     if not account_ids:
         raise ModulbankError("Не задан MODULBANK_ACCOUNT_ID")
-
     own_keys, id_to_number = _digest_accounts(list_accounts())
-    wanted_numbers = {id_to_number[i] for i in account_ids if i in id_to_number}
+    if not set(account_ids).issubset(id_to_number):
+        raise ModulbankError("Не все настроенные счета подтверждены банком")
+    wanted_numbers = {id_to_number[i] for i in account_ids}
 
     till = timezone.localdate()
     since = till - timedelta(days=days)
-    touched = 0
+    operations = []
     for account_id in account_ids:
         for operation in fetch_incoming(account_id, since, till):
-            if upsert_operation(operation, own_keys):
-                touched += 1
+            if not isinstance(operation, dict):
+                raise ModulbankError("Некорректная банковская операция")
+            if not operation.get("bankAccountNumber"):
+                operation = {**operation, "bankAccountNumber": id_to_number[account_id]}
+            operations.append(operation)
 
-    # Убрать платежи по счетам, которые убрали из настроек (в пределах окна).
-    removed = 0
-    if wanted_numbers:
-        removed = (
-            BankPayment.objects.filter(operation_date__gte=since)
-            .exclude(account_number__in=wanted_numbers)
-            .exclude(account_number="")
-            .delete()[0]
-        )
-
-    state = BankSyncState.load()
-    state.last_synced_at = timezone.now()
-    state.last_status = f"Готово, платежей обработано: {touched}" + (f", удалено лишних: {removed}" if removed else "")
-    state.own_identifiers = sorted(own_keys)
-    state.save(update_fields=["last_synced_at", "last_status", "own_identifiers"])
+    with transaction.atomic():
+        state = BankSyncState.objects.select_for_update().get_or_create(pk=1)[0]
+        touched = sum(bool(upsert_operation(operation, own_keys, account_numbers=wanted_numbers))
+                      for operation in operations)
+        known = BankPayment.objects.exclude(account_number="")
+        known.filter(account_number__in=wanted_numbers, is_in_scope=False).update(is_in_scope=True)
+        known.exclude(account_number__in=wanted_numbers).filter(is_in_scope=True).update(is_in_scope=False)
+        state.last_synced_at = timezone.now()
+        state.last_status = f"Готово, платежей обработано: {touched}"
+        state.own_identifiers = sorted(own_keys)
+        state.synced_accounts = id_to_number
+        state.save(update_fields=["last_synced_at", "last_status", "own_identifiers", "synced_accounts"])
     return touched
 
 

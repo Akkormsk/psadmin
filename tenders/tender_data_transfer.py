@@ -213,6 +213,8 @@ def collect_transfer_plan(*, using, tender_ids=None):
             plan['documents'].append(entry)
 
         for line in lines:
+            if not line.is_active:
+                continue
             if line.commercial_item_id or line.component_id:
                 line._state.db = using
                 try:

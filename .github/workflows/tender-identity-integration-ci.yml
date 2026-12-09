@@ -1,0 +1,84 @@
+name: Tender identity integration CI
+on:
+  push:
+    branches: [feature/tender-identity-test-integration]
+  pull_request:
+    branches: [test-server]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin
+          POSTGRES_USER: psadmin
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U psadmin" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin
+      DB_USER: psadmin
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+      MODULBANK_AUTOSYNC_ENABLED: '0'
+      OASIS_AUTOSYNC_ENABLED: '0'
+      TENDER_AUTOPULL_ENABLED: '0'
+      EIS_DIRECT_INTAKE: '0'
+      PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - name: Verify retired label already fails on original TEST
+        run: |
+          git show 72f7f536493d55fa393cfcede965cdb1c760b95a:tenders/calculation_v2_pipeline.py > tenders/calculation_v2_pipeline.py
+          git show 72f7f536493d55fa393cfcede965cdb1c760b95a:tender_selection/notification.py > tender_selection/notification.py
+          git show 72f7f536493d55fa393cfcede965cdb1c760b95a:tenders/test_document_components.py > tenders/test_document_components.py
+          trap 'git restore -- tenders/calculation_v2_pipeline.py tender_selection/notification.py tenders/test_document_components.py' EXIT
+          set +e
+          python manage.py test tenders.test_document_components.DocumentComponentAcceptanceTests.test_quantities_are_computed_and_components_keep_their_own_parent --noinput -v 2 > "$RUNNER_TEMP/original-label.log" 2>&1
+          status=$?
+          set -e
+          grep -F 'FAIL: test_quantities_are_computed_and_components_keep_their_own_parent' "$RUNNER_TEMP/original-label.log"
+          grep -F "Couldn't find 'товар в составе Состав 1'" "$RUNNER_TEMP/original-label.log" | cut -c 1-240
+          test "$status" -eq 1
+      - name: Reproduce risk repeat regression on previous TEST code
+        run: |
+          git show fac9a7ff58396ecba8ebfe255eb1c76b83787112:tender_selection/risk_assessment.py > tender_selection/risk_assessment.py
+          trap 'git restore -- tender_selection/risk_assessment.py' EXIT
+          set +e
+          python manage.py test tenders.test_source_memory.SourceRetrievalTests.test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs --noinput -v 2 > "$RUNNER_TEMP/risk-repeat-old.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/risk-repeat-old.log" | tail -35
+          grep -F "KeyError: 'reused'" "$RUNNER_TEMP/risk-repeat-old.log"
+          test "$status" -eq 1
+      - name: Verify stable risks and existing risk consumers
+        run: |
+          python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests tenders.test_source_memory.SourceRetrievalTests.test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs tenders.test_source_memory.SourceRetrievalTests.test_contract_risk_is_published_before_structure_and_reused_without_model tenders.test_source_memory.SourceRetrievalTests.test_read_facts_survive_unbound_product_and_product_edit_without_reread --noinput -v 2
+      - name: Verify current structural contract with TEST settings
+        env:
+          CALCULATION_V2_SOURCE_MEMORY_ENABLED: '1'
+        run: |
+          python manage.py test tenders.test_document_components.StagedCanonicalAcceptanceTests tenders.test_source_memory.SourceRetrievalTests.test_addressed_document_pipeline_completes_without_repeating_original_documents tenders.test_document_evidence.DocumentEvidenceSmokeTests.test_same_visual_content_in_distinct_merged_product_rows_stays_separate --noinput -v 2
+      - name: Verify canonical identities and Update
+        run: |
+          python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
+      - name: Verify consumers
+        run: |
+          python manage.py test tenders.test_product_editing tenders.test_input_dependencies tenders.test_document_components tenders.test_intake_worker tender_selection.test_product_workspace --noinput -v 2

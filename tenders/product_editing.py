@@ -102,6 +102,8 @@ def _row(obj, kind, saved_line=None):
 
 
 def _matching_line(lines, *, good=None, component=None, source_id=None):
+    historical = [line for line in lines if not line.is_active]
+    lines = [line for line in lines if line.is_active]
     if good is not None:
         matches = [line for line in lines if line.commercial_item_id == good.pk]
         if not matches and good.structure == TenderCommercialItem.Structure.SIMPLE:
@@ -113,6 +115,11 @@ def _matching_line(lines, *, good=None, component=None, source_id=None):
         matches = []
     if not matches and source_id:
         matches = [line for line in lines if not line.commercial_item_id and not line.component_id and line.requirements.get('source_item_id') == source_id]
+    if not matches:
+        if good is not None:
+            matches = [line for line in historical if line.commercial_item_id == good.pk]
+        elif component is not None:
+            matches = [line for line in historical if line.component_id == component.pk]
     if len(matches) > 1:
         raise ValueError('У товара несколько несопоставленных строк расчёта. Проверьте связи перед редактированием.')
     return matches[0] if matches else None
@@ -138,7 +145,7 @@ def _source_row(source, lines, notice, *, component=False):
 def product_editor(tender, *, include_units=True):
     goods = list(tender.v2_commercial_items.filter(status='active').filter(Q(provenance__draft=False) | Q(provenance__draft__isnull=True)).prefetch_related('components', 'source_items').order_by('pk'))
     estimate = tender.estimates.order_by('-updated_at', '-pk').first()
-    lines = list(estimate.lines.all()) if estimate else []
+    lines = list(estimate.lines.filter(is_active=True)) if estimate else []
     from tender_selection.notification import parse_notification
     notice = parse_notification(tender.notification_raw or {}).get('items', [])
     rows, represented = [], set()
@@ -453,7 +460,12 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             good.components.exclude(pk__in=component_ids).update(status='superseded')
         elif previous_structure != TenderCommercialItem.Structure.SIMPLE:
             good.components.filter(status='active').update(status='superseded')
-            CalculationComponent.objects.create(commercial_item=good, source_item=good.source_items.first(), name=good.display_name, unit=good.unit, requirements=deepcopy(good.requirements))
+            source = good.source_items.first()
+            component, _ = good.components.get_or_create(source_item=source, parent__isnull=True,
+                defaults={'parent': None, 'name': good.display_name, 'unit': good.unit})
+            component.name, component.unit, component.requirements = good.display_name, good.unit, deepcopy(good.requirements)
+            component.quantity_per_parent, component.status = Decimal('1'), 'active'
+            component.save()
         elif good.components.filter(status='active').exists():
             component = good.components.get(status='active')
             component.name, component.unit, component.requirements = good.display_name, good.unit, deepcopy(good.requirements)
@@ -497,6 +509,7 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
         # Only explicitly changed composition may remove a known subject.
         # Prices and reordering never change an existing row's identity.
         fields['sort_order'] = len(retained)
+        fields['is_active'] = True
         if old is None:
             line = TenderLine.objects.create(estimate=estimate, **fields)
         else:
@@ -575,27 +588,27 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
             product_url=old_line.product_url if old_line else '', comment=old_line.comment if old_line else '',
             group_key=group_key, group_name=group_name,
             **{field + '_unit': value or 0 for field, value in values.items()})
-    obsolete = [line for line in old_lines if line.pk not in retained]
+    obsolete = [line for line in old_lines if line.is_active and line.pk not in retained]
     if any(not line.commercial_item_id and not line.component_id for line in obsolete):
         raise ValueError('Есть старые строки без однозначной связи с товарами. Расчёт не изменён.')
     if route_updates and obsolete:
         raise ValueError('Обновление цен не должно удалять строки расчёта.')
     # Only a deliberate product/composition edit can remove its own old rows.
     if obsolete:
-        estimate.lines.filter(pk__in=[line.pk for line in obsolete]).delete()
-    for line in estimate.lines.all():
+        estimate.lines.filter(pk__in=[line.pk for line in obsolete]).update(is_active=False)
+    for line in estimate.lines.filter(is_active=True):
         lines.append({'name': line.name, 'quantity': line.quantity, 'nmck_unit': line.nmck_unit,
                       'group_key': line.group_key, 'group_name': line.group_name, 'requirements': line.requirements,
                       **{field + '_unit': getattr(line, field + '_unit') for field in COST_FIELDS}})
     from .services import calculation_group_quotes
     group_quotes = calculation_group_quotes(lines)
-    for line in estimate.lines.all():
+    for line in estimate.lines.filter(is_active=True):
         if line.group_key in group_quotes:
             line.requirements['card_edit']['nmck_known'] = True
             line.save(update_fields=['requirements'])
     _, summary = calculate_tender(lines, estimate.reduction_percent, estimate.russia_delivery, estimate.vat_rate_snapshot)
     estimate.summary_snapshot = {key: value if key == 'groups' else str(value) for key, value in summary.items()}
-    estimate.summary_snapshot.update(is_incomplete=not saved or any(not l.requirements['card_edit']['known'] or not l.requirements['card_edit']['nmck_known'] for l in estimate.lines.all()), conditions_fingerprint=conditions_fingerprint(tender.conditions))
+    estimate.summary_snapshot.update(is_incomplete=not saved or any(not l.requirements['card_edit']['known'] or not l.requirements['card_edit']['nmck_known'] for l in estimate.lines.filter(is_active=True)), conditions_fingerprint=conditions_fingerprint(tender.conditions))
     estimate.save(update_fields=['summary_snapshot'])
     return product_editor(tender)
 
@@ -665,7 +678,7 @@ def save_route_prices(user, estimate, data):
     if latest.pk != estimate.pk or estimate_input_status(estimate)['financial_state'] != 'current':
         raise ValueError('Расчёт изменился. Откройте карточку заново.')
     posted = json.loads(data.get('lines_json', '[]'))
-    stored = {line.pk: line for line in estimate.lines.all()}
+    stored = {line.pk: line for line in estimate.lines.filter(is_active=True)}
     if not isinstance(posted, list) or len(posted) != len(stored) or {row.get('id') for row in posted} != set(stored):
         raise ValueError('Редактируйте перечень во вкладке «Товары».')
     updates = []
@@ -700,7 +713,7 @@ def save_route_prices(user, estimate, data):
         plan = plans.order_by('-pk').first()
         if plan and plan.metadata.get('manual_structure'):
             posted_steps = (production.get('route') or {}).get('processes') or []
-            if [str(step.get('id')) for step in posted_steps] != [str(step.pk) for step in plan.steps.order_by('position')]:
+            if [str(step.get('id')) for step in posted_steps] != [str(step.pk) for step in plan.current_steps()]:
                 raise ValueError('Маршрут изменился. Откройте карточку заново.')
         updates.append((good, subject, _merge_automatic_route_price(subject, automatic, line.quantity)))
     for good, subject, update in updates:
@@ -801,7 +814,7 @@ def _manual_price_state(route, plan, subject, quantity):
     if manual.get('plan_id') != plan.pk:
         return {}
     manual = deepcopy(manual)
-    step_ids = {str(pk) for pk in plan.steps.values_list('pk', flat=True)}
+    step_ids = {str(step.pk) for step in plan.current_steps()}
     from .services import _money
     manual['costs'] = [cost for cost in manual.get('costs', []) if str(cost['step_id']) in step_ids]
     for cost in manual['costs']:
@@ -911,7 +924,7 @@ def _update_existing_route_cost(user, tender, good, subject, update, *, allow_ma
         return None
     if estimate.status == TenderEstimate.Status.FINALIZED:
         raise ValueError('Расчёт зафиксирован. Изменение рабочего состава требует отдельного решения.')
-    lines = list(estimate.lines.select_for_update(of=('self',)).select_related('commercial_item').prefetch_related('commercial_item__source_items'))
+    lines = list(estimate.lines.filter(is_active=True).select_for_update(of=('self',)).select_related('commercial_item').prefetch_related('commercial_item__source_items'))
     simple = subject == good
     matches = [line for line in lines if (
         line.commercial_item_id == good.pk and not line.component_id if simple
@@ -1122,7 +1135,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
         raise ValueError('Не удалось обновить цену этапа без пересоздания расчёта. Данные не изменены.')
     editor = save_products(user, tender_id, product_editor(tender), route_updates={key: update}, route_only=True)
     estimate = tender.estimates.order_by('-updated_at', '-pk').get()
-    lines = list(estimate.lines.all())
+    lines = list(estimate.lines.filter(is_active=True))
     line = next((row for row in lines if (row.commercial_item_id == good.pk and not row.component_id
                  if subject == good else row.component_id == subject.pk)), None)
     if line is None:
@@ -1135,7 +1148,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
 
 
 @transaction.atomic
-def reconcile_working_route_prices(plan, component, removed, *, actor=None):
+def reconcile_working_route_prices(plan, component, *, actor=None):
     """Keep existing step identities and update saved prices after a route rebuild."""
     from .models import TenderEstimate
     good = component.commercial_item
@@ -1147,7 +1160,7 @@ def reconcile_working_route_prices(plan, component, removed, *, actor=None):
         estimate = good.tender.estimates.order_by('-updated_at', '-pk').first()
         if estimate is None:
             return
-        matches = estimate.lines.filter(commercial_item=good, component__isnull=True) if subject == good else estimate.lines.filter(component=component)
+        matches = estimate.lines.filter(is_active=True, commercial_item=good, component__isnull=True) if subject == good else estimate.lines.filter(is_active=True, component=component)
         line = matches.first()
         if line is None:
             return
@@ -1157,7 +1170,7 @@ def reconcile_working_route_prices(plan, component, removed, *, actor=None):
         return
     steps = [{'id': step.pk, 'process_id': step.process_id, 'name': step.process.name,
               'description': step.process.description, 'details': step.details, 'position': step.position}
-             for step in plan.steps.select_related('process').order_by('position')]
+             for step in plan.current_steps()]
     ids = {str(step['id']) for step in steps}
     automatic = _automatic_route_price(stored)
     production = deepcopy((automatic.get('requirements') or {}).get('production') or {})
@@ -1185,7 +1198,7 @@ def reconcile_working_route_prices(plan, component, removed, *, actor=None):
     estimate = tender.estimates.select_for_update().order_by('-updated_at', '-pk').first()
     executor = actor or (estimate.owner if estimate and estimate.owner_id else None)
     if estimate and estimate.status != TenderEstimate.Status.FINALIZED and executor and executor.is_superuser:
-        matches = estimate.lines.filter(commercial_item=good, component__isnull=True) if subject == good else estimate.lines.filter(component=component)
+        matches = estimate.lines.filter(is_active=True, commercial_item=good, component__isnull=True) if subject == good else estimate.lines.filter(is_active=True, component=component)
         line = matches.first()
         if line and (subject.provenance.get('card_edit') or {}).get('mode') != 'manual' and (line.requirements.get('card_edit') or {}).get('mode') != 'manual':
             result = _update_existing_route_cost(executor, tender, good, subject, update)
@@ -1202,9 +1215,58 @@ def reconcile_working_route_prices(plan, component, removed, *, actor=None):
 
 
 @transaction.atomic
+def reconcile_route_steps(plan, process_ids, *, step_ids=None):
+    """Reconcile the same working plan; preserve identities and historical references.
+
+    Automatic routing only matches unambiguous process occurrences. The manual
+    editor supplies exact step IDs. A changed process is a different operation,
+    not a rename of the old operation and its accepted price.
+    """
+    from .models import ComponentOperationStep
+    previous = list(plan.steps.select_for_update().exclude(
+        status=ComponentOperationStep.SUPERSEDED).order_by('position', 'pk'))
+    existing = {step.pk: step for step in previous}
+    process_ids = list(process_ids)
+    if step_ids is None:
+        if process_ids == [step.process_id for step in previous]:
+            return
+        by_process = {}
+        for step in previous:
+            by_process.setdefault(step.process_id, []).append(step.pk)
+        if any(len(ids) > 1 or process_ids.count(process_id) > 1
+               for process_id, ids in by_process.items() if process_id in process_ids):
+            raise ValueError('Неоднозначное соответствие повторяющихся этапов. Уточните маршрут вручную.')
+        step_ids = [by_process.get(process_id, [None])[0] for process_id in process_ids]
+    else:
+        step_ids = list(step_ids)
+    if len(step_ids) != len(process_ids):
+        raise ValueError('Некорректная структура маршрута.')
+    supplied = [pk for pk in step_ids if pk is not None]
+    if len(set(supplied)) != len(supplied) or not set(supplied).issubset(existing):
+        raise ValueError('Некорректный этап маршрута.')
+    keep = {pk for pk, process_id in zip(step_ids, process_ids)
+            if pk is not None and existing[pk].process_id == process_id}
+    removed = set(existing) - keep
+    if plan.steps.filter(pk__in=removed, checkpoints__isnull=False).exists():
+        raise ValueError('Этап уже используется в исполнении.')
+    # Historical positions may overlap working positions; only the latter are unique.
+    plan.steps.filter(pk__in=removed).update(status=ComponentOperationStep.SUPERSEDED)
+    offset = max((step.position for step in previous), default=0) + len(process_ids) + 1
+    for pk in keep:
+        ComponentOperationStep.objects.filter(pk=pk).update(position=existing[pk].position + offset)
+    for position, (pk, process_id) in enumerate(zip(step_ids, process_ids), 1):
+        if pk in keep:
+            ComponentOperationStep.objects.filter(pk=pk).update(position=position)
+        else:
+            ComponentOperationStep.objects.create(route_plan=plan, process_id=process_id, position=position)
+    # A caller may have selected this plan with prefetched steps.
+    getattr(plan, '_prefetched_objects_cache', {}).pop('steps', None)
+
+
+@transaction.atomic
 def save_route_structure(user, tender_id, source_id, plan_id, revision, steps):
     """Save one confirmed working route; no provider calls or new lessons."""
-    from .models import (ComponentRoutePlan, ComponentOperationStep, ProcessDefinition,
+    from .models import (ComponentRoutePlan, ProcessDefinition,
                          TenderComputeJob, OwnerInteraction, OwnerFeedbackEvent)
     from .calculation_v2_pipeline import source_route_snapshots
     if not user.is_superuser:
@@ -1229,7 +1291,7 @@ def save_route_structure(user, tender_id, source_id, plan_id, revision, steps):
         commercial_item__status='active', component__status='active', scope='component').first()
     if plan is None:
         raise ValueError('Рабочий маршрут недоступен.')
-    previous = list(plan.steps.select_related('process').order_by('position'))
+    previous = plan.current_steps()
     if not previous or revision != [step.pk for step in previous]:
         raise ValueError('Маршрут изменился. Откройте редактор заново.')
     if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
@@ -1253,25 +1315,11 @@ def save_route_structure(user, tender_id, source_id, plan_id, revision, steps):
     if set(ProcessDefinition.objects.filter(pk__in=needed, is_active=True).values_list('pk', flat=True)) != needed:
         raise ValueError('Выберите активный этап из справочника.')
     before = _storage_route_steps(snapshot['steps'])
-    keep = {step_id for step_id, process_id in desired
-            if step_id is not None and existing[step_id].process_id == process_id}
-    removed = [step.pk for step in previous if step.pk not in keep]
-    if removed and plan.steps.filter(pk__in=removed, checkpoints__isnull=False).exists():
-        raise ValueError('Этап уже используется в исполнении.')
-    offset = max(step.position for step in previous) + len(desired) + 1
-    for step in previous:
-        if step.pk in keep:
-            ComponentOperationStep.objects.filter(pk=step.pk).update(position=step.position + offset)
-    if removed:
-        plan.steps.filter(pk__in=removed).delete()
-    for position, (step_id, process_id) in enumerate(desired, 1):
-        if step_id in keep:
-            ComponentOperationStep.objects.filter(pk=step_id).update(position=position)
-        else:
-            ComponentOperationStep.objects.create(route_plan=plan, process_id=process_id, position=position)
+    reconcile_route_steps(plan, [process_id for _, process_id in desired],
+                          step_ids=[step_id for step_id, _ in desired])
     plan.metadata = {**plan.metadata, 'manual_structure': True}
     plan.save(update_fields=['metadata', 'updated_at'])
-    economy = reconcile_working_route_prices(plan, plan.component, removed, actor=user)
+    economy = reconcile_working_route_prices(plan, plan.component, actor=user)
     after_snapshot = source_route_snapshots(tender, sources=[source])[source_id]
     interaction = OwnerInteraction.objects.create(
         tender=tender, source_item=source, status='route_observed', engine_key='manual_route',

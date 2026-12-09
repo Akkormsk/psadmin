@@ -26,7 +26,7 @@ class IntakeRefreshTests(TestCase):
         self.assertEqual(data['cost']['amount_rub'], '3.774303')
         self.assertIn('3,77', data['cost']['label'])
         self.assertNotIn('private partial', str(data))
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         self.assertEqual(execute_tool('tender.refresh_status', self.user, {'tender_id': self.tender.pk})['cost'], data['cost'])
         state = self.client.get(reverse('tender_selection:analysis_status'), {'ids': self.tender.pk}).json()['statuses'][0]
         self.assertEqual(state['cost'], data['cost'])
@@ -55,7 +55,9 @@ class IntakeRefreshTests(TestCase):
         return TenderComputeJob.objects.get(pk=result['job_id'])
 
     def run_job(self, job):
-        with patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw) as notification, patch('tender_selection.services.extras_for'), patch('tenders.calculation_v2_pipeline.enrich_suspicious_tender', return_value={'created': [], 'state': 'no_change', 'diagnostics': []}) as enrich:
+        # This synchronous invocation runs inside TestCase's outer transaction.
+        # The production worker owns its connection; keep the test connection open.
+        with patch('django.db.close_old_connections'), patch('tender_selection.services.notification_for', return_value=self.tender.notification_raw) as notification, patch('tender_selection.services.extras_for'), patch('tenders.calculation_v2_pipeline.enrich_suspicious_tender', return_value={'created': [], 'state': 'no_change', 'diagnostics': []}) as enrich:
             _run_document_analysis(job.pk, enricher=Mock(cost_rub=0, diagnostics={}), router=self.router)
         job.refresh_from_db()
         return notification, enrich
@@ -298,7 +300,7 @@ class IntakeRefreshTests(TestCase):
             response = self.client.get(url)
         gateway.assert_not_called()
         self.assertEqual(response.json(), source_route_for(self.user, self.tender.pk, self.source.pk))
-        from tenders.assistant_tools import execute_tool
+        from tenders.business_registry import execute_tool
         self.assertEqual(execute_tool('tender.item_route', self.user, {'tender_id': self.tender.pk, 'source_item_id': self.source.pk}), response.json())
         from scripts.inspect_tender_analysis import inspect_card_routes
         card = inspect_card_routes(self.tender)

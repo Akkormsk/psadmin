@@ -3,6 +3,7 @@ from .forms import OrderRecordCreateForm
 from .models import FinancialPeriod, KpiTier, ManagerKpiRate, ManagerSettings, OperatingExpense, PayrollLine, PeriodExpense
 from django.contrib.auth import get_user_model
 from django.db.models import Sum
+from django.db import transaction
 from payroll.models import OrderRecord
 
 
@@ -36,8 +37,10 @@ def _sync_open_manager_lines(period, managers):
 
 
 def refresh_period(period):
+    if period.is_closed:
+        return
     for line in period.payroll_lines.filter(kind=PayrollLine.MANAGER).select_related("manager"):
-        records = OrderRecord.objects.filter(manager=line.manager, accounting_period=period.code)
+        records = OrderRecord.objects.filter(is_active=True, manager=line.manager, accounting_period=period.code)
         profit = records.filter(record_type=OrderRecord.RECORD_ORDER).aggregate(total=Sum("gross_profit"))["total"] or 0
         design_total = records.filter(record_type=OrderRecord.RECORD_DESIGN).aggregate(total=Sum("gross_profit"))["total"] or 0
         rate = ManagerKpiRate.objects.filter(manager=line.manager, tier__threshold__lte=profit).order_by("-tier__threshold").first()
@@ -48,12 +51,13 @@ def refresh_period(period):
         line.save(update_fields=("order_profit", "kpi_percent", "kpi_bonus", "design_amount"))
 
 
+@transaction.atomic
 def save_payroll_lines(actor, code, updates):
     if not isinstance(code, str):
         raise FinanceActionError("Неверный расчётный период")
     if not isinstance(updates, list):
         raise FinanceActionError("Нужен список изменений зарплаты")
-    period, _ = FinancialPeriod.objects.get_or_create(code=code)
+    period, _ = FinancialPeriod.objects.select_for_update().get_or_create(code=code)
     if period.is_closed:
         raise FinanceActionError("Закрытый период нельзя изменять")
     editable = period.payroll_lines.all() if actor.is_superuser else period.payroll_lines.filter(manager=actor)
@@ -111,20 +115,21 @@ def save_manager_settings(actor, values):
 def _sync_open_period_expenses(period, refresh_values=False):
     if period.is_closed:
         return
-    if refresh_values:
-        PeriodExpense.objects.filter(period=period, template__is_active=False).delete()
+    PeriodExpense.objects.filter(period=period, template__is_active=False, is_active=True).update(is_active=False)
     for template in OperatingExpense.objects.filter(is_active=True):
         expense, created = PeriodExpense.objects.get_or_create(
             period=period,
             template=template,
             defaults={"name": template.name, "amount": template.amount},
         )
-        if refresh_values and not created:
+        if not created and (refresh_values or not expense.is_active):
             expense.name = template.name
             expense.amount = template.amount
-            expense.save(update_fields=("name", "amount"))
+            expense.is_active = True
+            expense.save(update_fields=("name", "amount", "is_active"))
 
 
+@transaction.atomic
 def save_operating_expenses(actor, values):
     if not actor.is_superuser:
         raise FinanceActionError("Недостаточно прав для изменения постоянных расходов")
@@ -138,8 +143,14 @@ def save_operating_expenses(actor, values):
         if expense is None:
             raise FinanceActionError("Постоянный расход не найден")
         expense.name = str(item.get("name", expense.name)).strip() or expense.name
-        expense.amount = item.get("amount") or 0
-        expense.is_active = True
+        if "amount" in item:
+            expense.amount = item["amount"] or 0
+        if "is_active" in item:
+            if type(item["is_active"]) is not bool:
+                raise FinanceActionError("Некорректное состояние расхода")
+            expense.is_active = item["is_active"]
+        if OperatingExpense.objects.exclude(pk=expense.pk).filter(name=expense.name).exists():
+            raise FinanceActionError("Расход с таким названием уже существует; укажите его ID")
         expense.save()
         updated += 1
     created_id = None
@@ -148,32 +159,42 @@ def save_operating_expenses(actor, values):
         raise FinanceActionError("Некорректные параметры нового расхода")
     new_name = str(new.get("name", "")).strip()
     if new_name:
-        expense, _created = OperatingExpense.objects.update_or_create(
-            name=new_name,
-            defaults={"amount": new.get("amount") or 0, "is_active": True},
-        )
+        if OperatingExpense.objects.filter(name=new_name).exists():
+            raise FinanceActionError("Расход с таким названием уже существует; измените или восстановите его по ID")
+        expense = OperatingExpense.objects.create(name=new_name, amount=new.get("amount") or 0)
         created_id = expense.pk
     for period in FinancialPeriod.objects.filter(is_closed=False):
         _sync_open_period_expenses(period, refresh_values=True)
     return {"updated": updated, "created_id": created_id}
 
 
+@transaction.atomic
 def delete_operating_expense(actor, expense_id):
     if not actor.is_superuser:
         raise FinanceActionError("Недостаточно прав для изменения постоянных расходов")
     expense = OperatingExpense.objects.filter(pk=expense_id).first()
     if expense is None:
         raise FinanceActionError("Постоянный расход не найден")
-    PeriodExpense.objects.filter(template=expense, period__is_closed=False).delete()
-    expense.delete()
-    return {"expense_id": expense_id, "deleted": True}
+    expense.is_active = False
+    expense.save(update_fields=["is_active"])
+    PeriodExpense.objects.filter(template=expense, period__is_closed=False).update(is_active=False)
+    return {"expense_id": expense.pk, "is_active": False}
 
 
+def _require_open_periods(*codes):
+    for code in sorted(set(codes)):
+        period, _ = FinancialPeriod.objects.select_for_update().get_or_create(code=code)
+        if period.is_closed:
+            raise FinanceActionError("Закрытый период нельзя изменять")
+
+
+@transaction.atomic
 def create_order_record(actor, values):
     form = OrderRecordCreateForm(values, user=actor)
     if not form.is_valid():
         raise FinanceActionError(form.errors.get_json_data())
     record = form.save(commit=False)
+    _require_open_periods(record.accounting_period)
     record.manager = form.cleaned_data.get("manager") if actor.is_superuser else actor
     record.created_by = actor
     record.source = OrderRecord.SOURCE_MANUAL
@@ -181,40 +202,47 @@ def create_order_record(actor, values):
     return {"order_record_id": record.pk, "order_number": record.order_number, "gross_profit": str(record.gross_profit), "accounting_period": record.accounting_period}
 
 
+@transaction.atomic
 def update_order_record(actor, record_id, values):
-    records = OrderRecord.objects.filter(pk=record_id)
+    records = OrderRecord.objects.select_for_update().filter(pk=record_id, is_active=True)
     if not actor.is_superuser:
         records = records.filter(manager=actor)
     record = records.first()
     if record is None:
         raise FinanceActionError("Закрытый заказ не найден или недоступен")
+    original_period = record.accounting_period
     form = OrderRecordCreateForm(values, instance=record, user=actor)
     if not form.is_valid():
         raise FinanceActionError(form.errors.get_json_data())
     record = form.save(commit=False)
+    _require_open_periods(original_period, record.accounting_period)
     if actor.is_superuser:
         record.manager = form.cleaned_data["manager"]
     record.save()
     return {"order_record_id": record.pk, "order_number": record.order_number, "gross_profit": str(record.gross_profit), "accounting_period": record.accounting_period}
 
 
+@transaction.atomic
 def delete_order_record(actor, record_id):
-    records = OrderRecord.objects.filter(pk=record_id)
+    records = OrderRecord.objects.select_for_update().filter(pk=record_id, is_active=True)
     if not actor.is_superuser:
         records = records.filter(manager=actor)
     record = records.first()
     if record is None:
         raise FinanceActionError("Закрытый заказ не найден или недоступен")
-    record.delete()
+    _require_open_periods(record.accounting_period)
+    record.is_active = False
+    record.save(update_fields=["is_active", "updated_at"])
     return {"order_record_id": record_id, "deleted": True}
 
+@transaction.atomic
 def set_financial_period_state(user, code, *, closed):
     """Shared period lock state for finance UI and assistant."""
     if not user.is_superuser:
         raise FinanceActionError("Недостаточно прав для закрытия периода")
     if not isinstance(code, str) or len(code) != 7 or code[4] != "-" or not code[:4].isdigit() or not code[5:].isdigit() or not (1 <= int(code[5:]) <= 12):
         raise FinanceActionError("Неверный расчётный период, ожидается ГГГГ-ММ")
-    period, _ = FinancialPeriod.objects.get_or_create(code=code)
+    period, _ = FinancialPeriod.objects.select_for_update().get_or_create(code=code)
     period.is_closed = bool(closed)
     period.save(update_fields=("is_closed",))
     return {"period": period.code, "is_closed": period.is_closed}

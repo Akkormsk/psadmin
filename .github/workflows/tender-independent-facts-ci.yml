@@ -1,0 +1,71 @@
+name: Independent tender facts regression
+on:
+  push:
+    branches: [feature/tender-independent-facts, feature/identity-hermes-test-integration, feature/hermes-id-test-final, feature/canonical-evidence-binding, feature/structural-document-addresses]
+permissions:
+  contents: read
+concurrency:
+  group: psadmin-independent-facts-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: psadmin
+          POSTGRES_USER: psadmin
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U psadmin" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only
+      DB_ENGINE: postgres
+      DB_NAME: psadmin
+      DB_USER: psadmin
+      DB_PASSWORD: ci-only
+      DB_HOST: 127.0.0.1
+      TENDER_DISCOVERY_BACKGROUND_ENABLED: '0'
+      MODULBANK_AUTOSYNC_ENABLED: '0'
+      OASIS_AUTOSYNC_ENABLED: '0'
+      TENDER_AUTOPULL_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: bash -n deploy/vds/update-prod-release.sh
+      - run: python manage.py check && python manage.py makemigrations --check --dry-run
+      - name: Verify structural document ownership and durable references
+        run: python manage.py test tenders.test_source_memory.AddressedContextTests tenders.test_source_memory.ItemEvidenceBindingTests tenders.test_document_evidence.DocumentEvidenceSmokeTests --noinput -v 2
+      - run: python manage.py test tender_selection.test_import_number tender_selection.test_bounded_manual_collection tender_selection.test_shared_intake_budget tender_selection.test_secondary_working_scope tender_selection.test_background_collection_gate tender_selection.test_eis_intake_rules.DirectAdmissionTests tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tenders.test_chat_admin_gate tenders.test_chat_sharing tenders.test_chat_history tenders.test_personal_boards orders.test_orders tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy --noinput -v 2
+      - name: Verify shared calculator save and assistant operations
+        run: python manage.py test calculator.tests cash.tests finance.tests payroll.tests legacy_agent.test_assistant_tools --noinput -v 2
+      - name: Verify cash and finance identity preservation
+        run: python manage.py test cash.tests finance.tests payroll.tests --noinput -v 2
+      - name: Verify stage catalog import preserves existing identities
+        run: python manage.py test tenders.test_import_stage_catalog tenders.test_knowledge --noinput -v 2
+      - name: Verify route history and execution consumers
+        run: python manage.py test tenders.test_working_items tenders.test_preparation tenders.test_provider_capabilities tenders.test_tender_execution tenders.test_task_routes --noinput -v 2
+      - name: Verify actual Update service and permanent entity IDs
+        run: |
+          python manage.py test tenders.test_tender_data_operations tenders.test_commercial_items tenders.test_document_acceptance tenders.test_source_routes tender_selection.test_intake_refresh.IntakeRefreshTests.test_update_tender_preserves_working_ids_across_notice_revisions tender_selection.test_intake_refresh.IntakeRefreshTests.test_second_refresh_reuses_document_analysis_and_saved_route --noinput -v 2
+      - name: Reproduce all-or-nothing rejection in original code
+        run: |
+          git show 355bb25f8c0ba61d8aa45235251184310cea7f4a:tender_selection/risk_assessment.py > tender_selection/risk_assessment.py
+          trap 'git restore -- tender_selection/risk_assessment.py' EXIT
+          set +e
+          python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests.test_bad_fact_does_not_erase_valid_facts_and_numeric_reference_is_exact --noinput -v 2 > "$RUNNER_TEMP/original-facts.log" 2>&1
+          status=$?
+          set -e
+          grep -F 'Условия оценки не связаны с сохранёнными выдержками' "$RUNNER_TEMP/original-facts.log"
+          test "$status" -eq 1
+      - name: Verify independent facts, partial coverage and full Update
+        run: |
+          python manage.py test tender_selection.test_document_cache.RiskAssessmentDocumentsTests tender_selection.test_risk_policy tenders.test_input_dependencies tenders.test_source_memory tenders.test_document_evidence tenders.test_requirement_values tender_selection.test_intake_refresh --noinput -v 2

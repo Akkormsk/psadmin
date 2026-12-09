@@ -247,6 +247,15 @@ class WorkingItemsTests(TestCase):
         self.assertEqual(buckets['pending'], [f'work_unit:{new.pk}'])
         self.assertEqual(len(projection['calculation_results']), 2)
         self.assertNotEqual(projection['items'][0]['state'], 'ready')
+        step.status = ComponentOperationStep.SUPERSEDED
+        step.save(update_fields=['status'])
+        replacement = ComponentOperationStep.objects.create(route_plan=plan, process=process, position=1)
+        projection = self.read()
+        steps = {row['id']: row for row in projection['items'][0]['shared_routes'][0]['steps']}
+        self.assertTrue(steps[step.pk]['historical'])
+        self.assertEqual(set(steps[step.pk]['calculations']['historical']), {f'work_unit:{old.pk}', f'work_unit:{new.pk}'})
+        self.assertFalse(steps[replacement.pk]['historical'])
+        self.assertEqual(steps[replacement.pk]['calculations']['current'], [])
 
     def test_result_without_an_active_working_owner_is_preserved_unattached(self):
         item, component = self.working()

@@ -23,16 +23,16 @@ class DocumentAcceptanceSmokeTests(TestCase):
             nmck_unit=1000, requirements={'characteristics': [{'name': 'Цвет', 'value': 'красный'}]})
         proposal = self.stage([self.row(parent, relationship='enrich', quantity=100, name='Уточнённый товар')])['created'][0]
         # Speculative routes must not alter the accepted good before review.
-        draft = build_commercial_items(tender=self.tender, sources=[proposal])[0]
+        self.assertEqual(build_commercial_items(tender=self.tender, sources=[proposal]), [])
+        self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 1)
         good.refresh_from_db()
         self.assertEqual(good.display_name, parent.original_text)
         decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
         good.refresh_from_db()
-        draft.refresh_from_db()
         self.assertEqual(good.display_name, proposal.original_text)
         self.assertEqual(good.components.get(status='active').pk, component.pk)
         self.assertEqual(list(good.source_items.values_list('pk', flat=True)), [proposal.pk])
-        self.assertEqual(draft.status, 'superseded')
+        self.assertEqual(TenderCommercialItem.objects.filter(tender=self.tender).count(), 1)
         proposal.refresh_from_db()
         self.assertEqual(build_commercial_items(tender=self.tender, sources=[proposal])[0].pk, good.pk)
         self.assertEqual(good.components.get(status='active').pk, component.pk)
@@ -195,7 +195,7 @@ class DocumentRepeatSmokeTests(DocumentAcceptanceSmokeTests):
         self.assertFalse(changes['quantity'])
         self.assertFalse(changes['unit'])
         self.assertFalse(changes['removed'])
-        build_commercial_items(tender=self.tender, sources=[proposal])
+        self.assertEqual(build_commercial_items(tender=self.tender, sources=[proposal]), [])
         current.refresh_from_db()
         self.assertEqual(current.status, 'active')
         self.assertEqual(list(current.source_items.values_list('pk', flat=True)), [accepted.pk])
@@ -374,7 +374,7 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
         router.route.assert_called_once()
         self.assertTrue(TenderCommercialItem.objects.filter(source_items=proposal, status='draft').exists())
 
-    def test_preliminary_routes_preserve_accepted_routes_and_accept_without_model_repeat(self):
+    def test_existing_goods_are_not_duplicated_to_prepare_unaccepted_revisions(self):
         from .calculation_v2_pipeline import source_route_snapshots
         router = self.router()
         self.run_routes(router)
@@ -387,14 +387,18 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
         current = source_route_snapshots(self.tender)
         self.assertEqual({key: (row['plan_id'], row['steps'], row['state']) for key, row in current.items()},
             {key: (row['plan_id'], row['steps'], row['state']) for key, row in original.items()})
-        self.assertEqual(router.route.call_count, 2)
+        self.assertEqual(router.route.call_count, 1)
+        self.assertFalse(TenderCommercialItem.objects.filter(source_items=proposal, status='draft').exists())
         decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
         good.refresh_from_db()
         self.assertEqual(good.status, 'active')
         self.assertEqual(list(good.source_items.values_list('pk', flat=True)), [proposal.pk])
         self.run_routes(router)
         self.assertEqual(router.route.call_count, 2)
-        self.assertEqual(source_route_snapshots(self.tender)[proposal.pk]['state'], 'ready')
+        route = source_route_snapshots(self.tender)[proposal.pk]
+        self.assertEqual(route['state'], 'ready')
+        self.assertEqual(route['plan_id'], original[parent.pk]['plan_id'])
+        self.assertEqual([step['id'] for step in route['steps']], [step['id'] for step in original[parent.pk]['steps']])
 
     def test_reject_keeps_accepted_route_and_does_not_call_router_again(self):
         from .calculation_v2_pipeline import source_route_snapshots
@@ -407,9 +411,9 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
         self.run_routes(router)
         decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'reject', schedule_routes=False)
         self.run_routes(router)
-        self.assertEqual(router.route.call_count, 2)
+        self.assertEqual(router.route.call_count, 1)
         self.assertEqual(source_route_snapshots(self.tender), original)
-        self.assertEqual(TenderCommercialItem.objects.get(source_items=proposal).status, 'rejected')
+        self.assertFalse(TenderCommercialItem.objects.filter(source_items=proposal).exists())
 
     def test_edit_rebuilds_only_changed_proposal_route(self):
         router = self.router()
@@ -514,3 +518,62 @@ class AcceptedSourceLineageReplayTests(TestCase):
         second.is_active = False
         second.save(update_fields=['is_active'])
         self.assertEqual(accepted_document_source_aliases(self.tender, {first.pk:first})[old.pk].pk, first.pk)
+
+    def test_canonical_structure_identity_survives_evidence_revision(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from .calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality
+        parent, other = self.parents
+        rows = [self.row(parent, name='Первое изделие'), self.row(parent, name='Второе изделие')]
+        self.stage(rows)
+        decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
+        old = list(parent.derived_items.filter(is_active=True).order_by('pk'))
+        self.assertEqual(len(old), 2)
+        expected = {}
+        for item in old:
+            good = item.commercial_items.get(status='active')
+            expected[item.pk] = (good.pk, good.components.get().pk)
+
+        def engine_for():
+            engine = GatewayDocumentEnricher()
+            with patch('tender_selection.services.documents_html'), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('paid call forbidden')):
+                engine.prepare_stages(self.tender, [parent, other], assess_quality(self.tender, [parent, other])['documents'])
+            return engine
+
+        first = engine_for()
+        accepted = first.working_context[parent.pk]['accepted_items']
+        self.assertEqual({item['accepted_source_item_id']: (item.get('commercial_item_id'), item.get('component_id')) for item in accepted}, expected)
+        reply = {'source_id': parent.pk, 'kind': 'kit', 'name': parent.original_text,
+                 'reason': 'Самостоятельные изделия',
+                 'evidence': [{'doc_id': 1, 'quote': 'В позиции А два изделия'}],
+                 'goods': [{'commercial_item_id': expected[item.pk][0], 'component_id': expected[item.pk][1],
+                            'name': item.original_text, 'quantity_per_parent': item.metadata['quantity_per_parent'],
+                            'unit': item.unit} for item in reversed(old)]}
+        saved = deepcopy(reply)
+        for row, item in zip(rows, old):
+            row['accepted_source_item_id'] = item.pk
+        rows[0]['requirements'] = {'characteristics': [{'name': 'Цвет', 'value': 'Синий'}, {'name': 'Размер', 'value': 'А5'}]}
+        self.stage(rows)
+        decide_document_proposals(self.admin, self.tender.pk, parent.pk, 'accept', schedule_routes=False)
+        current = {item.supersedes_id: item for item in parent.derived_items.filter(is_active=True)}
+        self.assertEqual(set(current), set(expected))
+        engine = engine_for()
+        engine.stage_sources = {parent.pk: parent}
+        goods = engine.validate_structure([reply])
+        self.assertEqual([(g['commercial_item_id'], g['component_id']) for g in goods], [expected[item.pk] for item in reversed(old)])
+        self.assertEqual([g['accepted_source_item_id'] for g in goods], [current[item.pk].pk for item in reversed(old)])
+        self.assertEqual(reply, saved)
+        # Neither crossed IDs, a conflicting historical reference, nor a different parent can redirect the goods.
+        crossed = deepcopy(reply)
+        crossed['goods'][0]['component_id'] = crossed['goods'][1]['component_id']
+        with self.assertRaisesRegex(ValueError, 'постоянным ID'):
+            engine.validate_structure([crossed])
+        conflict = deepcopy(reply)
+        conflict['goods'][0]['accepted_source_item_id'] = old[0].pk
+        with self.assertRaisesRegex(ValueError, 'постоянным ID'):
+            engine.validate_structure([conflict])
+        foreign = deepcopy(reply)
+        foreign['source_id'] = other.pk
+        engine.stage_sources = {other.pk: other}
+        with self.assertRaisesRegex(ValueError, 'ранее принятым товаром'):
+            engine.validate_structure([foreign])

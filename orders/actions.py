@@ -140,6 +140,8 @@ def save_order(user, payload, estimate_id=None, *, send_to_board=False):
     estimates = visible_estimates(user)
     if estimate_id is not None:
         estimate = estimates.select_for_update().get(pk=estimate_id)
+        if payload.get("revision") != estimate.updated_at.isoformat():
+            raise ValidationError("Заказ изменился. Откройте его заново.")
     else:
         try:
             request_key = UUID(payload["request_key"])
@@ -167,10 +169,14 @@ def save_order(user, payload, estimate_id=None, *, send_to_board=False):
     values, rows, _, summary = price_payload(payload)
     if any(not row["name"] for row in rows):
         raise ValidationError("Укажите наименование каждого товара.")
-    existing = {line.pk: line for line in estimate.lines.all()}
+    existing = {line.pk: line for line in estimate.lines.filter(is_active=True)}
     kept = {row["id"] for row in rows if row["id"] is not None}
-    if not kept.issubset(existing):
-        raise ValidationError("Позиция не принадлежит этому заказу.")
+    removed = payload.get("removed_line_ids", [])
+    if not isinstance(removed, list) or any(type(pk) is not int for pk in removed):
+        raise ValidationError("Некорректные исключаемые позиции заказа.")
+    removed = set(removed)
+    if kept & removed or kept | removed != set(existing):
+        raise ValidationError("Состав заказа неполный или содержит чужие позиции. Обновите страницу.")
     if estimate.order_id:
         order = Order.objects.select_for_update().get(pk=estimate.order_id)
         if order.commercial_items.filter(order_line__estimate=estimate).exists() and (kept != set(existing) or len(rows) != len(existing)):
@@ -202,7 +208,7 @@ def save_order(user, payload, estimate_id=None, *, send_to_board=False):
         estimate.legacy_pricing = False
         estimate.summary_snapshot = summary
     estimate.save()
-    estimate.lines.exclude(pk__in=kept).delete()
+    estimate.lines.filter(pk__in=removed).update(is_active=False)
     for position, row in enumerate(rows):
         line = existing.get(row["id"]) or OrderLine(estimate=estimate)
         line.name, line.sort_order = row["name"], position
@@ -228,7 +234,7 @@ def duplicate_order(user, estimate_id):
     )
     OrderLine.objects.bulk_create([
         OrderLine(estimate=copy, **model_to_dict(line, exclude=["id", "estimate"]),
-                  nmck_unit=line.nmck_unit) for line in original.lines.all()
+                  nmck_unit=line.nmck_unit) for line in original.lines.filter(is_active=True)
     ])
     return copy
 

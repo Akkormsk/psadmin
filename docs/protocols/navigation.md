@@ -1,6 +1,6 @@
 # Общая навигация PSADMIN
 
-[Главный индекс](../assistant_protocol.md)
+[Главный индекс](../psadmin_protocol.md)
 
 ## Контракт — CODE_ONLY, 05.12.2026
 

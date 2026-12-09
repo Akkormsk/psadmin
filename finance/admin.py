@@ -8,6 +8,15 @@ class PayrollLineAdmin(admin.ModelAdmin):
     list_display = ("period", "name", "kind", "design_amount", "design_percent", "deductions", "advance")
     list_filter = ("period", "kind")
     search_fields = ("name", "manager__username")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
     fields = (
         "period",
         "kind",

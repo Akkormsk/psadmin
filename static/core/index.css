@@ -921,7 +921,8 @@ body.workspace-embedded .app-home > .container > .ts-nav { display: none; }
 .custom-select {
   position: relative;
   display: inline-block;
-  width: 210px;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
   vertical-align: middle;
 }
@@ -957,6 +958,7 @@ body.workspace-embedded .app-home > .container > .ts-nav { display: none; }
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
+.custom-select__label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .custom-select__button::after {
   content: '';
   width: 7px;
@@ -994,6 +996,8 @@ body.workspace-embedded .app-home > .container > .ts-nav { display: none; }
 }
 .custom-select.is-open .custom-select__menu { display: grid; gap: 2px; }
 .custom-select__option {
+  min-width:0;
+  overflow-wrap:anywhere;
   padding: 9px 11px;
   border-radius: 8px;
   color: var(--ink-2);
@@ -2544,3 +2548,29 @@ body.workspace-embedded .provider-detail-page__card { display:grid; min-height:c
   .app-navigation { padding-right: 0; gap: 8px; }
   .app-switcher__links { position: fixed; top: 80px; left: 16px; right: 16px; }
 }
+
+/* Data / external integrations */
+.mcp-integrations{display:grid;gap:12px}
+.mcp-heading h2{margin:0 0 4px;font-size:20px}
+.mcp-card{display:grid;gap:10px;padding:16px 18px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-card);min-width:0}
+.mcp-card summary{cursor:pointer;font-weight:600}
+.mcp-form{display:grid;gap:16px;margin-top:16px}
+.mcp-form-row,.mcp-secret{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.mcp-form-row label{flex:1 1 12rem;min-width:0}
+.mcp-form label:has(> .form-control, > .custom-select){display:grid;gap:6px;min-width:0}
+.mcp-form .custom-select{width:100%;max-width:100%;min-width:0}
+.mcp-form .custom-select__button{min-height:38px;padding:8px 12px}
+.mcp-form > details[open] > summary{margin-bottom:12px}
+.mcp-form > details[open] > label + label{margin-top:12px}
+.mcp-card > details[open] > .mcp-form{margin-top:12px}
+.mcp-card > label:has(> .form-control){display:grid;gap:6px;min-width:0}
+.mcp-secret input{flex:1 1 12rem;min-width:0}
+.mcp-card>.form-control{width:100%;box-sizing:border-box}
+.mcp-form fieldset{border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0}
+.mcp-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:8px}
+.mcp-options label{display:flex;align-items:center;gap:8px;font-size:13px}
+.mcp-grant{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.mcp-grant small{color:var(--ink-3)}
+.mcp-grant .provider-muted{overflow-wrap:anywhere;margin:4px 0}
+.data-tabs{flex-wrap:wrap}
+@media(max-width:480px){.mcp-grant{grid-template-columns:1fr}}

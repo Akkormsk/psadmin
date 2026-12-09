@@ -1,8 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
-from .assistant_coverage import audit_user_operation_coverage
-from .assistant_tools import AssistantToolError, execute_tool
+from .operation_coverage import audit_user_operation_coverage
+from .business_registry import AssistantToolError, execute_tool
 from .models import WorkBoard
 from .workboards import create_board, create_task_card
 

@@ -1,13 +1,14 @@
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase
 
-from .models import ProductionTrainingExample, ProductionType, TenderKnowledgeSource
+from .models import ProcessDefinition, ProductionTrainingExample, ProductionType, TenderKnowledgeSource
 from .knowledge import export_knowledge_bundle, import_knowledge_bundle
 
 
@@ -40,7 +41,7 @@ class KnowledgeBundleTests(TestCase):
             call_command("export_assistant_knowledge", path)
             payload = json.loads(path.read_text(encoding="utf-8"))
 
-            self.assertEqual(payload["schema_version"], 1)
+            self.assertEqual(payload["schema_version"], 2)
             self.assertEqual(payload["training_examples"][0]["knowledge_id"], str(self.example.knowledge_id))
             self.assertNotIn("embedding", payload["training_examples"][0])
 
@@ -67,6 +68,34 @@ class KnowledgeBundleTests(TestCase):
         import_knowledge_bundle(payload, self.user)
         self.example.refresh_from_db()
         self.assertEqual(self.example.embedding_model, "test-embedding")
+
+
+    def test_import_renames_stage_by_portable_id_and_never_replaces_knowledge_ids(self):
+        stage = ProcessDefinition.objects.create(name="Специальная печать", role="production")
+        bundle = export_knowledge_bundle()
+        row = next(row for row in bundle["process_definitions"] if row["knowledge_id"] == str(stage.knowledge_id))
+        row["name"] = "Уточнённая печать"
+        import_knowledge_bundle(bundle, self.user)
+        stage.refresh_from_db()
+        self.assertEqual(stage.name, "Уточнённая печать")
+        self.assertEqual(ProcessDefinition.objects.get(knowledge_id=stage.knowledge_id).pk, stage.pk)
+        original = self.example.knowledge_id
+        bundle["training_examples"][0]["knowledge_id"] = str(uuid4())
+        with self.assertRaises(ValueError):
+            import_knowledge_bundle(bundle, self.user)
+        self.example.refresh_from_db()
+        self.assertEqual(self.example.knowledge_id, original)
+        self.assertEqual(ProductionTrainingExample.objects.count(), 1)
+
+    def test_legacy_stage_import_cannot_modify_existing_process_by_name(self):
+        stage = ProcessDefinition.objects.create(name="Наследуемый этап", role="production")
+        bundle = {"schema_version": 1, "process_definitions": [
+            {"name": stage.name, "role": stage.role, "description": "Новое описание"}
+        ]}
+        with self.assertRaises(ValueError):
+            import_knowledge_bundle(bundle, self.user)
+        stage.refresh_from_db()
+        self.assertEqual(stage.description, "")
 
 
 class TrainingEmbeddingTests(TestCase):
