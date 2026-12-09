@@ -178,8 +178,8 @@ class ExternalAgentTests(TestCase):
             def fake_completion(config, messages):
                 self.assertEqual(messages[0]["role"], "system")
                 ref = re.search(r"psadmin_turn_ref=([0-9a-f]{32})", messages[0]["content"])[1]
-                chat.refresh_from_db()
-                self.assertEqual(chat.context["external_turn_ref_digest"], turn_digest(ref))
+                stored = type(chat).objects.get(pk=chat.pk)
+                self.assertEqual(stored.context["external_turn_ref_digest"], turn_digest(ref))
                 bridge = ExternalActionBridge(actor_id=self.owner.pk, digest=grant.digest,
                                                allowed_tools=_grant("Bearer " + raw)[2])
                 result = bridge.call_tool(PILOT_CASH_CREATE, {"operation_date": "2026-12-09", "account": "cash",
