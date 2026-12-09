@@ -80,7 +80,7 @@ def conversation_new(request):
                                         request.POST.get("mode"))
     except ChatEngineError as exc:
         return JsonResponse({"detail": str(exc)}, status=409)
-    return JsonResponse({"conversation": serialize_conversation(conversation), **mode_state()}, status=201)
+    return JsonResponse({"conversation": serialize_conversation(conversation), **mode_state(request.user)}, status=201)
 
 
 @admin_required
@@ -90,7 +90,7 @@ def conversation_detail(request, conversation_id):
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
     messages = serialize_messages(conversation)
     return JsonResponse({"conversation": serialize_conversation(conversation), "messages": messages,
-                         "usage": dialogue_usage(messages), **mode_state()})
+                         "usage": dialogue_usage(messages), **mode_state(request.user)})
 
 
 @admin_required
@@ -206,9 +206,9 @@ def conversation_attachment(request, conversation_id):
     if not conversation:
         return JsonResponse({"detail": "Беседа не найдена"}, status=404)
     try:
-        ensure_engine_allowed(conversation.engine_key)
-        if conversation.engine_key == "openclaw":
-            raise ChatEngineError("В тестовом режиме OpenClaw поддерживает только текст.")
+        ensure_engine_allowed(conversation.engine_key, request.user)
+        if conversation.engine_key in {"openclaw", "timeweb"}:
+            raise ChatEngineError("Этот агент в TEST поддерживает только текст.")
         attachment = upload_attachment(conversation, request.user, request.FILES.get("file"))
     except ChatEngineError as exc:
         return JsonResponse({"detail": str(exc)}, status=409)
@@ -228,11 +228,11 @@ def conversation_action_confirm(request, conversation_id, event_id):
             return JsonResponse({"detail": "Беседа не найдена"}, status=404)
         conversation = type(conversation).objects.select_for_update().get(pk=conversation.pk)
         try:
-            ensure_engine_allowed(conversation.engine_key)
+            ensure_engine_allowed(conversation.engine_key, request.user)
         except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
-        if conversation.engine_key == "openclaw":
-            return JsonResponse({"detail": "OpenClaw подключён только для чтения."}, status=409)
+        if conversation.engine_key in {"openclaw", "timeweb"}:
+            return JsonResponse({"detail": "Этот агент подключён только для чтения."}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}

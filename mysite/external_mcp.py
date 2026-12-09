@@ -142,9 +142,13 @@ class ExternalMCPMiddleware:
                        ("Accept", "Content-Type", "MCP-Protocol-Version", "Mcp-Session-Id")
                        if k in request.headers}
             headers["Host"] = HOST
+            started = time.monotonic()
             status, data, reply = async_to_sync(dispatch_mcp)(bridge, HOST, request.method, body, headers)
+            from core.mcp_journal import record_call
             if len(data) > MAX_RESPONSE:
+                record_call(digest, body, 502, b'', round((time.monotonic() - started) * 1000))
                 return _response(502)
+            record_call(digest, body, status, data, round((time.monotonic() - started) * 1000))
             return _response(status, data, {k: v for k, v in reply.items() if k.lower() in
                 {"content-type", "mcp-protocol-version", "mcp-session-id", "retry-after", "allow"}})
         except Exception:

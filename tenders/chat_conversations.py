@@ -143,7 +143,7 @@ def clear_conversations(user):
         interaction_id__in=ids, scope="assistant_conversation",
         payload__kind="confirmation_required", payload__data__origin="external_mcp_action",
     ).values_list("interaction_id", flat=True))
-    protected.update(conversations.filter(engine_key__in=["hermes", "openclaw"]).values_list("pk", flat=True))
+    protected.update(conversations.filter(engine_key__in=["hermes", "openclaw", "timeweb"]).values_list("pk", flat=True))
     if conversations.filter(engine_key="hermes", context__hermes_turn__state__in=["running", "unknown"]).exists():
         raise ValueError("Нельзя очищать историю до завершения или сверки запуска Hermes.")
     protected.update(OwnerFeedbackEvent.objects.filter(
@@ -223,7 +223,10 @@ def add_assistant_message(conversation, text, kind="text", data=None):
 
 def respond(conversation, user, text, context=None, attachments=None):
     from .agent_mode import ensure_engine_allowed
-    engine = ensure_engine_allowed(conversation.engine_key)
+    engine = ensure_engine_allowed(conversation.engine_key, user)
+    if engine == "timeweb":
+        from .timeweb_chat import respond_native
+        return respond_native(conversation, user, text, context, attachments)
     if engine == "openclaw":
         from .openclaw_chat import respond_native
         return respond_native(conversation, user, text, context, attachments)
