@@ -1,7 +1,7 @@
 import hashlib
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from core.models import ExternalMCPGrant
 from mysite.external_mcp import _grant
@@ -58,4 +58,30 @@ class ManagedMCPGrantTests(TestCase):
         self.assertEqual(_grant("Bearer " + token)[2], set(tools) | {"describe_read"})
         self.assertContains(self.client.get(self.url, secure=True), "Бессрочно")
         self.client.post(self.url, {"action": "revoke", "grant_id": grant.pk}, secure=True)
+        self.assertIsNone(_grant("Bearer " + token))
+
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_secure_browser_csrf_issue_and_revoke(self, enabled):
+        browser = Client(enforce_csrf_checks=True)
+        browser.force_login(self.owner)
+        page = browser.get(self.url, secure=True)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page["Referrer-Policy"], "same-origin")
+        csrf = browser.cookies["csrftoken"].value
+        payload = {"action": "issue", "name": "Browser", "days": "7",
+                   "tools": ["read_cash_transactions"], "csrfmiddlewaretoken": csrf}
+        self.assertEqual(browser.post(self.url, payload, secure=True).status_code, 403)
+        self.assertFalse(ExternalMCPGrant.objects.exists())
+        referer = "https://testserver" + self.url
+        self.assertEqual(browser.post(self.url, payload, secure=True,
+            HTTP_REFERER="https://foreign.example/").status_code, 403)
+        issued = browser.post(self.url, payload, secure=True, HTTP_REFERER=referer)
+        self.assertEqual(issued.status_code, 200)
+        token = issued.context["new_token"]
+        grant = ExternalMCPGrant.objects.get()
+        self.assertIsNotNone(_grant("Bearer " + token))
+        revoked = browser.post(self.url, {"action": "revoke", "grant_id": grant.pk,
+            "csrfmiddlewaretoken": csrf}, secure=True, HTTP_REFERER=referer)
+        self.assertEqual(revoked.status_code, 302)
         self.assertIsNone(_grant("Bearer " + token))
