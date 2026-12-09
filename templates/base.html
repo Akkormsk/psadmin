@@ -7,7 +7,7 @@
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
     <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261209-fluid-selects">
-    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-assistant-settings">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-approved-header">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -49,20 +49,40 @@
     {% if request.user.is_superuser and not request.GET.workspace %}
     <button type="button" class="assistant-launcher" id="assistant-launcher" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
     <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true">
-        <header class="assistant-drawer__header"><div class="assistant-header-content"><div class="assistant-header-main"><div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><input id="assistant-title-input" class="assistant-title-input" aria-label="Название беседы" maxlength="120" hidden><button type="button" id="assistant-rename" class="assistant-rename" aria-label="Редактировать тему беседы" title="Редактировать тему беседы"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div></div><div class="assistant-meta-row"><small id="assistant-engine"></small><small id="assistant-context-summary">Контекст: текущий экран</small></div><small id="assistant-usage" class="assistant-debug-info" hidden></small><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" id="assistant-settings-open" class="assistant-settings-button" aria-label="Настройки ассистента" title="Настройки ассистента" aria-haspopup="dialog"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 2h3.4l.7 2.5 2 .9 2.3-1.2 2.4 2.4-1.2 2.3.9 2 2.2.8v3.2l-2.2.7-.9 2 1.2 2.3-2.4 2.4-2.3-1.2-2 .9-.7 2H10.3l-.7-2-2-.9-2.3 1.2-2.4-2.4 1.2-2.3-.9-2-2.2-.7v-3.2l2.2-.8.9-2-1.2-2.3 2.4-2.4 2.3 1.2 2-.9z" transform="translate(1 1) scale(.91)"/><circle cx="12" cy="12" r="3.2"/></svg></button><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
-        <div class="assistant-drawer__history"><button type="button" class="assistant-history__new" id="assistant-new">+ Новая беседа</button><div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div><button type="button" class="assistant-history__export" id="assistant-export">Ссылка</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить</button></div>
+        <header class="assistant-drawer__header">
+          <div class="assistant-header-content">
+            <div class="assistant-header-main">
+              <div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><input id="assistant-title-input" class="assistant-title-input" aria-label="Название беседы" maxlength="120" hidden><button type="button" id="assistant-rename" class="assistant-icon-button assistant-rename" aria-label="Редактировать тему беседы" title="Переименовать"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7l-4-4L4 15z"/></svg></button></div>
+              <div class="assistant-header-icons">
+                <button type="button" id="assistant-settings-open" class="assistant-icon-button" aria-label="Настройки ассистента" title="Настройки" aria-haspopup="dialog"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.55V21a2 2 0 1 1-4 0v-.08A1.7 1.7 0 0 0 8.97 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1.03H3a2 2 0 1 1 0-4h.08A1.7 1.7 0 0 0 4.6 8.97a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.55V3a2 2 0 1 1 4 0v.08A1.7 1.7 0 0 0 15.03 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1.03H21a2 2 0 1 1 0 4h-.08A1.7 1.7 0 0 0 19.4 15Z"/></svg></button>
+                <button type="button" id="assistant-close" class="assistant-icon-button" aria-label="Закрыть ассистент" title="Закрыть"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+              </div>
+            </div>
+            <div class="assistant-meta-row"><small id="assistant-engine" hidden></small><small id="assistant-context-summary">Контекст: текущий экран</small></div>
+            <small id="assistant-usage" class="assistant-debug-info" hidden></small>
+            <div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div>
+          </div>
+        </header>
+        <div class="assistant-drawer__history">
+          <button type="button" class="assistant-history__new" id="assistant-new"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Новая беседа</button>
+          <div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false" aria-controls="assistant-history">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div>
+          <button type="button" id="assistant-more" class="assistant-icon-button" aria-label="Действия с беседой" aria-expanded="false" aria-controls="assistant-more-menu"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          <div id="assistant-more-menu" class="assistant-more-menu" hidden><button type="button" class="assistant-history__export" id="assistant-export">Копировать ссылку</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить историю</button></div>
+        </div>
         <main class="assistant-drawer__messages" id="assistant-messages" aria-live="polite"></main>
         <form class="assistant-drawer__composer" id="assistant-composer"><input id="assistant-file" type="file" hidden><button class="assistant-composer__attach" id="assistant-attach" type="button" aria-label="Прикрепить файл">📎</button><textarea id="assistant-input" rows="2" placeholder="Спросите о расчёте или прикрепите файл…"></textarea><button class="assistant-composer__send" type="submit" aria-label="Отправить">➜</button></form>
         <dialog id="assistant-settings" class="assistant-settings" aria-labelledby="assistant-settings-title">
-          <header class="assistant-settings__header"><h2 id="assistant-settings-title">Настройки ассистента</h2><button id="assistant-settings-close" type="button" class="modal-close" aria-label="Закрыть настройки">×</button></header>
+          <header class="assistant-settings__header"><button type="button" id="assistant-settings-back" class="assistant-icon-button" aria-label="Назад к чату"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button><h2 id="assistant-settings-title">Настройки ассистента</h2><button type="button" id="assistant-settings-close" class="assistant-icon-button" aria-label="Закрыть настройки"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
           <div class="assistant-settings__body">
             <section id="assistant-mode" class="assistant-mode" hidden>
+              <div class="assistant-section-label">Подключение</div>
               <label for="assistant-mode-select">Агент</label>
               <select id="assistant-mode-select" data-customized="true" aria-label="Выбор агента"></select>
-              <p>При смене агента создаётся новая беседа. Предыдущая сохраняется в истории.</p>
+              <p>Смена агента создаёт новую беседу. Предыдущая остаётся в истории.</p>
             </section>
-            <section><label class="assistant-debug-toggle"><span><strong>Режим отладки</strong><small>Модель, время ответа, токены и стоимость, если она известна.</small></span><input type="checkbox" id="assistant-debug-toggle"></label></section>
+            <section><div class="assistant-section-label">Интерфейс</div><label class="assistant-debug-toggle"><span><strong>Режим отладки</strong><small>Показывать модель, время ответа, токены и стоимость.</small></span><span class="assistant-switch"><input type="checkbox" id="assistant-debug-toggle" aria-label="Режим отладки"><span class="assistant-switch-track"></span></span></label><p class="assistant-settings-hint">Не влияет на работу агента и сбор статистики.</p></section>
           </div>
+          <footer class="assistant-settings__footer"><button type="button" id="assistant-settings-done">Готово</button></footer>
         </dialog>
     </aside>
     <script src="{% static 'core/chat-format.js' %}?v=20261209-bold"></script>
@@ -85,6 +105,17 @@
         const settingsOpen = document.getElementById("assistant-settings-open");
         const settingsClose = document.getElementById("assistant-settings-close");
         const debugToggle = document.getElementById("assistant-debug-toggle");
+        const moreButton = document.getElementById("assistant-more"), moreMenu = document.getElementById("assistant-more-menu");
+        function hideMore() { moreMenu.hidden = true; moreButton.setAttribute("aria-expanded", "false"); }
+        moreButton.addEventListener("click", function () {
+          const wasHidden = moreMenu.hidden;
+          hideHistory();
+          moreMenu.hidden = !wasHidden;
+          moreButton.setAttribute("aria-expanded", String(wasHidden));
+        });
+        drawer.addEventListener("click", function(event) {
+          if (!event.target.closest("#assistant-more, #assistant-more-menu")) hideMore();
+        });
         const debugKey = "psadmin-assistant-debug";
         try { debugToggle.checked = localStorage.getItem(debugKey) === "1"; } catch (error) {}
         function applyDebug() { drawer.classList.toggle("assistant-debug-on", debugToggle.checked); }
@@ -94,7 +125,9 @@
           try { localStorage.setItem(debugKey, debugToggle.checked ? "1" : "0"); } catch (error) {}
         });
         settingsOpen.addEventListener("click", function () { hideHistory(); if (!settingsDialog.open) settingsDialog.showModal(); });
-        settingsClose.addEventListener("click", function () { settingsDialog.close(); });
+        for (const button of [settingsClose, document.getElementById("assistant-settings-back"), document.getElementById("assistant-settings-done")]) {
+          button.addEventListener("click", function () { settingsDialog.close(); });
+        }
         settingsDialog.addEventListener("close", function () { if (drawer.classList.contains("is-open")) settingsOpen.focus(); });
         let modeLabels = {};
         const engineName = engine => modeLabels[engine] || ({hermes:"Hermes", legacy:"Legacy", openclaw:"OpenClaw", timeweb:"Timeweb (архив)"})[engine] || "Внешний агент";
@@ -106,7 +139,7 @@
           if (selectedMode) modeSelect.value = selectedMode;
           modeSelect.title = modeSelect.selectedOptions[0]?.textContent || "Выбор агента";
           engineLabel.hidden = !activeEngine;
-          fresh.disabled = locked; historyToggle.disabled = locked; historyClear.disabled = locked; rename.disabled = locked || !active;
+          fresh.disabled = locked; historyToggle.disabled = locked; moreButton.disabled = locked; historyClear.disabled = locked; rename.disabled = locked || !active;
           const readOnly = locked || incompatible() || !active;
           input.disabled = readOnly; attachmentButton.disabled = readOnly || ["openclaw", "timeweb"].includes(activeEngine) || externalMode(activeEngine); composer.querySelector("button[type=submit]").disabled = readOnly;
           messages.querySelectorAll("[data-action-confirm] button").forEach(button => { button.disabled = readOnly; });
@@ -268,12 +301,12 @@
           if ((input.value.trim() || attachmentInput.files.length) && !window.confirm("Начать новую беседу? Неотправленный текст и вложение будут сброшены.")) return;
           hideHistory(); create(requested);
         });
-        function hideHistory() { history.hidden = true; historyToggle.setAttribute("aria-expanded", "false"); }
+        function hideHistory() { history.hidden = true; historyToggle.setAttribute("aria-expanded", "false"); hideMore(); }
         function open() { drawer.classList.add("is-open"); document.body.classList.add("assistant-open"); drawer.setAttribute("aria-hidden", "false"); launcher.setAttribute("aria-expanded", "true"); renderCurrentContext(); (active ? Promise.resolve() : create()).then(function () { input.focus(); }); }
         function shut(focusLauncher) { if (settingsDialog.open) settingsDialog.close(); lengthNotice.hidden = true; drawer.classList.remove("is-open"); document.body.classList.remove("assistant-open"); drawer.setAttribute("aria-hidden", "true"); launcher.setAttribute("aria-expanded", "false"); hideHistory(); if (focusLauncher) launcher.focus(); }
         launcher.addEventListener("click", function () { if (drawer.classList.contains("is-open")) shut(false); else open(); }); close.addEventListener("click", function () { shut(true); }); fresh.addEventListener("click", function () { create(); hideHistory(); });
-        historyToggle.addEventListener("click", function () { const hidden = history.hidden; history.hidden = !hidden; historyToggle.setAttribute("aria-expanded", String(hidden)); });
-        historyClear.addEventListener("click", function () { if (!window.confirm("Очистить историю бесед? Беседы Hermes и OpenClaw и беседы с запросами и квитанциями бизнес-операций сохранятся в архиве. Остальные беседы и их вложения будут удалены. Прайсы, расчёты и сохранённые знания не будут затронуты.")) return; if (busy || creating) return; busy = true; syncControls(); fetch("/tenders/assistant/conversations/clear/", {method:"POST", headers:{"X-CSRFToken":csrf()}}).then(function (response) { if (!response.ok) throw new Error(); active = null; busy = false; return create(); }).catch(showError).finally(function () { busy = false; syncControls(); }); });
+        historyToggle.addEventListener("click", function () { hideMore(); const hidden = history.hidden; history.hidden = !hidden; historyToggle.setAttribute("aria-expanded", String(hidden)); });
+        historyClear.addEventListener("click", function () { hideMore(); if (!window.confirm("Очистить историю бесед? Беседы Hermes и OpenClaw и беседы с запросами и квитанциями бизнес-операций сохранятся в архиве. Остальные беседы и их вложения будут удалены. Прайсы, расчёты и сохранённые знания не будут затронуты.")) return; if (busy || creating) return; busy = true; syncControls(); fetch("/tenders/assistant/conversations/clear/", {method:"POST", headers:{"X-CSRFToken":csrf()}}).then(function (response) { if (!response.ok) throw new Error(); active = null; busy = false; return create(); }).catch(showError).finally(function () { busy = false; syncControls(); }); });
         historyExport.addEventListener("click", function () {
           if (!active) return;
           const conversationId = active;
@@ -285,14 +318,14 @@
               if (!navigator.clipboard || !navigator.clipboard.writeText) { window.prompt("Скопируйте ссылку на беседу:", data.url); return; }
               return navigator.clipboard.writeText(data.url).then(function () {
                 historyExport.textContent = "Скопировано";
-                window.setTimeout(function () { historyExport.textContent = "Ссылка"; }, 1500);
+                window.setTimeout(function () { historyExport.textContent = "Копировать ссылку"; }, 1500);
               }).catch(function () { window.prompt("Скопируйте ссылку на беседу:", data.url); });
             })
             .catch(function (error) { window.alert(error.message); })
             .finally(function () { historyExport.disabled = false; });
         });
         history.addEventListener("click", function (event) { const more = event.target.closest("[data-history-page]"); if (more) { more.disabled = true; refreshHistory(Number(more.dataset.historyPage)).catch(function () { more.disabled = false; }); return; } const choice = event.target.closest("[data-conversation-id]"); if (!choice) return; if (busy || creating) return; load(Number(choice.dataset.conversationId)); hideHistory(); });
-        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); if (settingsDialog.open) { settingsDialog.close(); } else if (!titleInput.hidden) { finishRename(false); rename.focus(); } else shut(true); } }, true);
+        document.addEventListener("keydown", function (event) { if (event.key === "Escape" && drawer.classList.contains("is-open")) { event.preventDefault(); event.stopPropagation(); if (settingsDialog.open) { settingsDialog.close(); } else if (!moreMenu.hidden || !history.hidden) { const focus = !moreMenu.hidden ? moreButton : historyToggle; hideHistory(); focus.focus(); } else if (!titleInput.hidden) { finishRename(false); rename.focus(); } else shut(true); } }, true);
         document.addEventListener("click", function (event) { if (!drawer.classList.contains("is-open") || event.target.closest("#assistant-drawer, #assistant-launcher, .tender-requirements-drawer, .tender-requirements-overlay, .custom-select")) return; event.preventDefault(); event.stopImmediatePropagation(); shut(false); }, true);
         input.addEventListener("keydown", function (event) {
           if (event.key === "Enter" && !event.shiftKey) {
