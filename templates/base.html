@@ -7,7 +7,7 @@
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
     <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261206-app-switcher">
-    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=1">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-header">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -49,17 +49,17 @@
     {% if request.user.is_superuser and not request.GET.workspace %}
     <button type="button" class="assistant-launcher" id="assistant-launcher" aria-controls="assistant-drawer" aria-expanded="false"><span aria-hidden="true">✦</span><span>Ассистент</span></button>
     <aside class="assistant-drawer" id="assistant-drawer" aria-label="Ассистент" aria-hidden="true">
-        <header class="assistant-drawer__header"><div class="assistant-header-content"><section id="assistant-mode" class="assistant-mode" hidden><small>Режим работы</small><div class="assistant-mode__options" role="group" aria-label="Режим работы"><button type="button" data-agent-mode="openclaw" aria-pressed="false" hidden>OpenClaw</button><button type="button" data-agent-mode="hermes" aria-pressed="false">Hermes</button><button type="button" data-agent-mode="legacy" aria-pressed="false">Legacy</button><button type="button" data-agent-mode="auto" aria-pressed="false">Auto</button></div><small id="assistant-mode-description" aria-live="polite"></small></section><small class="assistant-drawer__eyebrow">Тема беседы</small><strong id="assistant-topic">Новая рабочая беседа</strong><small id="assistant-engine"></small><small id="assistant-usage" hidden></small><details class="assistant-context" id="assistant-context"><summary id="assistant-context-summary">Контекст: текущий экран</summary><p id="assistant-context-meta">Ассистенту передаётся только открытый раздел.</p></details><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
+        <header class="assistant-drawer__header"><div class="assistant-header-content"><section id="assistant-mode" class="assistant-mode" hidden><small>Режим работы</small><div class="assistant-mode__options" role="group" aria-label="Режим работы"><button type="button" data-agent-mode="openclaw" aria-pressed="false" hidden>OpenClaw</button><button type="button" data-agent-mode="hermes" aria-pressed="false">Hermes</button><button type="button" data-agent-mode="legacy" aria-pressed="false">Legacy</button><button type="button" data-agent-mode="auto" aria-pressed="false">Auto</button></div><small id="assistant-mode-description" aria-live="polite"></small></section><div class="assistant-topic-row"><strong id="assistant-topic">Новая рабочая беседа</strong><button type="button" id="assistant-rename" class="assistant-rename" aria-label="Редактировать тему беседы" title="Редактировать тему беседы"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg></button></div><div class="assistant-meta-row"><small id="assistant-engine"></small><small id="assistant-context-summary">Контекст: текущий экран</small></div><small id="assistant-usage" hidden></small><div id="assistant-length-notice" class="assistant-length-notice" role="status" hidden><p>Беседа стала длинной. Для новой задачи рекомендуем начать новую беседу. Здесь можно продолжать.</p><button id="assistant-length-notice-close" type="button" aria-label="Закрыть рекомендацию">×</button></div></div><button type="button" class="modal-close" id="assistant-close" aria-label="Закрыть">×</button></header>
         <div class="assistant-drawer__history"><button type="button" class="assistant-history__new" id="assistant-new">+ Новая беседа</button><div class="assistant-history-picker"><button type="button" class="assistant-history__toggle" id="assistant-history-toggle" aria-expanded="false">История</button><div class="assistant-history__menu" id="assistant-history" hidden></div></div><button type="button" class="assistant-history__export" id="assistant-export">Ссылка</button><button type="button" class="assistant-history__clear" id="assistant-history-clear">Очистить</button></div>
         <main class="assistant-drawer__messages" id="assistant-messages" aria-live="polite"></main>
         <form class="assistant-drawer__composer" id="assistant-composer"><input id="assistant-file" type="file" hidden><button class="assistant-composer__attach" id="assistant-attach" type="button" aria-label="Прикрепить файл">📎</button><textarea id="assistant-input" rows="2" placeholder="Спросите о расчёте или прикрепите файл…"></textarea><button class="assistant-composer__send" type="submit" aria-label="Отправить">➜</button></form>
     </aside>
-    <script src="{% static 'core/chat-format.js' %}?v=list-20261027"></script>
+    <script src="{% static 'core/chat-format.js' %}?v=20261209-bold"></script>
     <script>
       (function () {
         const launcher = document.getElementById("assistant-launcher"), drawer = document.getElementById("assistant-drawer");
         const close = document.getElementById("assistant-close"), fresh = document.getElementById("assistant-new");
-        const history = document.getElementById("assistant-history"), historyToggle = document.getElementById("assistant-history-toggle"), historyExport = document.getElementById("assistant-export"), historyClear = document.getElementById("assistant-history-clear"), messages = document.getElementById("assistant-messages"), topic = document.getElementById("assistant-topic"), context = document.getElementById("assistant-context"), contextSummary = document.getElementById("assistant-context-summary"), contextMeta = document.getElementById("assistant-context-meta");
+        const history = document.getElementById("assistant-history"), historyToggle = document.getElementById("assistant-history-toggle"), historyExport = document.getElementById("assistant-export"), historyClear = document.getElementById("assistant-history-clear"), messages = document.getElementById("assistant-messages"), topic = document.getElementById("assistant-topic"), contextSummary = document.getElementById("assistant-context-summary"), rename = document.getElementById("assistant-rename");
         const composer = document.getElementById("assistant-composer"), input = document.getElementById("assistant-input"), attachmentInput = document.getElementById("assistant-file"), attachmentButton = document.getElementById("assistant-attach");
         const lengthNotice = document.getElementById("assistant-length-notice"), lengthNoticeClose = document.getElementById("assistant-length-notice-close");
         const lengthNoticeSeen = new Set();
@@ -77,7 +77,7 @@
         function syncControls() {
           const locked = busy || !!creating;
           modeButtons.forEach(button => { button.disabled = locked; button.setAttribute("aria-pressed", String(button.dataset.agentMode === selectedMode)); });
-          fresh.disabled = locked; historyToggle.disabled = locked; historyClear.disabled = locked;
+          fresh.disabled = locked; historyToggle.disabled = locked; historyClear.disabled = locked; rename.disabled = locked || !active;
           const readOnly = locked || incompatible() || !active;
           input.disabled = readOnly; attachmentButton.disabled = readOnly || activeEngine === "openclaw"; composer.querySelector("button[type=submit]").disabled = readOnly;
           messages.querySelectorAll("[data-action-confirm] button").forEach(button => { button.disabled = readOnly; });
@@ -85,7 +85,7 @@
         }
         function applyMode(data) {
           if (data.mode) { selectedMode = data.mode; modePanel.hidden = !data.switchable; modeDescription.textContent = modeHints[selectedMode] || ""; const available = data.available_modes || ["hermes", "legacy", "auto"]; modeButtons.forEach(button => { button.hidden = !available.includes(button.dataset.agentMode); }); }
-          if (data.conversation) { activeEngine = data.conversation.engine || "legacy"; engineLabel.textContent = "Агент беседы: " + engineName(activeEngine); }
+          if (data.conversation) { activeEngine = data.conversation.engine || "legacy"; engineLabel.textContent = engineName(activeEngine); }
           syncControls();
         }
         function checkedJson(response) { return response.json().then(data => { if (!response.ok) throw new Error(data.detail || "Ошибка чата"); return data; }); }
@@ -156,13 +156,24 @@
         function renderCurrentContext() {
           const current = pageContext();
           contextSummary.textContent = "Контекст: " + current.label + (current.tender_id ? " · тендер №" + current.tender_id : "");
-          contextMeta.textContent = "Ассистенту передаётся открытый раздел" + (current.tender_id ? " и тендер №" + current.tender_id : "") + ".";
+          contextSummary.title = contextSummary.textContent;
         }
         function showContext(conversation) {
           const value = conversation.business_context || {};
-          topic.textContent = value.label || conversation.title || "Новая рабочая беседа";
+          topic.textContent = conversation.title || value.label || "Новая рабочая беседа";
+          topic.title = topic.textContent;
           renderCurrentContext();
         }
+        rename.addEventListener("click", function () {
+          if (!active || busy || creating) return;
+          const title = window.prompt("Название беседы", topic.textContent);
+          if (title === null || !title.trim() || title.trim() === topic.textContent) return;
+          const id = active;
+          busy = true; syncControls();
+          fetch("/tenders/assistant/conversations/" + id + "/rename/", {method:"POST", headers:{"X-CSRFToken":csrf(), "Content-Type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({title:title.trim()})})
+            .then(checkedJson).then(data => { if (active === id) showContext(data.conversation); return refreshHistory(); })
+            .catch(showError).finally(() => { busy = false; syncControls(); });
+        });
         function load(id) {
           if (busy || creating) return Promise.resolve();
           busy = true; syncControls();
