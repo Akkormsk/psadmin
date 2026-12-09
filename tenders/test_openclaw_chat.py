@@ -62,3 +62,23 @@ class OpenClawChatTests(TestCase):
         self.client.force_login(other)
         with patch.dict("os.environ", self.env, clear=True), patch("tenders.openclaw_chat.configuration", return_value=config):
             self.assertEqual(self.client.post(reverse("assistant_conversation_new"), {"mode": "openclaw"}).status_code, 409)
+
+    def test_rename_title_preserves_context_and_owner_boundary(self):
+        with patch.dict("os.environ", {}, clear=True):
+            chat = create_conversation(self.owner, "До", {"label": "Тендеры"})
+            before = dict(chat.context)
+            url = reverse("assistant_conversation_rename", args=[chat.pk])
+            self.assertEqual(self.client.get(url).status_code, 405)
+            self.assertEqual(self.client.post(url, {"title": " "}).status_code, 400)
+            self.assertEqual(self.client.post(url, {"title": "x" * 121}).status_code, 400)
+            response = self.client.post(url, {"title": "  Анализ кассы  "})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["conversation"]["title"], "Анализ кассы")
+            chat.refresh_from_db()
+            self.assertEqual(chat.context, {**before, "title": "Анализ кассы"})
+            self.assertEqual(self.client.get(reverse("assistant_conversation_detail", args=[chat.pk])).json()["conversation"]["title"], "Анализ кассы")
+            other = get_user_model().objects.create_superuser("rename-other", "rename@example.test", "fixture")
+            self.client.force_login(other)
+            self.assertEqual(self.client.post(url, {"title": "Чужая беседа"}).status_code, 404)
+            chat.refresh_from_db()
+            self.assertEqual(chat.context["title"], "Анализ кассы")
