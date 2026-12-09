@@ -42,6 +42,22 @@ def _enabled():
 def _grant(auth):
     if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43,128}", auth):
         return None
+    digest = hashlib.sha256(auth[7:].encode("ascii")).hexdigest()
+    from core.models import ExternalMCPGrant
+    from django.utils import timezone
+    from django.db import DatabaseError
+    try:
+        managed = ExternalMCPGrant.objects.filter(digest=digest).first()
+    except DatabaseError:
+        return None
+    if managed is not None:
+        tools = managed.tools
+        if (managed.revoked_at is not None or managed.expires_at <= timezone.now()
+                or not isinstance(tools, list) or not 1 <= len(tools) <= 128
+                or any(not isinstance(t, str) or not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t) for t in tools)):
+            return None
+        return digest, managed.owner_id, frozenset(tools) | {"describe_read"}
+    # Compatibility for existing operator-issued TEST pilot grants.
     try:
         raw = os.environ.get("PSADMIN_EXTERNAL_MCP_GRANTS", "")
         if len(raw) > 65536:
@@ -49,7 +65,6 @@ def _grant(auth):
         grants = json.loads(raw)
         if not isinstance(grants, dict) or not 1 <= len(grants) <= 20:
             return None
-        digest = hashlib.sha256(auth[7:].encode("ascii")).hexdigest()
         matches = [v for k, v in grants.items()
                    if re.fullmatch(r"[0-9a-f]{64}", k) and hmac.compare_digest(k, digest)]
         if len(matches) != 1:
