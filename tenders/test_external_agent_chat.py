@@ -163,3 +163,33 @@ class ExternalAgentTests(TestCase):
         self.assertEqual(json.loads(call.result)["result"]["rows"][0]["id"], 145)
         self.client.force_login(self.other)
         self.assertNotContains(self.client.get(self.url, secure=True), "read_cash_transactions")
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_cash_action_turn_ref_only_available_during_completion(self, enabled):
+        import re
+        from core.mcp_access import PILOT_CASH_CREATE
+        from tenders.external_action_pilot import turn_digest, ExternalActionBridge, REF_FIELD
+        from cash.models import CashTransaction
+        with patch.dict("os.environ", ENV, clear=True):
+            grant, raw = self.issue("Pilot", tools=["read_cash_transactions", PILOT_CASH_CREATE],
+                                    api_url=URL, api_token=TOKEN)
+            self.client.post(reverse("assistant_conversation_new"), {"mode": engine_key(grant.pk)})
+            chat = create_conversation(self.owner)
+            def fake_completion(config, messages):
+                self.assertEqual(messages[0]["role"], "system")
+                ref = re.search(r"psadmin_turn_ref=([0-9a-f]{32})", messages[0]["content"])[1]
+                chat.refresh_from_db()
+                self.assertEqual(chat.context["external_turn_ref_digest"], turn_digest(ref))
+                bridge = ExternalActionBridge(actor_id=self.owner.pk, digest=grant.digest,
+                                               allowed_tools=_grant("Bearer " + raw)[2])
+                result = bridge.call_tool(PILOT_CASH_CREATE, {"operation_date": "2026-12-09", "account": "cash",
+                    "direction": "expense", "amount": 100, "reason": "test", REF_FIELD: ref})
+                self.assertEqual(result["status"], "waiting_confirmation")
+                return "Подтвердите расход в PSADMIN.", {"model": "fixture"}
+            with patch("tenders.external_agent_chat.request_completion", side_effect=fake_completion):
+                messages = respond(chat, self.owner, "Создай расход 100 рублей")
+            chat.refresh_from_db()
+            self.assertEqual(chat.context["external_turn"], "done")
+            self.assertNotIn("external_turn_ref_digest", chat.context)
+            self.assertTrue(any(m["kind"] == "confirmation_required" for m in messages))
+            self.assertFalse(CashTransaction.objects.exists())
