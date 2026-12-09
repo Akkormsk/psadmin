@@ -113,6 +113,8 @@ class ExternalMCPTests(TestCase):
         self.assertEqual(summary, {k: str(v) for k, v in calculate_estimate(args)[-1].items()})
         self.assertEqual(Decimal(summary["material_cost"]), Decimal("160"))
         self.assertEqual(Decimal(summary["cost_price"]), Decimal("710"))
+        self.assertEqual(Decimal(summary["setup_fee"]), Decimal("500"))
+        self.assertEqual(Decimal(summary["standard"]), Decimal("1645"))
         self.assertFalse(Estimate.objects.exists())
 
     @patch("mysite.external_mcp._enabled", return_value=True)

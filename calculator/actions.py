@@ -147,6 +147,8 @@ def save_estimate(actor, values, estimate_id=None):
     estimate.product_quantity = product_quantity
     estimate.work_hours = work_hours
     estimate.settings_snapshot = {"hourly_rate": str(settings.hourly_rate), "material_coefficient": str(settings.material_coefficient), "time_coefficient": str(settings.time_coefficient)}
+    if calculator_type == Estimate.TYPE_SHEET:
+        estimate.settings_snapshot["sheet_setup_fee"] = str(settings.sheet_setup_fee)
     estimate.summary_snapshot = {key: str(value) for key, value in summary.items()}
     estimate.save()
     for line in pending:

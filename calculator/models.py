@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
+from django.core.validators import MinValueValidator
 
 
 class PriceItem(models.Model):
@@ -93,6 +94,7 @@ class CalculatorSettings(models.Model):
     hourly_rate = models.DecimalField("Цена часа", max_digits=12, decimal_places=2, default=Decimal("550.00"))
     material_coefficient = models.DecimalField("Коэффициент материала", max_digits=7, decimal_places=3, default=Decimal("2.000"))
     time_coefficient = models.DecimalField("Коэффициент времени", max_digits=7, decimal_places=3, default=Decimal("1.500"))
+    sheet_setup_fee = models.DecimalField("Запуск заказа — листовая печать, ₽", max_digits=12, decimal_places=2, default=Decimal("500.00"), validators=[MinValueValidator(Decimal("0.00"))], help_text="Один раз на расчёт с расходом листовой бумаги, до скидок и НДС. Не применяется к Canon.")
     regular_discount = models.DecimalField("Скидка постоянника, %", max_digits=5, decimal_places=2, default=Decimal("10.00"))
     partner_discount = models.DecimalField("Скидка контрагента, %", max_digits=5, decimal_places=2, default=Decimal("15.00"))
     urgency_multiplier = models.DecimalField("Коэффициент без очереди", max_digits=7, decimal_places=3, default=Decimal("1.500"))
