@@ -2,6 +2,18 @@
   <header class="mcp-heading"><div><h2>Внешние интеграции</h2><span class="provider-muted">MCP · Только чтение</span></div></header>
   {% if not mcp_enabled %}<p role="alert">Внешний MCP выключен на этом сервере.</p>{% endif %}
   {% if integration_error %}<p role="alert">{{ integration_error }}</p>{% endif %}
+  {% if mcp_enabled %}
+  <article class="mcp-card">
+    <h3>Timeweb Agent</h3>
+    <form method="post" class="mcp-form" autocomplete="off">{% csrf_token %}
+      <input type="hidden" name="action" value="timeweb_save">
+      <label>OpenAI URL<input class="form-control" type="url" name="timeweb_url" required maxlength="240" value="{{ timeweb_url }}" placeholder="https://agent.timeweb.cloud/api/v1/cloud-ai/agents/…/v1"></label>
+      <label>API-токен<input class="form-control" type="password" name="timeweb_token" required maxlength="2048" autocomplete="new-password"></label>
+      <div><button class="button-success" type="submit">Сохранить подключение</button></div>
+    </form>
+    {% if timeweb_connected %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="timeweb_remove"><button class="button-secondary" type="submit">Отключить Timeweb</button></form>{% endif %}
+  </article>
+  {% endif %}
   <article class="mcp-card">
     <label for="mcp-address">Адрес MCP</label>
     <input class="form-control" id="mcp-address" readonly value="{{ mcp_url }}">
@@ -29,6 +41,10 @@
   {% for grant in grants %}
   <article class="mcp-card mcp-grant"><div><strong>{{ grant.name }}</strong><div class="provider-muted">{{ grant.tool_labels }}</div><small>{% if grant.expires_at %}До {{ grant.expires_at|date:"d.m.Y H:i" }}{% else %}Бессрочно{% endif %} · {% if grant.active %}Активен{% elif grant.revoked_at %}Отозван{% else %}Истёк{% endif %}</small></div>
     {% if grant.active %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="revoke"><input type="hidden" name="grant_id" value="{{ grant.pk }}"><button type="submit" class="button-secondary">Отозвать</button></form>{% endif %}
+    {% if grant.recent_calls %}<details><summary>Последние вызовы MCP</summary>
+    {% for call in grant.recent_calls %}<details><summary>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}</summary>
+    <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ call.arguments }}</pre><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ call.result }}</pre></details>{% endfor %}
+    </details>{% endif %}
   </article>
   {% empty %}<p class="provider-muted">Интеграций пока нет.</p>{% endfor %}
 </section>

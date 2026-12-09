@@ -41,7 +41,7 @@ jobs:
           python manage.py audit_business_capabilities --coverage --strict
 
       - name: Verify the coverage detector
-        run: python manage.py test tenders.test_operation_coverage core.test_navigation core.test_mcp_access mysite.test_external_mcp --noinput -v 1
+        run: python manage.py test tenders.test_operation_coverage core.test_navigation core.test_mcp_access mysite.test_external_mcp tenders.test_timeweb_chat tenders.test_agent_mode tenders.test_openclaw_chat --noinput -v 1
 
       - name: Verify collection context in shared navigation
         run: node scripts/check_structural_navigation.cjs

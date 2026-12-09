@@ -1,9 +1,12 @@
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
 from django.core.exceptions import PermissionDenied
 from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from .mcp_access import issue_grant, revoke_grant, read_options
 from .models import ExternalMCPGrant
@@ -20,6 +23,7 @@ def index(request):
     return render(request, "core/index.html")
 
 
+@sensitive_post_parameters("timeweb_token")
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
@@ -41,6 +45,7 @@ def data(request):
 
 def _integrations(request):
     from mysite.external_mcp import _enabled, HOST, PATH
+    from .timeweb_access import save_connection, remove_connection, connection
     token = error = None
     if request.method == "POST":
         action = request.POST.get("action")
@@ -49,6 +54,14 @@ def _integrations(request):
                 duration = request.POST.get("days", "0")
                 token = issue_grant(request.user, request.POST.get("name", ""),
                     request.POST.getlist("tools"), None if duration == "unlimited" else int(duration))
+            elif action == "timeweb_save":
+                if not request.is_secure():
+                    raise PermissionDenied
+                save_connection(request.user, request.POST.get("timeweb_url", ""), request.POST.get("timeweb_token", ""))
+                return redirect("/data/?tab=integrations")
+            elif action == "timeweb_remove":
+                remove_connection(request.user)
+                return redirect("/data/?tab=integrations")
             elif action == "revoke":
                 revoke_grant(request.user, int(request.POST.get("grant_id", "0")))
                 return redirect("/data/?tab=integrations")
@@ -63,9 +76,12 @@ def _integrations(request):
     for grant in grants:
         grant.active = grant.revoked_at is None and (grant.expires_at is None or grant.expires_at > now)
         grant.tool_labels = ", ".join(labels.get(t, t) for t in grant.tools)
+        grant.recent_calls = list(grant.calls.filter(created_at__gte=now - timedelta(days=1)).order_by("-pk")[:10])
+    timeweb = connection(request.user)
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,
         "read_options": options, "mcp_enabled": _enabled(),
+        "timeweb_url": timeweb.base_url if timeweb else "", "timeweb_connected": timeweb is not None,
         "mcp_url": "https://" + HOST + PATH, "new_token": token, "integration_error": error,
     })
     response["Referrer-Policy"] = "same-origin"

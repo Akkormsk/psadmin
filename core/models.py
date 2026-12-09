@@ -73,3 +73,20 @@ class ExternalMCPGrant(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+
+
+class TimewebAgentConnection(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    base_url = models.URLField("OpenAI URL", max_length=240)
+    encrypted_token = models.BinaryField(editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ExternalMCPCall(models.Model):
+    grant = models.ForeignKey(ExternalMCPGrant, on_delete=models.CASCADE, related_name="calls")
+    tool = models.CharField(max_length=120)
+    arguments = models.TextField()
+    result = models.TextField()
+    status = models.PositiveSmallIntegerField()
+    duration_ms = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
