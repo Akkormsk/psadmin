@@ -97,3 +97,54 @@ class ExternalMCPTests(TestCase):
         denied = self.request("tools/call", {"name": "read_cash_transactions", "arguments": {"plan": {"fields": ["id"], "limit": 1}}}, token)
         payload = json.loads(denied.content)
         self.assertTrue("error" in payload or payload["result"].get("isError"), payload)
+
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_external_incoming_latest_ten_real_records(self, enabled):
+        """Exact owner scenario over real synthetic rows, without model calls."""
+        from datetime import timedelta
+        from decimal import Decimal
+        from django.utils import timezone
+        from core.mcp_access import issue_grant
+        from core.models import ExternalMCPGrant
+        from tender_selection.models import Tender
+        now = timezone.now()
+        rows = []
+        for i in range(12):
+            rows.append(Tender.objects.create(
+                purchase_number=f"0000000000000000{i:03d}",
+                title=f"Synthetic incoming {i}",
+                max_price=Decimal("999999") if i == 11 else Decimal(1000 + i * 100),
+                first_seen_at=now - timedelta(hours=i),
+                collecting_finished_at=now + timedelta(days=1),
+            ))
+        Tender.objects.create(purchase_number="0000000000000000999",
+            title="Expired", first_seen_at=now + timedelta(minutes=1),
+            collecting_finished_at=now - timedelta(days=1), max_price=Decimal("9999999"))
+        Tender.objects.create(purchase_number="0000000000000000998",
+            title="Dismissed", first_seen_at=now + timedelta(minutes=1),
+            collecting_finished_at=now + timedelta(days=1), status=Tender.DISMISSED,
+            max_price=Decimal("9999999"))
+        tool = "read_tender_selection_tenders"
+        token = issue_grant(self.actor, "Incoming READ acceptance", [tool], None)
+        catalogue = json.loads(self.request("tools/list", {}, token).content)
+        self.assertEqual({entry["name"] for entry in catalogue["result"]["tools"]}, {tool, "describe_read"})
+        for name, args in (
+            ("describe_read", {"resource": tool}),
+            (tool, {"plan": {"fields": ["id"], "limit": 1}}),
+            (tool, {"plan": {"view": "incoming", "fields": ["id", "title", "purchase_number",
+                "max_price", "first_seen_at"], "order_by": ["-first_seen_at"], "limit": 10}}),
+        ):
+            response = self.request("tools/call", {"name": name, "arguments": args}, token)
+            self.assertEqual(response.status_code, 200, response.content)
+            payload = json.loads(response.content)
+            self.assertNotIn("error", payload)
+            self.assertFalse(payload["result"].get("isError"), payload)
+        result = payload["result"]["structuredContent"]
+        self.assertEqual(result["total_count"], 12)
+        self.assertEqual([row["id"] for row in result["records"]], [row.pk for row in rows[:10]])
+        best = max(result["records"], key=lambda row: Decimal(str(row["max_price"])))
+        self.assertEqual(best["id"], rows[9].pk)
+        grant = ExternalMCPGrant.objects.get(owner=self.actor)
+        self.assertEqual(list(grant.calls.order_by("pk").values_list("tool", flat=True)),
+                         ["describe_read", tool, tool])
