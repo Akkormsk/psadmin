@@ -8,7 +8,8 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from core.mcp_access import PILOT_CASH_CREATE
+from core.mcp_access import external_action_catalogue
+from .business_registry import tool_name
 from core.models import ExternalMCPGrant
 from .business_registry import AssistantToolError
 from .mcp_bridge import MCPReadBridge
@@ -26,7 +27,7 @@ def new_turn_ref():
     return secrets.token_hex(16)
 
 
-def grant_for_conversation(actor, conversation, *, lock=False):
+def grant_for_conversation(actor, conversation, *, lock=False, action_name=None):
     qs = ExternalMCPGrant.objects
     if lock:
         qs = qs.select_for_update()
@@ -34,7 +35,11 @@ def grant_for_conversation(actor, conversation, *, lock=False):
                       revoked_at__isnull=True).first()
     if (grant is None or (grant.expires_at is not None and grant.expires_at <= timezone.now())
             or conversation.engine_key != f"external:{grant.pk}"
-            or not isinstance(grant.tools, list) or PILOT_CASH_CREATE not in grant.tools):
+            or not isinstance(grant.tools, list)):
+        return None
+    permitted = {name for name, tool in external_action_catalogue(actor).items()
+                 if not tool["mcp_direct_read"] and name in grant.tools}
+    if not permitted or (action_name is not None and action_name not in permitted):
         return None
     return grant
 
@@ -53,8 +58,10 @@ class ExternalActionBridge(MCPReadBridge):
 
     def list_tools(self):
         items = super().list_tools()
+        actions = external_action_catalogue(self._actor())
         for item in items:
-            if item["name"] not in {PILOT_CASH_CREATE, "action_status"}:
+            name = item["name"]
+            if name != "action_status" and (name not in actions or actions[name]["mcp_direct_read"]):
                 continue
             schema = item["input_schema"]
             schema["properties"][REF_FIELD] = {
@@ -67,14 +74,23 @@ class ExternalActionBridge(MCPReadBridge):
 
     @transaction.atomic
     def call_tool(self, name, arguments):
-        if name not in {PILOT_CASH_CREATE, "action_status"}:
+        if name != "action_status" and not name.startswith("action_"):
             return super().call_tool(name, arguments)
         if not self._permitted(name) or not isinstance(arguments, dict):
             raise AssistantToolError("Action unavailable")
+        actor = self._actor()
+        actions = external_action_catalogue(actor)
+        if name != "action_status" and name not in actions:
+            raise AssistantToolError("Action unavailable")
+        if name in actions and actions[name]["mcp_direct_read"]:
+            grant = ExternalMCPGrant.objects.select_for_update().filter(digest=self.digest, owner=actor, revoked_at__isnull=True).first()
+            if (grant is None or (grant.expires_at is not None and grant.expires_at <= timezone.now())
+                    or not isinstance(grant.tools, list) or name not in grant.tools):
+                raise AssistantToolError("Action unavailable")
+            return super().call_tool(name, arguments)
         ref = arguments.get(REF_FIELD)
         if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{32}", ref):
             raise AssistantToolError("Active owner turn required")
-        actor = self._actor()
         grant = ExternalMCPGrant.objects.filter(digest=self.digest, owner=actor,
                                                  revoked_at__isnull=True).first()
         if grant is None:
@@ -88,7 +104,17 @@ class ExternalActionBridge(MCPReadBridge):
         conversation = matches[0]
         started = parse_datetime(conversation.context.get("external_turn_started_at", ""))
         if (started is None or timezone.is_naive(started) or timezone.now() - started > TURN_TTL
-                or grant_for_conversation(actor, conversation, lock=True) is None):
+                or grant_for_conversation(actor, conversation, lock=True, action_name=None if name == "action_status" else name) is None):
             raise AssistantToolError("Action unavailable")
+        if name == "action_status":
+            request_id = arguments.get("request_id")
+            if type(request_id) is not int:
+                raise AssistantToolError("Invalid action status request")
+            event = conversation.feedback_events.filter(pk=request_id, scope="assistant_conversation",
+                payload__kind="confirmation_required", payload__data__origin="external_mcp_action").first()
+            identifier = event.payload.get("data", {}).get("tool_id") if event else None
+            if (not isinstance(identifier, str) or grant_for_conversation(actor, conversation,
+                    action_name=tool_name("action:" + identifier)) is None):
+                raise AssistantToolError("Action request unavailable")
         self.conversation_id = conversation.pk
         return super().call_tool(name, {key: value for key, value in arguments.items() if key != REF_FIELD})
