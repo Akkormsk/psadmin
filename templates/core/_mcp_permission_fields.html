@@ -14,7 +14,7 @@
       <th scope="row"><strong>{{ row.label }}</strong><small>{{ row.description }}</small></th>
       {% for cell in row.cells %}
       <td data-mcp-cell="{{ cell.kind }}">
-        <input type="checkbox" data-mcp-group aria-label="{{ row.label }}: {% if cell.kind == 'read' %}чтение{% else %}запись{% endif %}"{% if cell.checked %} checked{% endif %}{% if cell.partial %} aria-checked="mixed"{% endif %}{% if not cell.tools %} disabled title="Пока недоступно в пилоте"{% endif %}>
+        <input type="checkbox" data-mcp-group aria-label="{{ row.label }}: {% if cell.kind == 'read' %}чтение{% else %}запись{% endif %}"{% if cell.checked %} checked{% endif %}{% if cell.partial %} aria-checked="mixed"{% endif %}{% if not cell.tools %} disabled title="Нет зарегистрированных функций"{% endif %}>
         <span hidden>{% for tool in cell.tools %}<input type="checkbox" name="tools" value="{{ tool.name }}"{% if tool.checked %} checked{% endif %} tabindex="-1" aria-hidden="true">{% endfor %}</span>
       </td>
       {% endfor %}
@@ -22,6 +22,6 @@
     {% endfor %}
     </tbody>
   </table>
-  <p class="mcp-permission-note"><span aria-hidden="true">♧</span><span>Расчёты без сохранения относятся к чтению. Запись требует подтверждения в PSADMIN. Пока доступна тестовая запись в кассу. Общие разрешения выбираются отдельно; частичные права сохраняются, пока вы не измените галочку.</span></p>
+  <p class="mcp-permission-note"><span aria-hidden="true">♧</span><span>Безопасные расчёты относятся к чтению. Запись и остальные действия требуют подтверждения в PSADMIN. Некоторые действия могут запускать отдельную обработку или платные запросы после подтверждения. Общие разрешения выбираются отдельно; частичные права сохраняются, пока вы не измените галочку.</span></p>
   <noscript><p role="alert">Для изменения групп разрешений включите JavaScript. Сохранение без изменения галочек оставит прежние разрешения.</p></noscript>
 </fieldset>
