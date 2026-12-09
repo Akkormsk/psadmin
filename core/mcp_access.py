@@ -1,4 +1,4 @@
-"""Browser-managed, TEST-only external grants. ACTION pilot is explicit opt-in."""
+"""Browser-managed, TEST-only explicit grants from the shared registry."""
 import hashlib
 import secrets
 from datetime import timedelta
@@ -13,7 +13,7 @@ from tenders.business_registry import available_areas, available_resources, publ
 
 PILOT_CALCULATE = "action_calculator_sheet_calculate"
 PILOT_CASH_CREATE = "action_cash_transaction_create"
-PILOT_ACTIONS = frozenset({PILOT_CALCULATE, PILOT_CASH_CREATE})
+
 
 
 def read_options(user):
@@ -23,10 +23,15 @@ def read_options(user):
     )
 
 
+def external_action_catalogue(user):
+    """Only published shared actions; no raw execution or confirmation tool."""
+    return {tool_name("action:" + t["id"]): t for t in published_business_actions(user)
+            if t["mcp_direct_read"] or t["requires_confirmation"] or t["read_only"]}
+
+
 def action_options(user):
-    return sorted([(tool_name("action:" + t["id"]), t["name"])
-                   for t in published_business_actions(user)
-                   if tool_name("action:" + t["id"]) in PILOT_ACTIONS], key=lambda item: item[1])
+    return sorted([(name, t["name"]) for name, t in external_action_catalogue(user).items()],
+                  key=lambda item: item[1])
 
 
 
@@ -52,10 +57,10 @@ def _permission_section(item):
         return "shared:" + "+".join(areas)
     area = areas[0]
     if area == "tenders":
-        identifier = item["id"].split(".", 1)[-1]
-        if identifier.startswith(("workboard", "task")):
+        prefix, _, identifier = item["id"].partition(".")
+        if prefix == "workboard" or identifier.startswith(("workboard", "task")):
             return "workboards"
-        if identifier.startswith(("tender_", "estimate")) or identifier == "settings":
+        if prefix in {"tender", "estimate"} or identifier.startswith(("tender_", "estimate")) or identifier == "settings":
             return "orders"
         return "production"
     return area
@@ -65,7 +70,7 @@ def permission_rows(user, selected=()):
     """Disjoint groups of the existing explicit tool grants, never new grants.
 
     A previously granted subset stays a subset until the user toggles its cell.
-    Future/unapproved actions remain absent, even if a group was selected.
+    Newly registered actions stay ungranted until the owner selects them.
     """
     selected = set(selected or ())
     area_names = {area["id"]: area["name"] for area in available_areas(user)}
@@ -74,10 +79,7 @@ def permission_rows(user, selected=()):
         section = _permission_section(item)
         groups.setdefault(section, {"read": [], "write": []})["read"].append(
             (tool_name("read:" + item["id"]), item["name"]))
-    for item in published_business_actions(user):
-        name = tool_name("action:" + item["id"])
-        if name not in PILOT_ACTIONS:
-            continue
+    for name, item in external_action_catalogue(user).items():
         section = _permission_section(item)
         kind = "read" if item["mcp_direct_read"] else "write"
         groups.setdefault(section, {"read": [], "write": []})[kind].append((name, item["name"]))
