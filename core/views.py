@@ -46,8 +46,9 @@ def _integrations(request):
         action = request.POST.get("action")
         try:
             if action == "issue":
+                duration = request.POST.get("days", "0")
                 token = issue_grant(request.user, request.POST.get("name", ""),
-                    request.POST.getlist("tools"), int(request.POST.get("days", "0")))
+                    request.POST.getlist("tools"), None if duration == "unlimited" else int(duration))
             elif action == "revoke":
                 revoke_grant(request.user, int(request.POST.get("grant_id", "0")))
                 return redirect("/data/?tab=integrations")
@@ -60,7 +61,7 @@ def _integrations(request):
     now = timezone.now()
     grants = list(ExternalMCPGrant.objects.filter(owner=request.user).order_by("-created_at"))
     for grant in grants:
-        grant.active = grant.revoked_at is None and grant.expires_at > now
+        grant.active = grant.revoked_at is None and (grant.expires_at is None or grant.expires_at > now)
         grant.tool_labels = ", ".join(labels.get(t, t) for t in grant.tools)
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,

@@ -39,3 +39,23 @@ class ManagedMCPGrantTests(TestCase):
         self.client.post(self.url, {"action": "issue", "name": "Invalid",
             "days": "7", "tools": ["action_cash_transaction_create"]}, secure=True)
         self.assertFalse(ExternalMCPGrant.objects.exists())
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_unlimited_explicit_read_scope_and_revoke(self, enabled):
+        from core.mcp_access import read_options
+        self.client.force_login(self.owner)
+        tools = [name for name, label in read_options(self.owner)]
+        self.assertTrue(tools)
+        page = self.client.get(self.url, secure=True)
+        self.assertContains(page, 'id="mcp-select-all"')
+        self.assertContains(page, 'value="unlimited"')
+        response = self.client.post(self.url, {"action": "issue", "name": "All READ",
+            "days": "unlimited", "tools": tools}, secure=True)
+        token = response.context["new_token"]
+        grant = ExternalMCPGrant.objects.get()
+        self.assertIsNone(grant.expires_at)
+        self.assertEqual(set(grant.tools), set(tools))
+        self.assertEqual(_grant("Bearer " + token)[2], set(tools) | {"describe_read"})
+        self.assertContains(self.client.get(self.url, secure=True), "Бессрочно")
+        self.client.post(self.url, {"action": "revoke", "grant_id": grant.pk}, secure=True)
+        self.assertIsNone(_grant("Bearer " + token))

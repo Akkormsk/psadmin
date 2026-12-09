@@ -17,14 +17,17 @@
     <form method="post" class="mcp-form" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="issue">
       <div class="mcp-form-row"><label>Название<input class="form-control" name="name" maxlength="120" required placeholder="Timeweb Agent"></label>
-      <label>Срок действия<select class="form-control" name="days"><option value="1">1 день</option><option value="7" selected>7 дней</option><option value="30">30 дней</option></select></label></div>
-      <fieldset><legend>Инструменты чтения</legend><div class="mcp-options">{% for value, label in read_options %}<label><input type="checkbox" name="tools" value="{{ value }}">{{ label }}</label>{% endfor %}</div></fieldset>
+      <label>Срок действия<select class="form-control" name="days"><option value="1">1 день</option><option value="7" selected>7 дней</option><option value="30">30 дней</option><option value="unlimited">Бессрочно</option></select></label></div>
+      <fieldset><legend>Инструменты чтения</legend><label class="mcp-select-all"><input type="checkbox" id="mcp-select-all"> Выбрать всё</label><div class="mcp-options">{% for value, label in read_options %}<label><input type="checkbox" name="tools" value="{{ value }}">{{ label }}</label>{% endfor %}</div></fieldset>
+      <script>
+      (function(){const master=document.getElementById("mcp-select-all");const options=Array.from(master.form.querySelectorAll('input[name="tools"]'));function sync(){const count=options.filter(option=>option.checked).length;master.checked=options.length>0&&count===options.length;master.indeterminate=count>0&&count<options.length;master.disabled=options.length===0;}master.addEventListener("change",()=>{options.forEach(option=>{option.checked=master.checked;});sync();});options.forEach(option=>option.addEventListener("change",sync));sync();})();
+      </script>
       <div><button class="button-success" type="submit">Создать токен</button></div>
     </form>
   </details>
   {% endif %}
   {% for grant in grants %}
-  <article class="mcp-card mcp-grant"><div><strong>{{ grant.name }}</strong><div class="provider-muted">{{ grant.tool_labels }}</div><small>До {{ grant.expires_at|date:"d.m.Y H:i" }} · {% if grant.active %}Активен{% elif grant.revoked_at %}Отозван{% else %}Истёк{% endif %}</small></div>
+  <article class="mcp-card mcp-grant"><div><strong>{{ grant.name }}</strong><div class="provider-muted">{{ grant.tool_labels }}</div><small>{% if grant.expires_at %}До {{ grant.expires_at|date:"d.m.Y H:i" }}{% else %}Бессрочно{% endif %} · {% if grant.active %}Активен{% elif grant.revoked_at %}Отозван{% else %}Истёк{% endif %}</small></div>
     {% if grant.active %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="revoke"><input type="hidden" name="grant_id" value="{{ grant.pk }}"><button type="submit" class="button-secondary">Отозвать</button></form>{% endif %}
   </article>
   {% empty %}<p class="provider-muted">Интеграций пока нет.</p>{% endfor %}

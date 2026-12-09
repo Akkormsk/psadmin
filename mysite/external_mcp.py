@@ -52,7 +52,7 @@ def _grant(auth):
         return None
     if managed is not None:
         tools = managed.tools
-        if (managed.revoked_at is not None or managed.expires_at <= timezone.now()
+        if (managed.revoked_at is not None or (managed.expires_at is not None and managed.expires_at <= timezone.now())
                 or not isinstance(tools, list) or not 1 <= len(tools) <= 128
                 or any(not isinstance(t, str) or not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t) for t in tools)):
             return None

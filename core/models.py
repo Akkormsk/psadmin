@@ -71,5 +71,5 @@ class ExternalMCPGrant(models.Model):
     digest = models.CharField(max_length=64, unique=True, editable=False)
     tools = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
