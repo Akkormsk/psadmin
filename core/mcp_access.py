@@ -1,4 +1,4 @@
-"""Browser-managed, TEST-only external READ grants."""
+"""Browser-managed, TEST-only external grants. ACTION pilot is explicit opt-in."""
 import hashlib
 import secrets
 from datetime import timedelta
@@ -9,7 +9,11 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from .models import ExternalMCPGrant
-from tenders.business_registry import available_resources, tool_name
+from tenders.business_registry import available_resources, published_business_actions, tool_name
+
+PILOT_CALCULATE = "action_calculator_sheet_calculate"
+PILOT_CASH_CREATE = "action_cash_transaction_create"
+PILOT_ACTIONS = frozenset({PILOT_CALCULATE, PILOT_CASH_CREATE})
 
 
 def read_options(user):
@@ -19,10 +23,16 @@ def read_options(user):
     )
 
 
+def action_options(user):
+    return sorted([(tool_name("action:" + t["id"]), t["name"])
+                   for t in published_business_actions(user)
+                   if tool_name("action:" + t["id"]) in PILOT_ACTIONS], key=lambda item: item[1])
+
+
 def _validated_tools(user, tools):
-    allowed = dict(read_options(user))
+    allowed = dict(read_options(user) + action_options(user))
     if not tools or len(tools) > 128 or not set(tools) <= allowed.keys():
-        raise ValueError("Выберите разрешённые инструменты чтения.")
+        raise ValueError("Выберите разрешённые инструменты.")
     return sorted(set(tools))
 
 
