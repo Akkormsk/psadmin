@@ -241,10 +241,13 @@ def conversation_action_confirm(request, conversation_id, event_id):
             return JsonResponse({"detail": "Дождитесь завершения или сверки запуска Hermes"}, status=409)
         if engine_id(conversation.engine_key) is not None:
             from .external_action_pilot import grant_for_conversation
+            from .business_registry import tool_name
+            identifier = data.get("tool_id")
             if (not request.is_secure() or conversation.context.get("external_turn") != "done"
                     or data.get("origin") != "external_mcp_action"
-                    or data.get("tool_id") != "cash.transaction_create"
-                    or grant_for_conversation(request.user, conversation, lock=True) is None):
+                    or not isinstance(identifier, str)
+                    or grant_for_conversation(request.user, conversation, lock=True,
+                                              action_name=tool_name("action:" + identifier)) is None):
                 return JsonResponse({"detail": "Подтверждение внешнего действия недоступно."}, status=409)
         if data.get("origin") == "external_mcp_action":
             from .business_action_requests import confirm_action
