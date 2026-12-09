@@ -1,4 +1,4 @@
-"""Browser-managed, TEST-only external READ grants."""
+"""Browser-managed, TEST-only external grants. ACTION pilot is explicit opt-in."""
 import hashlib
 import secrets
 from datetime import timedelta
@@ -9,7 +9,11 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from .models import ExternalMCPGrant
-from tenders.business_registry import available_resources, tool_name
+from tenders.business_registry import available_areas, available_resources, published_business_actions, tool_name
+
+PILOT_CALCULATE = "action_calculator_sheet_calculate"
+PILOT_CASH_CREATE = "action_cash_transaction_create"
+PILOT_ACTIONS = frozenset({PILOT_CALCULATE, PILOT_CASH_CREATE})
 
 
 def read_options(user):
@@ -19,10 +23,92 @@ def read_options(user):
     )
 
 
+def action_options(user):
+    return sorted([(tool_name("action:" + t["id"]), t["name"])
+                   for t in published_business_actions(user)
+                   if tool_name("action:" + t["id"]) in PILOT_ACTIONS], key=lambda item: item[1])
+
+
+
+# Presentation only: the registry remains the authority for tool membership.
+# The tenders Django app contains three business sections in the site navigation.
+_SECTION_INFO = {
+    "tender_selection": ("Тендеры", "Входящие, архив, документы"),
+    "orders": ("Расчёты заказов", "Товары, цены, сметы и экономика"),
+    "calculator": ("Калькуляторы", "Прайсы, настройки, расчёты"),
+    "cash": ("Касса", "Поступления и расходы"),
+    "finance": ("Финансы", "Финансовые периоды и расходы"),
+    "payroll": ("Зарплата", "Закрытые заказы и макеты"),
+    "production": ("Производство и данные", "Контрагенты, каталоги, маршруты"),
+    "workboards": ("Задачи и доски", "Карточки, задачи, этапы"),
+}
+
+
+def _permission_section(item):
+    areas = tuple(sorted(set(item["areas"])))
+    if len(areas) != 1:
+        # Shared functions get their own explicitly selected row. Neither
+        # constituent application's checkbox grants a shared permission.
+        return "shared:" + "+".join(areas)
+    area = areas[0]
+    if area == "tenders":
+        identifier = item["id"].split(".", 1)[-1]
+        if identifier.startswith(("workboard", "task")):
+            return "workboards"
+        if identifier.startswith(("tender_", "estimate")) or identifier == "settings":
+            return "orders"
+        return "production"
+    return area
+
+
+def permission_rows(user, selected=()):
+    """Disjoint groups of the existing explicit tool grants, never new grants.
+
+    A previously granted subset stays a subset until the user toggles its cell.
+    Future/unapproved actions remain absent, even if a group was selected.
+    """
+    selected = set(selected or ())
+    area_names = {area["id"]: area["name"] for area in available_areas(user)}
+    groups = {key: {"read": [], "write": []} for key in _SECTION_INFO}
+    for item in available_resources(user):
+        section = _permission_section(item)
+        groups.setdefault(section, {"read": [], "write": []})["read"].append(
+            (tool_name("read:" + item["id"]), item["name"]))
+    for item in published_business_actions(user):
+        name = tool_name("action:" + item["id"])
+        if name not in PILOT_ACTIONS:
+            continue
+        section = _permission_section(item)
+        kind = "read" if item["mcp_direct_read"] else "write"
+        groups.setdefault(section, {"read": [], "write": []})[kind].append((name, item["name"]))
+
+    def cell(items):
+        tools = [{"name": name, "label": label, "checked": name in selected}
+                 for name, label in sorted(items)]
+        count = sum(tool["checked"] for tool in tools)
+        return {"tools": tools, "checked": bool(tools) and count == len(tools),
+                "partial": 0 < count < len(tools), "count": count}
+
+    result = []
+    for key, group in groups.items():
+        if not group["read"] and not group["write"]:
+            continue
+        if key.startswith("shared:"):
+            label = " / ".join(_SECTION_INFO.get(area, (area_names.get(area, area), ""))[0]
+                               for area in key[7:].split("+"))
+            label += " — общие"
+            description = "Общие данные и функции. Доступ выбирается отдельно."
+        else:
+            label, description = _SECTION_INFO.get(key, (area_names.get(key, key), "Данные приложения"))
+        result.append({"id": key, "label": label, "description": description,
+                       "cells": [{"kind": kind, **cell(group[kind])} for kind in ("read", "write")]})
+    return result
+
+
 def _validated_tools(user, tools):
-    allowed = dict(read_options(user))
+    allowed = dict(read_options(user) + action_options(user))
     if not tools or len(tools) > 128 or not set(tools) <= allowed.keys():
-        raise ValueError("Выберите разрешённые инструменты чтения.")
+        raise ValueError("Выберите разрешённые инструменты.")
     return sorted(set(tools))
 
 

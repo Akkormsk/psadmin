@@ -74,3 +74,57 @@
 .mcp-journal-dialog h3 { margin:0; font-size:16px; }
 .mcp-journal-dialog textarea { flex:1; min-height:0; min-width:0; resize:none; border:1px solid var(--border); border-radius:8px; padding:12px; color:var(--ink); background:var(--surface); font:12px/1.5 ui-monospace,monospace; }
 .mcp-journal-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+
+/* Approved edge handle. Move on the same timing as the existing drawer. */
+:root { --assistant-drawer-width:min(480px,calc(100vw - 32px)); --assistant-slide:.38s cubic-bezier(.22,.8,.25,1); }
+.assistant-drawer { width:var(--assistant-drawer-width); transform:translateX(100%); transition:transform var(--assistant-slide); }
+.assistant-drawer.is-open { transform:translateX(0); }
+.assistant-launcher { right:0; top:58%; bottom:auto; width:49px; height:56px; min-height:0; display:grid; place-items:center; padding:0 8px 0 0; gap:0; border:1px solid var(--border); border-right:0; border-radius:15px 0 0 15px; background:var(--surface); color:var(--positive-ink); box-shadow:-4px 3px 17px rgba(15,23,42,.12); transform:translateX(10px); transition:right var(--assistant-slide),transform .22s ease,width .22s ease,background .2s ease; }
+.assistant-launcher span:first-child { font-size:23px; line-height:1; transition:transform .3s; }
+.assistant-launcher span:last-child,.assistant-launcher:hover span:last-child,.assistant-launcher:focus-visible span:last-child { display:none; }
+.assistant-launcher::after { content:""; position:absolute; right:4px; top:12px; bottom:12px; width:2px; border-radius:1px; background:var(--border-positive); pointer-events:none; }
+.assistant-launcher:hover,.assistant-launcher:focus-visible { transform:translateX(0); background:var(--tint-neutral); color:var(--positive-ink); }
+.assistant-launcher:focus-visible { outline:2px solid var(--positive-ink); outline-offset:-4px; }
+body.assistant-open .assistant-launcher { right:var(--assistant-drawer-width); transform:translateX(0); width:35px; padding:0; }
+body.assistant-open .assistant-launcher span:first-child { transform:rotate(90deg); font-size:20px; }
+body.assistant-open .assistant-launcher::after { display:none; }
+
+/* Application-level grant matrix; exact tool IDs remain in the submitted form. */
+.mcp-form .mcp-permission-fieldset { padding:12px 0 0; border:0; }
+.mcp-permission-fieldset legend { font-weight:650; font-size:15px; }
+.mcp-permission-intro { font-size:12px; margin:0 0 12px; }
+.mcp-permission-table { width:100%; table-layout:fixed; border:1px solid var(--border); border-radius:9px; border-collapse:separate; border-spacing:0; overflow:hidden; }
+.mcp-permission-table col.mcp-permission-app { width:58%; }
+.mcp-permission-table col:not(.mcp-permission-app) { width:21%; }
+.mcp-permission-table th,.mcp-permission-table td { padding:12px 14px; border-bottom:1px solid var(--border); }
+.mcp-permission-table thead th { background:var(--tint-neutral); font-size:12px; font-weight:650; color:var(--ink-2); text-align:center; vertical-align:top; }
+.mcp-permission-table thead th:first-child,.mcp-permission-table tbody th { text-align:left; }
+.mcp-permission-table tbody th { font-weight:400; }
+.mcp-permission-table tbody th strong { display:block; font-size:14px; font-weight:600; }
+.mcp-permission-table tbody th small { display:block; color:var(--ink-3); font-size:11.5px; line-height:1.45; margin-top:3px; }
+.mcp-permission-table td { text-align:center; vertical-align:middle; }
+.mcp-permission-table tbody tr:last-child > * { border-bottom:0; }
+.mcp-permission-table tbody tr:hover > * { background:var(--tint-neutral); }
+.mcp-permission-table input[type="checkbox"] { width:17px; height:17px; margin:0; accent-color:var(--positive-ink); cursor:pointer; vertical-align:middle; }
+.mcp-permission-table input:disabled { cursor:default; opacity:.45; }
+.mcp-permission-table .mcp-permission-master { display:flex; justify-content:center; align-items:center; gap:6px; margin-top:6px; font-size:10px; font-weight:400; color:var(--ink-3); }
+.mcp-permission-table .mcp-permission-master input { width:13px; height:13px; }
+.mcp-permission-table [hidden] { display:none !important; }
+.mcp-permission-note { display:flex; align-items:flex-start; gap:8px; margin:13px 0 0; font-size:12px; color:var(--ink-3); }
+.mcp-permission-note > span:first-child { color:var(--positive-ink); flex:none; }
+@media(max-width:700px) {
+  :root { --assistant-drawer-width:100vw; }
+  .assistant-launcher { top:55%; width:40px; }
+  body.assistant-open .assistant-launcher { visibility:hidden; opacity:0; }
+}
+@media(max-width:570px) {
+  .mcp-permission-table col.mcp-permission-app { width:53%; }
+  .mcp-permission-table col:not(.mcp-permission-app) { width:23.5%; }
+  .mcp-permission-table th,.mcp-permission-table td { padding:10px 6px; }
+  .mcp-permission-table tbody th strong { font-size:12px; }
+  .mcp-permission-table tbody th small { font-size:10px; }
+  .mcp-permission-table thead th { font-size:11px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .assistant-launcher,.assistant-launcher span:first-child,.assistant-drawer { transition:none; }
+}

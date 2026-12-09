@@ -1,5 +1,5 @@
 <section class="mcp-integrations">
-  <header class="mcp-heading"><div><h2>Внешние интеграции</h2><span class="provider-muted">MCP · Только чтение</span></div></header>
+  <header class="mcp-heading"><div><h2>Внешние интеграции</h2><span class="provider-muted">MCP · Доступ по приложениям</span></div></header>
   {% if not mcp_enabled %}<p role="alert">Внешний MCP выключен на этом сервере.</p>{% endif %}
   {% if integration_error %}<p role="alert">{{ integration_error }}</p>{% endif %}
   {% if mcp_enabled %}
@@ -36,7 +36,7 @@
       {% if grant.active and mcp_enabled %}
       <form method="post" class="mcp-form">{% csrf_token %}
         <input type="hidden" name="action" value="permissions"><input type="hidden" name="grant_id" value="{{ grant.pk }}">
-        {% include "core/_mcp_permission_fields.html" with selected_tools=grant.selected_tools select_id="" %}
+        {% include "core/_mcp_permission_fields.html" with permission_rows=grant.permission_rows select_id="" %}
         <div><button type="submit" class="button-success">Сохранить разрешения</button></div>
       </form>
       {% else %}<div class="provider-muted">{{ grant.tool_labels }}</div>{% endif %}
@@ -107,16 +107,37 @@
       catch (error) { journalText.focus(); journalText.select(); journalStatus.textContent = "Текст выделен — нажмите Ctrl+C"; }
     });
     dialog.addEventListener("close", function() { journalText.value = ""; journalStatus.textContent = ""; });
-    document.querySelectorAll(".mcp-integrations [data-mcp-select-all]").forEach(master => {
-      const options = Array.from(master.closest("fieldset").querySelectorAll('input[name="tools"]'));
-      function sync(){
-        const count = options.filter(option => option.checked).length;
-        master.checked = options.length > 0 && count === options.length;
-        master.indeterminate = count > 0 && count < options.length;
-        master.disabled = options.length === 0;
+    root.querySelectorAll("[data-mcp-permissions]").forEach(table => {
+      const cells = Array.from(table.querySelectorAll("[data-mcp-cell]"));
+      const members = cell => Array.from(cell.querySelectorAll('input[name="tools"]'));
+      const control = cell => cell.querySelector("[data-mcp-group]");
+      const masters = Array.from(table.querySelectorAll("[data-mcp-master]"));
+      function sync() {
+        cells.forEach(cell => {
+          const tools = members(cell), checked = tools.filter(tool => tool.checked).length;
+          const box = control(cell);
+          box.checked = tools.length > 0 && checked === tools.length;
+          box.indeterminate = checked > 0 && checked < tools.length;
+          box.setAttribute("aria-checked", box.indeterminate ? "mixed" : String(box.checked));
+        });
+        masters.forEach(master => {
+          const tools = cells.filter(cell => cell.dataset.mcpCell === master.dataset.mcpMaster).flatMap(members);
+          const checked = tools.filter(tool => tool.checked).length;
+          master.disabled = !tools.length;
+          master.checked = tools.length > 0 && checked === tools.length;
+          master.indeterminate = checked > 0 && checked < tools.length;
+          master.setAttribute("aria-checked", master.indeterminate ? "mixed" : String(master.checked));
+        });
       }
-      master.addEventListener("change", () => { options.forEach(option => { option.checked = master.checked; }); sync(); });
-      options.forEach(option => option.addEventListener("change", sync));
+      cells.forEach(cell => control(cell).addEventListener("change", () => {
+        const checked = control(cell).checked;
+        members(cell).forEach(tool => { tool.checked = checked; });
+        sync();
+      }));
+      masters.forEach(master => master.addEventListener("change", () => {
+        cells.filter(cell => cell.dataset.mcpCell === master.dataset.mcpMaster).flatMap(members).forEach(tool => { tool.checked = master.checked; });
+        sync();
+      }));
       sync();
     });
   })();

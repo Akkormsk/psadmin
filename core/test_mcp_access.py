@@ -37,7 +37,7 @@ class ManagedMCPGrantTests(TestCase):
     def test_invalid_scope(self, enabled):
         self.client.force_login(self.owner)
         self.client.post(self.url, {"action": "issue", "name": "Invalid",
-            "days": "7", "tools": ["action_cash_transaction_create"]}, secure=True)
+            "days": "7", "tools": ["action_cash_transaction_delete"]}, secure=True)
         self.assertFalse(ExternalMCPGrant.objects.exists())
 
     @patch("mysite.external_mcp._enabled", return_value=True)
@@ -118,7 +118,7 @@ class ManagedMCPGrantTests(TestCase):
         self.assertEqual(ExternalMCPGrant.objects.count(), 1)
         self.assertTrue(ExternalAgentConnection.objects.filter(pk=connection.pk, grant=grant).exists())
         self.assertTrue(ExternalMCPCall.objects.filter(pk=call.pk, grant=grant).exists())
-        for invalid in ([], ["action_cash_transaction_create"], ["*"]):
+        for invalid in ([], ["action_cash_transaction_delete"], ["*"]):
             response = self.client.post(self.url, {**payload, "tools": invalid}, secure=True)
             self.assertEqual(response.status_code, 200)
             self.assertContains(response, f'id="integration-{grant.pk}" open')
@@ -131,3 +131,50 @@ class ManagedMCPGrantTests(TestCase):
         self.client.post(self.url, {"action": "revoke", "grant_id": grant.pk}, secure=True)
         self.assertEqual(self.client.post(self.url, payload, secure=True).status_code, 403)
         self.assertIsNone(_grant("Bearer " + token))
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_pilot_actions_are_explicit_opt_in(self, enabled):
+        self.client.force_login(self.owner)
+        from core.mcp_access import PILOT_CALCULATE, PILOT_CASH_CREATE
+        response = self.client.post(self.url, {"action": "issue", "name": "Pilot",
+            "days": "1", "tools": ["read_cash_transactions", PILOT_CALCULATE, PILOT_CASH_CREATE]}, secure=True)
+        token = response.context["new_token"]
+        grant = ExternalMCPGrant.objects.get()
+        self.assertEqual(_grant("Bearer " + token)[2], {"read_cash_transactions", "describe_read",
+            PILOT_CALCULATE, PILOT_CASH_CREATE, "action_status"})
+        self.assertContains(response, 'value="action_cash_transaction_create" checked')
+        self.client.post(self.url, {"action": "permissions", "grant_id": grant.pk,
+            "tools": ["read_cash_transactions"]}, secure=True)
+        self.assertEqual(_grant("Bearer " + token)[2], {"read_cash_transactions", "describe_read"})
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_grouped_permissions_are_disjoint_and_preserve_existing_partial_grant(self, enabled):
+        from core.mcp_access import permission_rows, read_options, action_options, PILOT_CALCULATE, PILOT_CASH_CREATE
+        self.client.force_login(self.owner)
+        selected = ["read_cash_transactions", "read_finance_payroll_lines"]
+        rows = permission_rows(self.owner, selected)
+        all_tools = [tool["name"] for row in rows for cell in row["cells"] for tool in cell["tools"]]
+        self.assertEqual(len(all_tools), len(set(all_tools)))
+        self.assertEqual(set(all_tools), set(dict(read_options(self.owner) + action_options(self.owner))))
+        by_id = {row["id"]: row for row in rows}
+        def names(section, kind):
+            return {tool["name"] for cell in by_id[section]["cells"] if cell["kind"] == kind for tool in cell["tools"]}
+        self.assertIn(PILOT_CALCULATE, names("calculator", "read"))
+        self.assertNotIn(PILOT_CALCULATE, names("calculator", "write"))
+        self.assertEqual(names("cash", "write"), {PILOT_CASH_CREATE})
+        self.assertNotIn("read_finance_payroll_lines", names("finance", "read"))
+        self.assertNotIn("read_finance_payroll_lines", names("payroll", "read"))
+        self.assertIn("read_finance_payroll_lines", names("shared:finance+payroll", "read"))
+        self.assertTrue(by_id["cash"]["cells"][0]["partial"])
+        self.assertEqual({tool["name"] for row in rows for cell in row["cells"] for tool in cell["tools"] if tool["checked"]}, set(selected))
+        response = self.client.post(self.url, {"action": "issue", "name": "Partial", "days": "1", "tools": selected}, secure=True)
+        grant = ExternalMCPGrant.objects.get()
+        token = response.context["new_token"]
+        self.assertContains(response, 'data-mcp-permissions')
+        self.assertContains(response, 'data-mcp-section="shared:finance+payroll"')
+        self.assertContains(response, 'aria-checked="mixed"')
+        self.assertContains(response, 'value="read_finance_payroll_lines" checked')
+        self.assertContains(response, 'value="read_cash_transactions" checked')
+        self.assertNotContains(response, 'value="action_cash_transaction_create" checked')
+        self.client.post(self.url, {"action": "permissions", "grant_id": grant.pk, "tools": selected}, secure=True)
+        self.assertEqual(_grant("Bearer " + token)[2], set(selected) | {"describe_read"})

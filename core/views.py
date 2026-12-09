@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
-from .mcp_access import issue_grant, revoke_grant, read_options, update_permissions
+from .mcp_access import issue_grant, revoke_grant, read_options, action_options, permission_rows, update_permissions
 from .models import ExternalMCPGrant
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -90,7 +90,8 @@ def _integrations(request):
         except ValueError as exc:
             error = str(exc)
     options = read_options(request.user)
-    labels = dict(options)
+    actions = action_options(request.user)
+    labels = dict(options + actions)
     now = timezone.now()
     grants = list(ExternalMCPGrant.objects.filter(owner=request.user).select_related("agent_connection").order_by("-created_at"))
     pending = list(ExternalAgentConnection.objects.filter(owner=request.user, grant__isnull=True).order_by("pk"))
@@ -100,6 +101,8 @@ def _integrations(request):
         grant.expanded = str(grant.pk) == opened or grant.pk == new_grant_id
         grant.editing_permissions = editing_permissions and str(grant.pk) == opened
         grant.selected_tools = grant.tools
+        grant.permission_rows = permission_rows(request.user, grant.tools)
+        grant.tool_labels = "; ".join(row["label"] + ": " + ", ".join(("чтение" if cell["kind"] == "read" else "запись") + (" (частично)" if cell["partial"] else "") for cell in row["cells"] if cell["count"]) for row in grant.permission_rows if any(cell["count"] for cell in row["cells"]))
         grant.recent_calls = list(grant.calls.filter(created_at__gte=now - timedelta(days=1)).order_by("-pk")[:10])
         config = getattr(grant, "agent_connection", None)
         grant.api = config if config is not None and config.owner_id == request.user.pk else None
@@ -110,7 +113,7 @@ def _integrations(request):
         grant.usage = dialogue_usage(list(receipts))
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,
-        "read_options": options, "mcp_enabled": _enabled(), "pending_connections": pending,
+        "read_options": options, "action_options": actions, "permission_rows": permission_rows(request.user), "mcp_enabled": _enabled(), "pending_connections": pending,
         "mcp_url": "https://" + HOST + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
     })
     response["Referrer-Policy"] = "same-origin"

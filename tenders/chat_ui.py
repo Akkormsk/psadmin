@@ -232,13 +232,20 @@ def conversation_action_confirm(request, conversation_id, event_id):
             ensure_engine_allowed(conversation.engine_key, request.user)
         except ChatEngineError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
-        if conversation.engine_key in {"openclaw", "timeweb"} or engine_id(conversation.engine_key) is not None:
+        if conversation.engine_key in {"openclaw", "timeweb"}:
             return JsonResponse({"detail": "Этот агент подключён только для чтения."}, status=409)
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
         if conversation.engine_key == "hermes" and conversation.context.get("hermes_turn", {}).get("state") in {"running", "unknown"}:
             return JsonResponse({"detail": "Дождитесь завершения или сверки запуска Hermes"}, status=409)
+        if engine_id(conversation.engine_key) is not None:
+            from .external_action_pilot import grant_for_conversation
+            if (not request.is_secure() or conversation.context.get("external_turn") != "done"
+                    or data.get("origin") != "external_mcp_action"
+                    or data.get("tool_id") != "cash.transaction_create"
+                    or grant_for_conversation(request.user, conversation, lock=True) is None):
+                return JsonResponse({"detail": "Подтверждение внешнего действия недоступно."}, status=409)
         if data.get("origin") == "external_mcp_action":
             from .business_action_requests import confirm_action
             try:

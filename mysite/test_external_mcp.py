@@ -148,3 +148,91 @@ class ExternalMCPTests(TestCase):
         grant = ExternalMCPGrant.objects.get(owner=self.actor)
         self.assertEqual(list(grant.calls.order_by("pk").values_list("tool", flat=True)),
                          ["describe_read", tool, tool])
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_managed_action_pilot_requires_bound_turn_and_owner_confirmation(self, enabled):
+        from core.mcp_access import issue_grant, update_permissions, PILOT_CALCULATE, PILOT_CASH_CREATE
+        from core.models import ExternalMCPGrant
+        from cash.models import CashTransaction
+        from calculator.models import Estimate
+        from tenders.external_action_pilot import new_turn_ref, turn_digest, REF_FIELD
+        from tenders.agent_mode import create_with_mode
+        from django.urls import reverse
+        from django.utils import timezone
+        token = issue_grant(self.actor, "Pilot", ["read_cash_transactions", PILOT_CALCULATE, PILOT_CASH_CREATE],
+                            None, api_url="https://agent.example.com/v1", api_token="fixture")
+        grant = ExternalMCPGrant.objects.get(owner=self.actor)
+        self.client.force_login(self.actor)
+        def call(name, args):
+            response = self.request("tools/call", {"name": name, "arguments": args}, token)
+            self.assertEqual(response.status_code, 200, response.content)
+            return json.loads(response.content)
+        def ok(name, args):
+            payload = call(name, args)
+            self.assertNotIn("error", payload)
+            self.assertFalse(payload["result"].get("isError"), payload)
+            return payload["result"]["structuredContent"]
+        def denied(name, args):
+            payload = call(name, args)
+            self.assertTrue("error" in payload or payload["result"].get("isError"), payload)
+        catalogue = json.loads(self.request("tools/list", {}, token).content)
+        self.assertEqual({entry["name"] for entry in catalogue["result"]["tools"]},
+            {"read_cash_transactions", "describe_read", PILOT_CALCULATE, PILOT_CASH_CREATE, "action_status"})
+        self.assertIn("summary", ok(PILOT_CALCULATE, {"product_quantity": 100, "lines": []}))
+        self.assertFalse(Estimate.objects.exists())
+        args = {"operation_date": "2026-12-09", "account": "cash", "direction": "expense",
+                "amount": 100, "reason": "synthetic"}
+        denied(PILOT_CASH_CREATE, args)
+        ref = new_turn_ref()
+        denied(PILOT_CASH_CREATE, {**args, REF_FIELD: ref})
+        with patch.dict("os.environ", {"PSADMIN_MANUAL_SYNC_UI": "1", "PSADMIN_LOCAL_HERMES_RETIRED": "1"}):
+            chat = create_with_mode(self.actor, "", {}, f"external:{grant.pk}")
+            chat.context.update(external_turn="running", external_turn_ref_digest=turn_digest(ref),
+                                external_turn_started_at=timezone.now().isoformat())
+            chat.save(update_fields=["context"])
+            bound = {**args, REF_FIELD: ref}
+            denied(PILOT_CASH_CREATE, {**args, REF_FIELD: new_turn_ref()})
+            proposal = ok(PILOT_CASH_CREATE, bound)
+            request_id = proposal["request_id"]
+            self.assertEqual(proposal["status"], "waiting_confirmation")
+            self.assertEqual(ok(PILOT_CASH_CREATE, bound)["request_id"], request_id)
+            self.assertFalse(CashTransaction.objects.exists())
+            denied("confirm_action", {"request_id": request_id})
+            denied("action_cash_transaction_delete", {"transaction_id": 1})
+            url = reverse("assistant_conversation_action_confirm", args=[chat.pk, request_id])
+            self.assertEqual(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).status_code, 409)
+            chat.context["external_turn"] = "done"
+            chat.save(update_fields=["context"])
+            denied(PILOT_CASH_CREATE, bound)
+            other = get_user_model().objects.create_superuser("foreign-pilot", password="fixture")
+            self.client.force_login(other)
+            self.assertEqual(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).status_code, 404)
+            self.client.force_login(self.actor)
+            self.assertEqual(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).status_code, 200)
+            self.assertEqual(CashTransaction.objects.count(), 1)
+            self.assertTrue(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).json()["replayed"])
+            self.assertEqual(CashTransaction.objects.count(), 1)
+            ref2 = new_turn_ref()
+            chat.context.update(external_turn="running", external_turn_ref_digest=turn_digest(ref2),
+                                external_turn_started_at=timezone.now().isoformat())
+            chat.save(update_fields=["context"])
+            self.assertEqual(ok("action_status", {"request_id": request_id, REF_FIELD: ref2})["status"], "completed")
+            second = ok(PILOT_CASH_CREATE, {**args, "reason": "cancel", REF_FIELD: ref2})["request_id"]
+            chat.context["external_turn"] = "done"
+            chat.save(update_fields=["context"])
+            url2 = reverse("assistant_conversation_action_confirm", args=[chat.pk, second])
+            self.assertEqual(self.client.post(url2, {"accept": "no"}, secure=True, HTTP_HOST=HOST).json()["receipt"]["status"], "cancelled")
+            self.assertEqual(CashTransaction.objects.count(), 1)
+            ref3 = new_turn_ref()
+            chat.context.update(external_turn="running", external_turn_ref_digest=turn_digest(ref3),
+                                external_turn_started_at=timezone.now().isoformat())
+            chat.save(update_fields=["context"])
+            third = ok(PILOT_CASH_CREATE, {**args, "reason": "revoked", REF_FIELD: ref3})["request_id"]
+            chat.context["external_turn"] = "done"
+            chat.save(update_fields=["context"])
+            update_permissions(self.actor, grant.pk, ["read_cash_transactions"])
+            url3 = reverse("assistant_conversation_action_confirm", args=[chat.pk, third])
+            self.assertEqual(self.client.post(url3, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).status_code, 409)
+            self.assertEqual(CashTransaction.objects.count(), 1)
+            denied(PILOT_CASH_CREATE, {**args, REF_FIELD: ref3})
+        self.assertFalse(grant.calls.filter(arguments__contains=ref).exists())
