@@ -2,17 +2,19 @@ name: Deploy production VDS
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: psadmin-production-deploy
+  group: psadmin-production-deploy-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
   cancel-in-progress: false
 jobs:
   validate:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -35,15 +37,30 @@ jobs:
       TENDER_AUTOPULL_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt -r requirements-mcp.txt
       - run: bash -n deploy/vds/update-prod-release.sh
       - run: python manage.py check && python manage.py makemigrations --check --dry-run
-      - run: python manage.py test tender_selection.test_import_number tender_selection.test_bounded_manual_collection tender_selection.test_shared_intake_budget tender_selection.test_secondary_working_scope tender_selection.test_background_collection_gate tender_selection.test_eis_intake_rules.DirectAdmissionTests tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tenders.test_chat_admin_gate tenders.test_chat_sharing tenders.test_chat_history tenders.test_personal_boards orders.test_orders tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy --noinput -v 2
+      - name: Rehearse upgrade from current PROD on disposable PostgreSQL
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/prod-base" "$BASE_SHA"
+          (cd "$RUNNER_TEMP/prod-base" && python manage.py migrate --noinput)
+          python scripts/verify_release_financial_data.py snapshot "$RUNNER_TEMP/baseline.json"
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python scripts/verify_release_financial_data.py compare "$RUNNER_TEMP/baseline.json"
+      - run: python manage.py test calculator.tests cash.tests finance.tests core.test_navigation core.test_mcp_access mysite.test_external_mcp tenders.test_external_agent_chat tenders.test_agent_mode tenders.test_operation_coverage tenders.test_mcp_business tender_selection.test_collector_control tender_selection.test_primary_search tender_selection.test_import_number tender_selection.test_bounded_manual_collection tender_selection.test_shared_intake_budget tender_selection.test_secondary_working_scope tender_selection.test_background_collection_gate tender_selection.test_eis_intake_rules.DirectAdmissionTests tender_selection.test_eis_intake_rules.SharedQuotaTests tender_selection.test_eis_intake_rules.UniversalControllerIntegrationTests tender_selection.test_eis_intake_rules.AdaptiveQuotaDatabaseTests tenders.test_chat_admin_gate tenders.test_chat_sharing tenders.test_chat_history tenders.test_personal_boards orders.test_orders tenders.test_product_editing tenders.test_product_financials tenders.test_tender_economy --noinput -v 2
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 35

@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.test import RequestFactory, TestCase, override_settings
 from django.http import HttpResponse
 
-from .external_mcp import ExternalMCPMiddleware, HOST, PATH, _grant
+from .external_mcp import ExternalMCPMiddleware, HOST, PROD_HOST, PATH, _grant, _enabled, public_host
 from tenders.mcp_bridge import model_read_payload
 
 
@@ -22,9 +22,9 @@ class ExternalMCPTests(TestCase):
                        "tools": ["read_cash_transactions"]}
         self.middleware = ExternalMCPMiddleware(lambda request: HttpResponse(status=404))
 
-    def request(self, method, params, token=None, secure=True):
+    def request(self, method, params, token=None, secure=True, host=HOST):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-        headers = {"HTTP_HOST": HOST, "HTTP_ACCEPT": "application/json, text/event-stream",
+        headers = {"HTTP_HOST": host, "HTTP_ACCEPT": "application/json, text/event-stream",
                    "HTTP_MCP_PROTOCOL_VERSION": "2025-03-26"}
         if token is not None:
             headers["HTTP_AUTHORIZATION"] = "Bearer " + token
@@ -50,6 +50,32 @@ class ExternalMCPTests(TestCase):
                 self.actor.is_active = False
                 self.actor.save(update_fields=["is_active"])
                 self.assertEqual(self.request("tools/list", {}, self.token).status_code, 403)
+
+    @override_settings(ALLOWED_HOSTS=[HOST, PROD_HOST])
+    def test_production_gate_requires_own_managed_bearer_and_exact_host(self):
+        from types import SimpleNamespace
+        from core.mcp_access import issue_grant
+        from tenders.agent_mode import switching_enabled
+        env = {"PSADMIN_EXTERNAL_MCP_ENABLED": "1",
+               "PSADMIN_EXTERNAL_MCP_ENVIRONMENT": "production",
+               "PSADMIN_LOCAL_HERMES_RETIRED": "1",
+               "PSADMIN_EXTERNAL_MCP_GRANTS": json.dumps({self.digest: self.config})}
+        with patch.dict("os.environ", env, clear=True):
+            with patch("mysite.external_mcp.settings", SimpleNamespace(DATABASES={"default": {"HOST": "test-db"}})):
+                self.assertFalse(_enabled())
+            with patch("mysite.external_mcp.settings", SimpleNamespace(DATABASES={"default": {"HOST": "db"}})):
+                self.assertTrue(_enabled())
+                self.assertTrue(switching_enabled())
+                self.assertEqual(public_host(), PROD_HOST)
+                self.assertIsNone(_grant("Bearer " + self.token))
+                self.assertEqual(self.request("tools/list", {}, self.token, host=PROD_HOST).status_code, 401)
+                token = issue_grant(self.actor, "Production", ["read_cash_transactions"], None)
+                self.assertEqual(self.request("tools/list", {}, token, host=HOST).status_code, 404)
+                self.assertEqual(self.request("tools/list", {}, token, host=PROD_HOST, secure=False).status_code, 404)
+                response = self.request("tools/list", {}, token, host=PROD_HOST)
+                self.assertEqual(response.status_code, 200, response.content)
+                names = {item["name"] for item in json.loads(response.content)["result"]["tools"]}
+                self.assertEqual(names, {"read_cash_transactions", "describe_read"})
 
     def test_expired_revoked_and_write_grant_rejected(self):
         for config in ({**self.config, "expires_at": 1},

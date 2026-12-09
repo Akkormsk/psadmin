@@ -38,7 +38,7 @@ if [ ! -f "$control_dir/desired" ]; then
 fi
 case "$(cat "$control_dir/desired")" in run|pause) ;; *) echo "Invalid collector control"; exit 2;; esac
 # Build a versioned image BEFORE copying any private configuration.
-docker build --build-arg GIT_SHA="$sha" -t "psadmin-web:release-$sha" -f "$new_dir/Dockerfile" "$stage" >"$private/build.log" 2>&1 || { echo "Build failed; private log: $private/build.log"; exit 1; }
+docker build --build-arg INSTALL_MCP=1 --build-arg GIT_SHA="$sha" -t "psadmin-web:release-$sha" -f "$new_dir/Dockerfile" "$stage" >"$private/build.log" 2>&1 || { echo "Build failed; private log: $private/build.log"; exit 1; }
 test "$(docker run --rm --entrypoint cat "psadmin-web:release-$sha" /app/.release-sha)" = "$sha"
 # Check available storage before taking the live application offline. Keep every valid dump.
 latest_dump="$(find "$HOME/psadmin-release-private" -name prod.dump.sha256 -type f -printf '%T@ %h\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
@@ -69,6 +69,8 @@ new() { (cd "$new_dir"; docker compose --env-file .env -f compose.yml --profile 
 old() { (cd "$old_dir"; docker compose --env-file .env -f compose.yml --profile direct-discovery "$@"); }
 offline() { new run --rm -T --no-deps -e TENDER_DISCOVERY_BACKGROUND_ENABLED=0 -e TENDER_AUTOPULL_WEB_ENABLED=0 -e MODULBANK_AUTOSYNC_ENABLED=0 -e OASIS_AUTOSYNC_ENABLED=0 -e EIS_NETPROBE_ON_START=0 -v "$private:/proof" web "$@"; }
 new config --quiet
+# Fail before touching the live database if the production adapter is not installed or gated.
+offline python manage.py shell --no-imports -c 'import mcp; from mysite.external_mcp import _enabled, public_host; assert _enabled() and public_host()=="admin.psodin.ru"; print("PROD MCP gate verified")'
 # Verify risk evidence reading in the exact candidate before stopping PROD.
 offline python -c 'import os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","mysite.settings"); from django.conf import settings; assert settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED; print("PROD shared document reading enabled")' 
 crontab -l > "$private/cron.before"
@@ -100,7 +102,7 @@ flock -w 180 9
 exec 7>/tmp/price-stats.lock
 flock -w 180 7
 # A normal follow-up must not silently perform another initial database conversion.
-offline python manage.py shell --no-imports -c 'from django.db import connection; from django.db.migrations.executor import MigrationExecutor; e=MigrationExecutor(connection); p={(m.app_label,m.name) for m,back in e.migration_plan(e.loader.graph.leaf_nodes()) if not back}; assert p <= {("orders","0005_personal_default_board"),("tenders","0069_tender_execution_tasks"),("calculator","0016_calculatorsettings_sheet_setup_fee")},p; print("Compatible migration plan")'
+offline python manage.py shell --no-imports -c 'from django.db import connection; from django.db.migrations.executor import MigrationExecutor; e=MigrationExecutor(connection); p={(m.app_label,m.name) for m,back in e.migration_plan(e.loader.graph.leaf_nodes()) if not back}; assert p <= {("orders","0005_personal_default_board"),("tenders","0069_tender_execution_tasks"),("calculator","0016_calculatorsettings_sheet_setup_fee"),("calculator","0015_permanent_estimate_lines"),("calculator","0017_merge_permanent_lines_and_setup_fee"),("cash","0005_bank_sync_scope"),("cash","0006_preserve_cash_transactions"),("core","0005_externalmcpgrant"),("core","0006_externalmcpgrant_optional_expiry"),("core","0007_timeweb_agent_connection_mcp_call"),("core","0008_unify_external_agent_connection"),("finance","0009_preserve_period_expenses"),("finance","0010_protect_financial_history"),("orders","0006_orderline_is_active"),("payroll","0005_preserve_order_records"),("tender_selection","0055_tenderhistory_field_labels"),("tenders","0070_active_route_step_positions"),("tenders","0071_tenderline_is_active"),("tenders","0072_processdefinition_knowledge_id"),("tenders","0073_chat_engine_control"),("tenders","0074_external_integration_engine_key")},p; print("Compatible migration plan")'
 running="$(docker ps --filter label=com.docker.compose.project=psadmin --format '{{.Names}}')"
 if printf '%s\n' "$running" | grep -vE '^(psadmin-web-1|psadmin-db-1|psadmin-caddy-1|psadmin-source-collector-1)$' | grep -q .; then
   echo 'Unexpected running PROD service; no changes applied'; exit 2
@@ -177,6 +179,9 @@ assert result["available"] and result["actual"] == ("running" if result["enabled
 print("Collector lifecycle verified:",result["actual"])
 PY
 curl --fail --silent --show-error --location --max-time 25 https://admin.psodin.ru/ >/dev/null
+# A public endpoint must be closed without its own explicit managed bearer.
+test "$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' -X POST https://admin.psodin.ru/mcp/business -H 'Content-Type: application/json' -d '{}')" = 401
+
 # PROD has reopened; never restore a stale DB over new writes.
 trap - ERR
 if [ "$test_was_running" = true ]; then docker start psadmin-test-test-web-1 >/dev/null; fi
