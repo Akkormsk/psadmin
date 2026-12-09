@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
-from .mcp_access import issue_grant, revoke_grant, read_options, update_permissions
+from .mcp_access import issue_grant, revoke_grant, read_options, action_options, update_permissions
 from .models import ExternalMCPGrant
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -90,7 +90,8 @@ def _integrations(request):
         except ValueError as exc:
             error = str(exc)
     options = read_options(request.user)
-    labels = dict(options)
+    actions = action_options(request.user)
+    labels = dict(options + actions)
     now = timezone.now()
     grants = list(ExternalMCPGrant.objects.filter(owner=request.user).select_related("agent_connection").order_by("-created_at"))
     pending = list(ExternalAgentConnection.objects.filter(owner=request.user, grant__isnull=True).order_by("pk"))
@@ -110,7 +111,7 @@ def _integrations(request):
         grant.usage = dialogue_usage(list(receipts))
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,
-        "read_options": options, "mcp_enabled": _enabled(), "pending_connections": pending,
+        "read_options": options, "action_options": actions, "mcp_enabled": _enabled(), "pending_connections": pending,
         "mcp_url": "https://" + HOST + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
     })
     response["Referrer-Policy"] = "same-origin"
