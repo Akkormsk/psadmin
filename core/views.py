@@ -45,7 +45,7 @@ def data(request):
 
 
 def _integrations(request):
-    from mysite.external_mcp import _enabled, HOST, PATH
+    from mysite.external_mcp import _enabled, public_host, PATH
     from .external_agent_access import save_connection, remove_connection, adopt_connection, engine_key
     from .models import ExternalAgentConnection
     from tenders.models import OwnerFeedbackEvent
@@ -114,7 +114,7 @@ def _integrations(request):
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,
         "read_options": options, "action_options": actions, "permission_rows": permission_rows(request.user), "mcp_enabled": _enabled(), "pending_connections": pending,
-        "mcp_url": "https://" + HOST + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
+        "mcp_url": "https://" + public_host() + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
     })
     response["Referrer-Policy"] = "same-origin"
     return response

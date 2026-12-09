@@ -1,4 +1,4 @@
-"""TEST-only provider-neutral external access; no model or direct write executor.
+"""Environment-scoped provider-neutral external access; no model or direct write executor.
 
 Each separately issued bearer is matched to a server-configured SHA-256 digest,
 expiry, active owner and explicit tool grant. No agent-supplied identity.
@@ -19,6 +19,11 @@ from django.http import HttpResponse
 from .mcp_transport import dispatch_mcp
 
 HOST = "test.admin.psodin.ru"
+PROD_HOST = "admin.psodin.ru"
+
+
+def public_host():
+    return PROD_HOST if os.getenv("PSADMIN_EXTERNAL_MCP_ENVIRONMENT") == "production" else HOST
 PATH = "/mcp/business"
 MAX_BODY = 32768
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -34,9 +39,13 @@ def _response(status, body=b"", headers=None):
 
 
 def _enabled():
-    return (os.getenv("PSADMIN_EXTERNAL_MCP_ENABLED") == "1"
-            and os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1"
-            and settings.DATABASES["default"].get("HOST") == "test-db")
+    if os.getenv("PSADMIN_EXTERNAL_MCP_ENABLED") != "1":
+        return False
+    db = settings.DATABASES["default"].get("HOST")
+    environment = os.getenv("PSADMIN_EXTERNAL_MCP_ENVIRONMENT", "test")
+    if environment == "production":
+        return db == "db"
+    return environment == "test" and db == "test-db" and os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1"
 
 
 def _grant(auth):
@@ -62,6 +71,9 @@ def _grant(auth):
         if any(name in allowed and not t["mcp_direct_read"] for name, t in actions.items()):
             allowed |= {"action_status"}
         return digest, managed.owner_id, allowed
+    # Environment-supplied pilot bearers must never grant PROD access.
+    if os.getenv("PSADMIN_EXTERNAL_MCP_ENVIRONMENT") == "production":
+        return None
     # Compatibility for existing operator-issued TEST pilot grants.
     try:
         raw = os.environ.get("PSADMIN_EXTERNAL_MCP_GRANTS", "")
@@ -111,7 +123,8 @@ class ExternalMCPMiddleware:
     def __call__(self, request):
         if request.path != PATH:
             return self.get_response(request)
-        if not _enabled() or request.get_host() != HOST or not request.is_secure():
+        host = public_host()
+        if not _enabled() or request.get_host() != host or not request.is_secure():
             return _response(404)
         if request.META.get("QUERY_STRING") or request.headers.get("Origin"):
             return _response(403)
@@ -150,9 +163,9 @@ class ExternalMCPMiddleware:
             headers = {k: request.headers[k] for k in
                        ("Accept", "Content-Type", "MCP-Protocol-Version", "Mcp-Session-Id")
                        if k in request.headers}
-            headers["Host"] = HOST
+            headers["Host"] = host
             started = time.monotonic()
-            status, data, reply = async_to_sync(dispatch_mcp)(bridge, HOST, request.method, body, headers)
+            status, data, reply = async_to_sync(dispatch_mcp)(bridge, host, request.method, body, headers)
             from core.mcp_journal import record_call
             if len(data) > MAX_RESPONSE:
                 record_call(digest, body, 502, b'', round((time.monotonic() - started) * 1000))

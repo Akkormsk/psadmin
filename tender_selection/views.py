@@ -1370,6 +1370,26 @@ def eis_diag(request):
 
 
 @superuser_required
+def collector_control(request):
+    from .collector_control import status, request_state
+    from .eis_intake_rules import direct_mode
+    if not direct_mode():
+        return JsonResponse({"detail": "Управление недоступно"}, status=409)
+    if request.method == "GET":
+        result = status()
+    elif request.method == "POST":
+        try:
+            result = request_state(request.POST.get("desired"))
+        except (ValueError, OSError):
+            return JsonResponse({"detail": "Не удалось изменить состояние сборщика"}, status=409)
+    else:
+        return JsonResponse({"detail": "GET or POST required"}, status=405)
+    response = JsonResponse(result)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@superuser_required
 def filter_settings(request):
     from .eis_intake_rules import direct_mode
     if direct_mode():

@@ -8,6 +8,9 @@ services:
       dockerfile: deploy/vds/Dockerfile
     env_file: .env
     environment:
+      PSADMIN_EXTERNAL_MCP_ENABLED: "1"
+      PSADMIN_EXTERNAL_MCP_ENVIRONMENT: production
+      PSADMIN_LOCAL_HERMES_RETIRED: "1"
       TENDER_AUTOPULL_WEB_ENABLED: "0"
       PSADMIN_COLLECTOR_CONTROL_DIR: /collector-control
       PSADMIN_SHARED_INTAKE_QUOTA_DIR: /var/lib/psadmin-discovery

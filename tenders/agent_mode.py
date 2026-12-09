@@ -18,7 +18,8 @@ def openclaw_available():
 
 
 def switching_enabled():
-    return os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1" or os.getenv("PSADMIN_HERMES_ENVIRONMENT") == "test"
+    from mysite.external_mcp import _enabled
+    return _enabled() or os.getenv("PSADMIN_MANUAL_SYNC_UI") == "1" or os.getenv("PSADMIN_HERMES_ENVIRONMENT") == "test"
 
 
 def configured_mode(user=None):

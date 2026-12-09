@@ -22,6 +22,7 @@ register_tool(AssistantTool(
     source="tender_selection.services.pull_tenders_now",
     model_effect="Сбор может поставить новые закупки в штатную очередь предметной обработки; выполняется только после подтверждения владельцем.",
 ))
+register_capability_exclusion("tender_selection.views.collector_control", "Host infrastructure lifecycle is an explicit administrator operation, not an agent business tool.")
 register_capability_exclusion("tender_selection.services.upload_tender_document_preview", "Binary browser upload is handled through saved documents and assistant attachments.")
 register_capability_exclusion("tender_selection.services.run_profile_triage", "Legacy bulk profile triage is an explicit administrator workflow; under Calculation V2 its old background launcher is a no-op and intake owns the stage.")
 
