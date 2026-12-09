@@ -1,16 +1,27 @@
-<fieldset>
-  <legend>Инструменты чтения</legend>
-  <label class="mcp-select-all"><input type="checkbox" data-mcp-select-all{% if select_id %} id="{{ select_id }}"{% endif %}> Выбрать всё</label>
-  <div class="mcp-options">
-    {% for value, label in read_options %}<label><input type="checkbox" name="tools" value="{{ value }}"{% if selected_tools and value in selected_tools %} checked{% endif %}>{{ label }}</label>{% endfor %}
-  </div>
+<fieldset class="mcp-permission-fieldset">
+  <legend>Разрешения приложений</legend>
+  <p class="provider-muted mcp-permission-intro">Выберите, в каких приложениях агент может читать данные и выполнять действия.</p>
+  <table class="mcp-permission-table" data-mcp-permissions>
+    <colgroup><col class="mcp-permission-app"><col><col></colgroup>
+    <thead><tr>
+      <th scope="col">Приложение</th>
+      <th scope="col">Чтение<label class="mcp-permission-master"><input type="checkbox" data-mcp-master="read"{% if select_id %} id="{{ select_id }}"{% endif %} aria-label="Всё чтение">Все</label></th>
+      <th scope="col">Запись<label class="mcp-permission-master"><input type="checkbox" data-mcp-master="write" aria-label="Вся доступная запись">Все</label></th>
+    </tr></thead>
+    <tbody>
+    {% for row in permission_rows %}
+    <tr data-mcp-section="{{ row.id }}">
+      <th scope="row"><strong>{{ row.label }}</strong><small>{{ row.description }}</small></th>
+      {% for cell in row.cells %}
+      <td data-mcp-cell="{{ cell.kind }}">
+        <input type="checkbox" data-mcp-group aria-label="{{ row.label }}: {% if cell.kind == 'read' %}чтение{% else %}запись{% endif %}"{% if cell.checked %} checked{% endif %}{% if cell.partial %} aria-checked="mixed"{% endif %}{% if not cell.tools %} disabled title="Пока недоступно в пилоте"{% endif %}>
+        <span hidden>{% for tool in cell.tools %}<input type="checkbox" name="tools" value="{{ tool.name }}"{% if tool.checked %} checked{% endif %} tabindex="-1" aria-hidden="true">{% endfor %}</span>
+      </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="mcp-permission-note"><span aria-hidden="true">♧</span><span>Расчёты без сохранения относятся к чтению. Запись требует подтверждения в PSADMIN. Пока доступна тестовая запись в кассу. Общие разрешения выбираются отдельно; частичные права сохраняются, пока вы не измените галочку.</span></p>
+  <noscript><p role="alert">Для изменения групп разрешений включите JavaScript. Сохранение без изменения галочек оставит прежние разрешения.</p></noscript>
 </fieldset>
-{% if action_options %}
-<fieldset>
-  <legend>ACTION · тестовый доступ</legend>
-  <p class="provider-muted">Расчёт без записи. Создание операции — только после подтверждения владельцем в беседе PSADMIN.</p>
-  <div class="mcp-options">
-    {% for value, label in action_options %}<label><input type="checkbox" name="tools" value="{{ value }}"{% if selected_tools and value in selected_tools %} checked{% endif %}>{{ label }}</label>{% endfor %}
-  </div>
-</fieldset>
-{% endif %}
