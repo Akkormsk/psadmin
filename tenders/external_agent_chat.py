@@ -18,7 +18,7 @@ def public_addresses(host):
     addresses = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)))
     if not addresses or not all(public_ip(address) for address in addresses):
         raise ValueError("non-public agent address")
-    return addresses
+    return sorted(addresses, key=lambda address: ':' in address)
 
 
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -131,7 +131,7 @@ def respond_native(conversation, user, text, context=None, attachments=None):
         state["external_turn"] = "unknown"
         conversation.save(update_fields=["context"])
         _debug(conversation, "external.error", output={"duration_ms": round((time.monotonic() - started) * 1000)},
-               error=str(exc) if isinstance(exc, ChatEngineError) else "внешнего агента response not confirmed")
+               error=str(exc) if isinstance(exc, ChatEngineError) else "Ответ внешнего агента не подтверждён")
         raise
     state["external_turn"] = "done"
     conversation.save(update_fields=["context"])

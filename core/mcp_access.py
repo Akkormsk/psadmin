@@ -6,6 +6,7 @@ from datetime import timedelta
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
 
 from .models import ExternalMCPGrant
 from tenders.business_registry import available_resources, tool_name
@@ -19,6 +20,7 @@ def read_options(user):
 
 
 @transaction.atomic
+@sensitive_variables("api_token", "token")
 def issue_grant(user, name, tools, days, *, api_url="", api_token="", api_model="", api_kind="chat_completions"):
     if not user.is_active or not user.is_superuser:
         raise PermissionDenied

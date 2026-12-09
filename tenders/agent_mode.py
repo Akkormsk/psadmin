@@ -93,7 +93,7 @@ def ensure_engine_allowed(engine_key, user=None):
     mode = configured_mode(user)
     from core.external_agent_access import engine_id, configuration
     if engine_id(engine) is not None:
-        if mode == engine and configuration(user):
+        if mode == engine and configuration(user, engine):
             return engine
         raise ChatEngineError("Эта интеграция недоступна или выбран другой агент.")
     if engine not in {"hermes", "legacy", "openclaw"} or (engine == "openclaw" and mode != engine) or mode not in {engine, "auto"}:
