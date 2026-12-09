@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("calculator", "0015_permanent_estimate_lines")]
+    dependencies = [("calculator", "0014_alter_estimategroup_calculator_type_and_more")]
 
     operations = [
         migrations.AddField(
