@@ -236,3 +236,63 @@ class ExternalMCPTests(TestCase):
             self.assertEqual(CashTransaction.objects.count(), 1)
             denied(PILOT_CASH_CREATE, {**args, REF_FIELD: ref3})
         self.assertFalse(grant.calls.filter(arguments__contains=ref).exists())
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_all_actions_catalogue_and_exact_permission_for_workboard_confirmation(self, enabled):
+        from core.mcp_access import issue_grant, update_permissions, read_options, action_options, external_action_catalogue
+        from core.models import ExternalMCPGrant
+        from tenders.models import WorkBoard
+        from tenders.external_action_pilot import new_turn_ref, turn_digest, REF_FIELD
+        from tenders.agent_mode import create_with_mode
+        from django.urls import reverse
+        from django.utils import timezone
+        from jsonschema import Draft202012Validator
+        all_tools = list(dict(read_options(self.actor) + action_options(self.actor)))
+        token = issue_grant(self.actor, "All", all_tools, None,
+                            api_url="https://agent.example.com/v1", api_token="fixture")
+        grant = ExternalMCPGrant.objects.get(owner=self.actor)
+        result = self.request("tools/list", {}, token)
+        self.assertEqual(result.status_code, 200, result.content)
+        catalogue = json.loads(result.content)["result"]["tools"]
+        self.assertEqual({entry["name"] for entry in catalogue}, set(all_tools) | {"describe_read", "action_status"})
+        actions = external_action_catalogue(self.actor)
+        for entry in catalogue:
+            schema = entry["inputSchema"]
+            Draft202012Validator.check_schema(schema)
+            if entry["name"] in actions:
+                self.assertEqual(REF_FIELD in schema.get("required", []), not actions[entry["name"]]["mcp_direct_read"])
+        board_action = "action_workboard_create"
+        self.client.force_login(self.actor)
+        with patch.dict("os.environ", {"PSADMIN_MANUAL_SYNC_UI": "1", "PSADMIN_LOCAL_HERMES_RETIRED": "1"}):
+            chat = create_with_mode(self.actor, "", {}, f"external:{grant.pk}")
+            def start():
+                ref = new_turn_ref()
+                chat.context.update(external_turn="running", external_turn_ref_digest=turn_digest(ref),
+                                    external_turn_started_at=timezone.now().isoformat())
+                chat.save(update_fields=["context"])
+                return ref
+            def stop():
+                chat.context["external_turn"] = "done"
+                chat.save(update_fields=["context"])
+            def propose(name, ref):
+                response = self.request("tools/call", {"name": board_action,
+                    "arguments": {"name": name, REF_FIELD: ref}}, token)
+                payload = json.loads(response.content)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(payload["result"].get("isError"), payload)
+                self.assertEqual(payload["result"]["structuredContent"]["status"], "waiting_confirmation")
+                return reverse("assistant_conversation_action_confirm",
+                    args=[chat.pk, payload["result"]["structuredContent"]["request_id"]])
+            url = propose("Synthetic board", start())
+            stop()
+            self.assertFalse(WorkBoard.objects.filter(name="Synthetic board").exists())
+            update_permissions(self.actor, grant.pk, ["action_cash_transaction_create", "read_cash_transactions"])
+            self.assertEqual(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).status_code, 409)
+            self.assertFalse(WorkBoard.objects.filter(name="Synthetic board").exists())
+            update_permissions(self.actor, grant.pk, [board_action, "read_cash_transactions"])
+            url = propose("Synthetic board confirmed", start())
+            stop()
+            self.assertEqual(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).status_code, 200)
+            self.assertEqual(WorkBoard.objects.filter(name="Synthetic board confirmed").count(), 1)
+            self.assertTrue(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).json()["replayed"])
+            self.assertEqual(WorkBoard.objects.filter(name="Synthetic board confirmed").count(), 1)
