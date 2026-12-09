@@ -68,7 +68,7 @@ def _integrations(request):
         "read_options": options, "mcp_enabled": _enabled(),
         "mcp_url": "https://" + HOST + PATH, "new_token": token, "integration_error": error,
     })
-    response["Referrer-Policy"] = "no-referrer"
+    response["Referrer-Policy"] = "same-origin"
     return response
 
 
