@@ -27,13 +27,16 @@ def record_call(digest, body, status, data, duration_ms):
             result = json.loads(data)
         except (ValueError, UnicodeError):
             result = {"transport_status": status, "response_bytes": len(data)}
+        arguments = params.get("arguments", {})
+        if isinstance(arguments, dict) and "psadmin_turn_ref" in arguments:
+            arguments = {**arguments, "psadmin_turn_ref": "[redacted]"}
         with transaction.atomic():
             grant = ExternalMCPGrant.objects.select_for_update().filter(digest=digest).first()
             if grant is None:
                 return  # Old environment-only grants have no managed journal.
             ExternalMCPCall.objects.create(
                 grant=grant, tool=params["name"][:120],
-                arguments=_bounded(params.get("arguments", {})), result=_bounded(result),
+                arguments=_bounded(arguments), result=_bounded(result),
                 status=status, duration_ms=max(0, duration_ms),
             )
             grant.calls.filter(created_at__lt=timezone.now() - timedelta(days=1)).delete()
