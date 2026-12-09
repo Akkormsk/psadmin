@@ -76,6 +76,45 @@ class SheetCalculatorTests(TestCase):
             [first.pk, second.pk],
         )
 
+    def test_sheet_setup_fee_is_fixed_and_small_runs_are_monotonic(self):
+        settings = CalculatorSettings(sheet_setup_fee=Decimal("500"))
+        previous = Decimal("0")
+        for n in (1, 2, 3, 5, 10, 100):
+            lines = [
+                {"category": "paper", "quantity": Decimal(n), "unit_price": Decimal("12")},
+                {"category": "xerox", "quantity": Decimal(n), "unit_price": Decimal("17.168")},
+            ]
+            result = calculate_sheet_estimate(lines, n, Decimal("1"), settings)
+            expected = Decimal(n) * Decimal("29.168") * 2 + Decimal("825") + Decimal("500")
+            self.assertEqual(result["standard"], expected)
+            self.assertEqual(result["setup_fee"], Decimal("500"))
+            self.assertEqual(result["small_run_coefficient"], Decimal("1"))
+            self.assertEqual(result["cost_price"], Decimal(n) * Decimal("29.168") + Decimal("550"))
+            self.assertEqual(result["regular"], expected * Decimal("0.9"))
+            self.assertEqual(result["unit_standard"], expected / n)
+            self.assertGreater(result["standard"], previous)
+            previous = result["standard"]
+        no_paper = calculate_sheet_estimate([], 1, Decimal("1"), settings)
+        self.assertEqual(no_paper["setup_fee"], Decimal("0"))
+        self.assertEqual(no_paper["standard"], Decimal("825"))
+
+    def test_sheet_setup_fee_is_configurable_and_saved_in_snapshot(self):
+        settings, _ = CalculatorSettings.objects.update_or_create(pk=1, defaults={"sheet_setup_fee": Decimal("650")})
+        result = save_estimate(self.user, {
+            "name": "Запуск", "product_quantity": 2, "work_hours": "0",
+            "lines": [{"category": "paper", "item_id": self.item.pk, "quantity": 2}],
+        })
+        estimate = Estimate.objects.get(pk=result["estimate_id"])
+        self.assertEqual(Decimal(result["summary"]["standard"]), Decimal("690"))
+        self.assertEqual(Decimal(estimate.settings_snapshot["sheet_setup_fee"]), Decimal("650"))
+        self.assertEqual(Decimal(estimate.summary_snapshot["setup_fee"]), Decimal("650"))
+        admin = get_user_model().objects.create_superuser(username="setup-admin", password="password")
+        self.client.force_login(admin)
+        page = self.client.get(reverse("calculator_home"))
+        self.assertContains(page, "Настройки калькулятора")
+        self.assertContains(page, "Запуск заказа (включён в цену)")
+        self.assertContains(self.client.get(reverse("admin:calculator_calculatorsettings_change", args=[settings.pk])), "sheet_setup_fee")
+
     def test_wide_calculator_uses_its_formula(self):
         settings = CalculatorSettings.objects.create(hourly_rate=Decimal("550"))
         lines = [

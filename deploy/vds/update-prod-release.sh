@@ -100,7 +100,7 @@ flock -w 180 9
 exec 7>/tmp/price-stats.lock
 flock -w 180 7
 # A normal follow-up must not silently perform another initial database conversion.
-offline python manage.py shell --no-imports -c 'from django.db import connection; from django.db.migrations.executor import MigrationExecutor; e=MigrationExecutor(connection); p={(m.app_label,m.name) for m,back in e.migration_plan(e.loader.graph.leaf_nodes()) if not back}; assert p <= {("orders","0005_personal_default_board"),("tenders","0069_tender_execution_tasks")},p; print("Compatible migration plan")'
+offline python manage.py shell --no-imports -c 'from django.db import connection; from django.db.migrations.executor import MigrationExecutor; e=MigrationExecutor(connection); p={(m.app_label,m.name) for m,back in e.migration_plan(e.loader.graph.leaf_nodes()) if not back}; assert p <= {("orders","0005_personal_default_board"),("tenders","0069_tender_execution_tasks"),("calculator","0016_calculatorsettings_sheet_setup_fee")},p; print("Compatible migration plan")'
 running="$(docker ps --filter label=com.docker.compose.project=psadmin --format '{{.Names}}')"
 if printf '%s\n' "$running" | grep -vE '^(psadmin-web-1|psadmin-db-1|psadmin-caddy-1|psadmin-source-collector-1)$' | grep -q .; then
   echo 'Unexpected running PROD service; no changes applied'; exit 2
