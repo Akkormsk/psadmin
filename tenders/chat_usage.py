@@ -12,14 +12,14 @@ def _number(value):
 
 def dialogue_usage(messages):
     """Sum only known, response-scoped estimates. Missing data stays unknown."""
-    timeweb = [m.get("data", {}).get("timeweb_usage") for m in messages]
-    timeweb = [r for r in timeweb if isinstance(r, dict)]
-    if timeweb:
+    external = [m.get("data", {}).get("external_usage") or m.get("data", {}).get("timeweb_usage") for m in messages]
+    external = [r for r in external if isinstance(r, dict)]
+    if external:
         totals = {}
         for field in (*USAGE_FIELDS, "duration_ms"):
-            values = [_number(r.get(field)) for r in timeweb]
+            values = [_number(r.get(field)) for r in external]
             totals[field] = sum(values) if all(v is not None for v in values) else None
-        return dict(totals, engine="timeweb", turns=len(timeweb), actual_rub=None, billing_status="unreconciled")
+        return dict(totals, engine="external", turns=len(external), actual_rub=None, billing_status="unreconciled")
     rows = [m.get("data", {}).get("hermes_usage") for m in messages]
     rows = [r for r in rows if isinstance(r, dict)]
     if not rows:

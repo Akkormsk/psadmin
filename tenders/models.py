@@ -970,7 +970,7 @@ class TenderComputePreparation(models.Model):
 
 class ChatEngineControl(models.Model):
     """TEST-only operator mode and cross-worker chat-write guard; not business data."""
-    mode = models.CharField(max_length=8, blank=True, default="")
+    mode = models.CharField(max_length=100, blank=True, default="")
     busy_token = models.CharField(max_length=32, blank=True, default="")
 
 

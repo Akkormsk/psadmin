@@ -1,4 +1,5 @@
 from datetime import timedelta
+import hashlib
 
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
@@ -23,7 +24,7 @@ def index(request):
     return render(request, "core/index.html")
 
 
-@sensitive_post_parameters("timeweb_token")
+@sensitive_post_parameters("api_token")
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
@@ -45,22 +46,33 @@ def data(request):
 
 def _integrations(request):
     from mysite.external_mcp import _enabled, HOST, PATH
-    from .timeweb_access import save_connection, remove_connection, connection
-    token = error = None
+    from .external_agent_access import save_connection, remove_connection, adopt_connection, engine_key
+    from .models import ExternalAgentConnection
+    from tenders.models import OwnerFeedbackEvent
+    from tenders.chat_usage import dialogue_usage
+    token = error = new_grant_id = None
     if request.method == "POST":
         action = request.POST.get("action")
         try:
+            if action in {"issue", "api_save", "api_remove", "api_adopt"} and not request.is_secure():
+                raise PermissionDenied
             if action == "issue":
                 duration = request.POST.get("days", "0")
                 token = issue_grant(request.user, request.POST.get("name", ""),
-                    request.POST.getlist("tools"), None if duration == "unlimited" else int(duration))
-            elif action == "timeweb_save":
-                if not request.is_secure():
-                    raise PermissionDenied
-                save_connection(request.user, request.POST.get("timeweb_url", ""), request.POST.get("timeweb_token", ""))
+                    request.POST.getlist("tools"), None if duration == "unlimited" else int(duration),
+                    api_url=request.POST.get("api_url", ""), api_token=request.POST.get("api_token", ""),
+                    api_model=request.POST.get("api_model", ""), api_kind=request.POST.get("api_kind", "chat_completions"))
+                new_grant_id = ExternalMCPGrant.objects.get(digest=hashlib.sha256(token.encode("ascii")).hexdigest()).pk
+            elif action == "api_save":
+                save_connection(request.user, int(request.POST.get("grant_id", "0")),
+                    request.POST.get("api_url", ""), request.POST.get("api_token", ""),
+                    request.POST.get("api_model", ""), request.POST.get("api_kind", "chat_completions"))
                 return redirect("/data/?tab=integrations")
-            elif action == "timeweb_remove":
-                remove_connection(request.user)
+            elif action == "api_remove":
+                remove_connection(request.user, int(request.POST.get("grant_id", "0")))
+                return redirect("/data/?tab=integrations")
+            elif action == "api_adopt":
+                adopt_connection(request.user, int(request.POST.get("grant_id", "0")), int(request.POST.get("connection_id", "0")))
                 return redirect("/data/?tab=integrations")
             elif action == "revoke":
                 revoke_grant(request.user, int(request.POST.get("grant_id", "0")))
@@ -72,17 +84,23 @@ def _integrations(request):
     options = read_options(request.user)
     labels = dict(options)
     now = timezone.now()
-    grants = list(ExternalMCPGrant.objects.filter(owner=request.user).order_by("-created_at"))
+    grants = list(ExternalMCPGrant.objects.filter(owner=request.user).select_related("agent_connection").order_by("-created_at"))
+    pending = list(ExternalAgentConnection.objects.filter(owner=request.user, grant__isnull=True).order_by("pk"))
     for grant in grants:
         grant.active = grant.revoked_at is None and (grant.expires_at is None or grant.expires_at > now)
         grant.tool_labels = ", ".join(labels.get(t, t) for t in grant.tools)
         grant.recent_calls = list(grant.calls.filter(created_at__gte=now - timedelta(days=1)).order_by("-pk")[:10])
-    timeweb = connection(request.user)
+        config = getattr(grant, "agent_connection", None)
+        grant.api = config if config is not None and config.owner_id == request.user.pk else None
+        receipts = OwnerFeedbackEvent.objects.filter(
+            interaction__engine_key=engine_key(grant.pk), interaction__context__owner_id=request.user.pk,
+            scope="assistant_conversation", payload__data__external_usage__isnull=False,
+        ).order_by("-pk").values_list("payload", flat=True)[:100]
+        grant.usage = dialogue_usage(list(receipts))
     response = render(request, "core/data.html", {
         "tab": "integrations", "navigation_title": "Данные", "grants": grants,
-        "read_options": options, "mcp_enabled": _enabled(),
-        "timeweb_url": timeweb.base_url if timeweb else "", "timeweb_connected": timeweb is not None,
-        "mcp_url": "https://" + HOST + PATH, "new_token": token, "integration_error": error,
+        "read_options": options, "mcp_enabled": _enabled(), "pending_connections": pending,
+        "mcp_url": "https://" + HOST + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error,
     })
     response["Referrer-Policy"] = "same-origin"
     return response
