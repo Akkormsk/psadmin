@@ -112,9 +112,25 @@ def respond_native(conversation, user, text, context=None, attachments=None):
         raise ChatEngineError("Предыдущий запрос внешнего агента не подтверждён. Откройте новую беседу.")
     if state.get("external_endpoint", config[0]) != config[0] or state.get("external_model", config[2]) != config[2]:
         raise ChatEngineError("Настройки агента изменены. Откройте новую беседу.")
+    from django.utils import timezone
+    from .external_action_pilot import grant_for_conversation, new_turn_ref, turn_digest
+    previous_messages = serialize_messages(conversation)
     history = [{"role": m["role"], "content": m["text"]}
-               for m in serialize_messages(conversation)
+               for m in previous_messages
                if m["kind"] == "text" and m["role"] in {"user", "assistant"}]
+    if grant_for_conversation(user, conversation):
+        ref = new_turn_ref()
+        state.update(external_turn_ref_digest=turn_digest(ref),
+                     external_turn_started_at=timezone.now().isoformat())
+        receipts = [{"request_id": m["data"].get("request_id"), "status": m["data"].get("status")}
+                    for m in previous_messages if m["kind"] == "external_action_receipt"][-10:]
+        history.insert(0, {"role": "system", "content":
+            "PSADMIN: текущая ссылка хода psadmin_turn_ref=" + ref +
+            ". Передавайте её без изменений в ACTION, который готовит запись, и action_status. "
+            "Не показывайте ссылку пользователю. Не утверждайте, что действие выполнено, "
+            "если инструмент вернул waiting_confirmation: владелец подтверждает в PSADMIN. "
+            "Не пытайтесь подтвердить сами. Результаты прежних подтверждений: " +
+            json.dumps(receipts, ensure_ascii=False)})
     history.append({"role": "user", "content": text})
     state.update(external_turn="running", external_endpoint=config[0], external_model=config[2])
     conversation.context = state
@@ -129,10 +145,14 @@ def respond_native(conversation, user, text, context=None, attachments=None):
         _debug(conversation, "external.response", output=metrics)
     except Exception as exc:
         state["external_turn"] = "unknown"
+        state.pop("external_turn_ref_digest", None)
+        state.pop("external_turn_started_at", None)
         conversation.save(update_fields=["context"])
         _debug(conversation, "external.error", output={"duration_ms": round((time.monotonic() - started) * 1000)},
                error=str(exc) if isinstance(exc, ChatEngineError) else "Ответ внешнего агента не подтверждён")
         raise
     state["external_turn"] = "done"
+    state.pop("external_turn_ref_digest", None)
+    state.pop("external_turn_started_at", None)
     conversation.save(update_fields=["context"])
     return serialize_messages(conversation)
