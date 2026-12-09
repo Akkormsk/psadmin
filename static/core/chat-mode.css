@@ -22,3 +22,7 @@
 .assistant-history__toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .assistant-history__toggle::after { content:""; display:block; float:none; width:7px; height:7px; flex:none; margin:0 3px 3px 0; border-right:1.7px solid currentColor; border-bottom:1.7px solid currentColor; transform:rotate(45deg); transition:transform .15s; }
 .assistant-history__toggle[aria-expanded="true"]::after { transform:rotate(225deg); margin-top:4px; }
+
+.assistant-topic-row [hidden] { display:none !important; }
+.assistant-title-input { min-width:0; width:100%; max-width:320px; font:inherit; font-size:16px; font-weight:650; color:var(--ink); background:var(--surface); border:1px solid var(--field-border); border-radius:6px; padding:3px 6px; }
+.assistant-title-input:focus { outline:1px solid var(--positive-ink); }
