@@ -11,3 +11,5 @@ register_capability_exclusion("core.mcp_access.revoke_grant", "Security credenti
 register_capability_exclusion("core.external_agent_access.save_connection", "External agent credentials require the authenticated administrator browser.")
 register_capability_exclusion("core.external_agent_access.remove_connection", "External agent credential removal requires the authenticated administrator browser.")
 register_capability_exclusion("core.external_agent_access.adopt_connection", "Explicit owner assignment of a historical credential cannot be delegated.")
+
+register_capability_exclusion("core.mcp_access.update_permissions", "MCP credential permission changes require explicit authenticated administrator browser action.")

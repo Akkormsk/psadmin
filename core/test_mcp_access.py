@@ -85,3 +85,49 @@ class ManagedMCPGrantTests(TestCase):
             "csrfmiddlewaretoken": csrf}, secure=True, HTTP_REFERER=referer)
         self.assertEqual(revoked.status_code, 302)
         self.assertIsNone(_grant("Bearer " + token))
+
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_edit_all_permissions_preserves_identity_and_collapsed_card(self, enabled):
+        from core.mcp_access import read_options
+        from core.models import ExternalAgentConnection, ExternalMCPCall
+        self.client.force_login(self.owner)
+        response = self.client.post(self.url, {"action": "issue", "name": "Existing",
+            "days": "unlimited", "tools": ["read_cash_transactions"],
+            "api_url": "https://agent.example.com/v1", "api_token": "fixture-token"}, secure=True)
+        token = response.context["new_token"]
+        grant = ExternalMCPGrant.objects.get()
+        initial = (grant.pk, grant.digest, grant.expires_at, grant.created_at, grant.name)
+        connection = ExternalAgentConnection.objects.get(grant=grant)
+        call = ExternalMCPCall.objects.create(grant=grant, tool="read_cash_transactions", arguments="{}", result="{}", status=200, duration_ms=5)
+        self.assertContains(response, f'id="integration-{grant.pk}" open')
+        self.assertContains(response, token)
+        page = self.client.get(self.url, secure=True)
+        self.assertContains(page, f'id="integration-{grant.pk}"')
+        self.assertNotContains(page, f'id="integration-{grant.pk}" open')
+        self.assertContains(page, 'value="read_cash_transactions" checked')
+        self.assertContains(page, "Сохранить разрешения")
+        self.assertNotContains(page, token)
+        all_tools = [name for name, _ in read_options(self.owner)]
+        payload = {"action": "permissions", "grant_id": grant.pk, "tools": all_tools}
+        updated = self.client.post(self.url, payload, secure=True)
+        self.assertRedirects(updated, f"/data/?tab=integrations&integration={grant.pk}#integration-{grant.pk}", fetch_redirect_response=False)
+        grant.refresh_from_db()
+        self.assertEqual(initial, (grant.pk, grant.digest, grant.expires_at, grant.created_at, grant.name))
+        self.assertEqual(_grant("Bearer " + token)[2], set(all_tools) | {"describe_read"})
+        self.assertEqual(ExternalMCPGrant.objects.count(), 1)
+        self.assertTrue(ExternalAgentConnection.objects.filter(pk=connection.pk, grant=grant).exists())
+        self.assertTrue(ExternalMCPCall.objects.filter(pk=call.pk, grant=grant).exists())
+        for invalid in ([], ["action_cash_transaction_create"], ["*"]):
+            response = self.client.post(self.url, {**payload, "tools": invalid}, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, f'id="integration-{grant.pk}" open')
+            grant.refresh_from_db()
+            self.assertEqual(set(grant.tools), set(all_tools))
+        other = get_user_model().objects.create_superuser("mcp-other", password="test")
+        self.client.force_login(other)
+        self.assertEqual(self.client.post(self.url, payload, secure=True).status_code, 403)
+        self.client.force_login(self.owner)
+        self.client.post(self.url, {"action": "revoke", "grant_id": grant.pk}, secure=True)
+        self.assertEqual(self.client.post(self.url, payload, secure=True).status_code, 403)
+        self.assertIsNone(_grant("Bearer " + token))

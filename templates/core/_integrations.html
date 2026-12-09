@@ -3,13 +3,13 @@
   {% if not mcp_enabled %}<p role="alert">Внешний MCP выключен на этом сервере.</p>{% endif %}
   {% if integration_error %}<p role="alert">{{ integration_error }}</p>{% endif %}
   {% if mcp_enabled %}
-  <details class="mcp-card" {% if integration_error %}open{% endif %}>
+  <details class="mcp-card" {% if integration_error and not editing_permissions %}open{% endif %}>
     <summary>＋ Создать интеграцию</summary>
     <form method="post" class="mcp-form" autocomplete="off">{% csrf_token %}
       <input type="hidden" name="action" value="issue">
       <div class="mcp-form-row"><label>Название<input class="form-control" name="name" maxlength="120" required placeholder="Название агента"></label>
       <label>Срок действия<select class="form-control" name="days"><option value="1">1 день</option><option value="7" selected>7 дней</option><option value="30">30 дней</option><option value="unlimited">Бессрочно</option></select></label></div>
-      <fieldset><legend>Инструменты чтения</legend><label class="mcp-select-all"><input type="checkbox" id="mcp-select-all"> Выбрать всё</label><div class="mcp-options">{% for value, label in read_options %}<label><input type="checkbox" name="tools" value="{{ value }}">{{ label }}</label>{% endfor %}</div></fieldset>
+      {% include "core/_mcp_permission_fields.html" with selected_tools=None select_id="mcp-select-all" %}
       <details><summary>API агента (необязательно)</summary>
         <label>Формат API<select class="form-control" name="api_kind"><option value="chat_completions">OpenAI-compatible (Chat Completions)</option></select></label>
         <label>URL агента<input class="form-control" type="url" name="api_url" maxlength="2048" placeholder="https://agent.example.com/v1"></label>
@@ -19,13 +19,11 @@
       <div><button class="button-success" type="submit">Создать интеграцию</button></div>
     </form>
   </details>
-  <script>
-  (function(){const master=document.getElementById("mcp-select-all");const options=Array.from(master.form.querySelectorAll('input[name="tools"]'));function sync(){const count=options.filter(option=>option.checked).length;master.checked=options.length>0&&count===options.length;master.indeterminate=count>0&&count<options.length;master.disabled=options.length===0;}master.addEventListener("change",()=>{options.forEach(option=>{option.checked=master.checked;});sync();});options.forEach(option=>option.addEventListener("change",sync));sync();})();
-  </script>
   {% endif %}
   {% for grant in grants %}
-  <article class="mcp-card">
-    <div class="mcp-heading"><div><h3>{{ grant.name }}</h3><small>ID {{ grant.pk }} · {% if grant.expires_at %}До {{ grant.expires_at|date:"d.m.Y H:i" }}{% else %}Бессрочно{% endif %} · {% if grant.active %}Активна{% elif grant.revoked_at %}Отозвана{% else %}Истекла{% endif %}</small></div>
+  <details class="mcp-card" id="integration-{{ grant.pk }}"{% if grant.expanded %} open{% endif %}>
+    <summary><strong>{{ grant.name }}</strong> · <small>{% if grant.active %}Активна{% elif grant.revoked_at %}Отозвана{% else %}Истекла{% endif %} · {{ grant.tools|length }} инструм. · {% if grant.api %}API{% else %}Только MCP{% endif %}</small></summary>
+    <div class="mcp-heading"><small>ID {{ grant.pk }} · {% if grant.expires_at %}До {{ grant.expires_at|date:"d.m.Y H:i" }}{% else %}Бессрочно{% endif %}</small>
     {% if grant.active %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="revoke"><input type="hidden" name="grant_id" value="{{ grant.pk }}"><button type="submit" class="button-secondary">Отозвать доступ</button></form>{% endif %}</div>
     <h4>Доступ агента к PSADMIN</h4>
     <label>Адрес MCP<input class="form-control" readonly value="{{ mcp_url }}"></label>
@@ -34,7 +32,15 @@
       <div class="mcp-secret"><input class="form-control" id="mcp-secret" readonly autocomplete="off" value="Bearer {{ new_token }}"><button class="button-secondary" type="button" id="mcp-copy">Копировать</button></div>
       <script>document.getElementById("mcp-copy").addEventListener("click", async function(){const field=document.getElementById("mcp-secret");try{await navigator.clipboard.writeText(field.value);this.textContent="Скопировано";}catch(e){field.select();}});</script>
     {% else %}<div class="provider-muted">MCP-токен: ••••••••</div>{% endif %}
-    <details><summary>Разрешения ({{ grant.tools|length }})</summary><div class="provider-muted">{{ grant.tool_labels }}</div></details>
+    <details{% if grant.editing_permissions %} open{% endif %}><summary>Разрешения ({{ grant.tools|length }})</summary>
+      {% if grant.active and mcp_enabled %}
+      <form method="post" class="mcp-form">{% csrf_token %}
+        <input type="hidden" name="action" value="permissions"><input type="hidden" name="grant_id" value="{{ grant.pk }}">
+        {% include "core/_mcp_permission_fields.html" with selected_tools=grant.selected_tools select_id="" %}
+        <div><button type="submit" class="button-success">Сохранить разрешения</button></div>
+      </form>
+      {% else %}<div class="provider-muted">{{ grant.tool_labels }}</div>{% endif %}
+    </details>
     <h4>Доступ PSADMIN к агенту</h4>
     {% if grant.api %}<div class="provider-muted">API настроен · {{ grant.api.base_url }}{% if grant.active and mcp_enabled %} · Доступен в чате{% endif %}</div>{% else %}<div class="provider-muted">Только MCP</div>{% endif %}
     {% if grant.active and mcp_enabled %}
@@ -57,7 +63,23 @@
     <details><summary>Последние вызовы MCP</summary>
       {% for call in grant.recent_calls %}<details><summary>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ call.arguments }}</pre><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ call.result }}</pre></details>{% empty %}<p class="provider-muted">За последние сутки нет вызовов.</p>{% endfor %}
     </details>
-  </article>
+  </details>
   {% empty %}<p class="provider-muted">Интеграций пока нет.</p>{% endfor %}
   {% if pending_connections and not grants %}<p role="alert">Создайте интеграцию и привяжите ранее сохранённый API к её карточке.</p>{% endif %}
+  <script>
+  (function(){
+    document.querySelectorAll(".mcp-integrations [data-mcp-select-all]").forEach(master => {
+      const options = Array.from(master.closest("fieldset").querySelectorAll('input[name="tools"]'));
+      function sync(){
+        const count = options.filter(option => option.checked).length;
+        master.checked = options.length > 0 && count === options.length;
+        master.indeterminate = count > 0 && count < options.length;
+        master.disabled = options.length === 0;
+      }
+      master.addEventListener("change", () => { options.forEach(option => { option.checked = master.checked; }); sync(); });
+      options.forEach(option => option.addEventListener("change", sync));
+      sync();
+    });
+  })();
+  </script>
 </section>
