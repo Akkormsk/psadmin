@@ -84,6 +84,13 @@ class ExternalMCPTests(TestCase):
         all_tools = {name for name, _ in read_options(self.actor)}
         update_permissions(self.actor, grant.pk, list(all_tools))
         self.assertEqual(names(), all_tools | {"describe_read"})
+        self.assertIn("read_tender_selection_tenders", names())
+        tender = self.request("tools/call", {"name": "read_tender_selection_tenders",
+            "arguments": {"plan": {"fields": ["id"], "limit": 10}}}, token)
+        self.assertEqual(tender.status_code, 200)
+        payload = json.loads(tender.content)
+        self.assertNotIn("error", payload)
+        self.assertFalse(payload["result"].get("isError"), payload)
         alternative = next(name for name in sorted(all_tools) if name != "read_cash_transactions")
         update_permissions(self.actor, grant.pk, [alternative])
         self.assertEqual(names(), {alternative, "describe_read"})
