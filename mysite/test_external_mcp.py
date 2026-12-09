@@ -147,4 +147,4 @@ class ExternalMCPTests(TestCase):
         self.assertEqual(best["id"], rows[9].pk)
         grant = ExternalMCPGrant.objects.get(owner=self.actor)
         self.assertEqual(list(grant.calls.order_by("pk").values_list("tool", flat=True)),
-                         ["describe_read", tool, tool"])
+                         ["describe_read", tool, tool])
