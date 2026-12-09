@@ -34,3 +34,39 @@
 .assistant-topic-row [hidden] { display:none !important; }
 .assistant-title-input { min-width:0; width:100%; max-width:320px; font:inherit; font-size:16px; font-weight:650; color:var(--ink); background:var(--surface); border:1px solid var(--field-border); border-radius:6px; padding:3px 6px; }
 .assistant-title-input:focus { outline:1px solid var(--positive-ink); }
+
+/* The settings dialog occupies the same footprint as the assistant drawer. */
+.assistant-settings-button { display:grid; place-items:center; flex:none; width:32px; height:32px; border:0; border-radius:8px; color:var(--ink-3); background:transparent; cursor:pointer; }
+.assistant-settings-button:hover { background:var(--tint-neutral); color:var(--ink); }
+.assistant-settings-button:focus-visible { outline:2px solid var(--positive-ink); }
+.assistant-settings { position:fixed; inset:0 0 0 auto; margin:0; box-sizing:border-box; width:min(480px,calc(100vw - 32px)); max-width:none; height:100dvh; max-height:none; padding:0; border:0; color:var(--ink); background:var(--surface); }
+.assistant-settings[open] { display:flex; flex-direction:column; }
+.assistant-settings::backdrop { background:transparent; }
+.assistant-settings__header { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid var(--border); }
+.assistant-settings__header h2 { margin:0; font-size:17px; text-align:left; }
+.assistant-settings__body { display:grid; align-content:start; gap:20px; padding:20px 16px; overflow:auto; }
+.assistant-settings__body section { padding:0 0 20px; border-bottom:1px solid var(--border); }
+.assistant-settings__body .assistant-mode { max-width:none; }
+.assistant-settings__body .assistant-mode label { display:block; font-weight:700; margin-bottom:8px; }
+.assistant-settings__body .assistant-mode select { min-height:40px; }
+.assistant-settings__body .assistant-mode p { margin:8px 0 0; font-size:12px; color:var(--ink-3); }
+.assistant-debug-toggle { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:pointer; }
+.assistant-debug-toggle span { min-width:0; }
+.assistant-debug-toggle small { display:block; color:var(--ink-3); font-size:12px; margin-top:4px; }
+.assistant-debug-toggle input { flex:none; width:19px; height:19px; accent-color:var(--positive-ink); }
+.assistant-drawer:not(.assistant-debug-on) .assistant-debug-info { display:none !important; }
+.assistant-drawer .assistant-debug-info[hidden] { display:none !important; }
+@media(max-width:700px) { .assistant-settings { width:100vw; } }
+
+/* MCP journal: compact list, one native dialog, copyable stored data. */
+.mcp-journal-list { display:grid; gap:4px; margin-top:8px; }
+.mcp-journal-row { width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--ink); padding:8px 10px; cursor:pointer; font:inherit; font-size:12px; overflow-wrap:anywhere; }
+.mcp-journal-row:hover { background:var(--tint-neutral); }
+.mcp-journal-row span:last-child { flex:none; color:var(--ink-3); }
+.mcp-journal-dialog { box-sizing:border-box; width:min(880px,calc(100vw - 24px)); max-width:none; height:min(680px,calc(100dvh - 24px)); max-height:none; padding:16px; border:1px solid var(--border); border-radius:12px; color:var(--ink); background:var(--surface); }
+.mcp-journal-dialog[open] { display:flex; flex-direction:column; gap:12px; }
+.mcp-journal-dialog::backdrop { background:rgba(0,0,0,.38); }
+.mcp-journal-dialog header { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+.mcp-journal-dialog h3 { margin:0; font-size:16px; }
+.mcp-journal-dialog textarea { flex:1; min-height:0; min-width:0; resize:none; border:1px solid var(--border); border-radius:8px; padding:12px; color:var(--ink); background:var(--surface); font:12px/1.5 ui-monospace,monospace; }
+.mcp-journal-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
