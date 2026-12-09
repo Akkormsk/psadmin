@@ -7,7 +7,7 @@
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
     <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261209-fluid-selects">
-    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-edge-permissions">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-edge-actions">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
