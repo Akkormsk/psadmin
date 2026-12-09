@@ -5,3 +5,12 @@
     {% for value, label in read_options %}<label><input type="checkbox" name="tools" value="{{ value }}"{% if selected_tools and value in selected_tools %} checked{% endif %}>{{ label }}</label>{% endfor %}
   </div>
 </fieldset>
+{% if action_options %}
+<fieldset>
+  <legend>ACTION · тестовый доступ</legend>
+  <p class="provider-muted">Расчёт без записи. Создание операции — только после подтверждения владельцем в беседе PSADMIN.</p>
+  <div class="mcp-options">
+    {% for value, label in action_options %}<label><input type="checkbox" name="tools" value="{{ value }}"{% if selected_tools and value in selected_tools %} checked{% endif %}>{{ label }}</label>{% endfor %}
+  </div>
+</fieldset>
+{% endif %}
