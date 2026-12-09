@@ -302,6 +302,25 @@ jobs:
           python manage.py audit_business_capabilities --coverage --base-ref "$base_ref" --strict
           python manage.py audit_business_capabilities --coverage --strict
 
+      - name: Resolve integration test scope
+        id: test_scope
+        env:
+          PUSH_BASE_SHA: ${{ github.event.before || '' }}
+        run: python3 scripts/test_scope.py --base "$PUSH_BASE_SHA" --output "$GITHUB_OUTPUT"
+
+      - name: Run selected offline frontend and Python checks
+        if: steps.test_scope.outputs.mode == 'targeted'
+        shell: bash
+        env:
+          NODE_CHECKS: ${{ steps.test_scope.outputs.node_check }}
+          NODE_TESTS: ${{ steps.test_scope.outputs.node }}
+          PYTHON_TESTS: ${{ steps.test_scope.outputs.python }}
+        run: |
+          set -euo pipefail
+          for file in $NODE_CHECKS; do node --check "$file"; done
+          for file in $NODE_TESTS; do node --test "$file"; done
+          if [ -n "$PYTHON_TESTS" ]; then python -m unittest $PYTHON_TESTS; fi
+
       - name: Configure strict SSH
         shell: bash
         env:
@@ -341,6 +360,9 @@ jobs:
       - name: Activate test release and run twin
         shell: bash
         env:
+          TEST_SCOPE_MODE: ${{ steps.test_scope.outputs.mode }}
+          TEST_SCOPE_BASE: ${{ steps.test_scope.outputs.base }}
+          TEST_SCOPE_DJANGO: ${{ steps.test_scope.outputs.django }}
           RESTORE_BOARD_TENDER: ${{ inputs.restore_board_tender || '' }}
           DOCUMENT_PILOT_TENDER: ${{ inputs.document_pilot_tender || '' }}
           DOCUMENT_PILOT_CHECK_ONLY: ${{ inputs.document_pilot_check_only && '1' || '0' }}
@@ -360,9 +382,12 @@ jobs:
           if ! [[ "$DOCUMENT_PILOT_BUDGET_RUB" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
             echo "Invalid pilot budget" >&2; exit 2
           fi
+          [[ "$TEST_SCOPE_MODE" =~ ^(full|targeted)$ ]]
+          [[ -z "$TEST_SCOPE_BASE" || "$TEST_SCOPE_BASE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TEST_SCOPE_DJANGO" =~ ^[a-zA-Z0-9_.\ ]*$ ]]
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-            "$SSH_USER@$SSH_HOST" "bash -s -- '${{ steps.source.outputs.sha }}' '$REMOTE_ARCHIVE' '$DOCUMENT_PILOT_TENDER' '$DOCUMENT_PILOT_CHECK_ONLY' '$DOCUMENT_PILOT_FULL_REFRESH' '$DOCUMENT_PILOT_BUDGET_RUB' '$RESTORE_BOARD_TENDER' '$DOCUMENT_PILOT_ROUTE_BUDGET_RUB' '$DOCUMENT_PILOT_ITEMS_ONLY'" <<'REMOTE'
+            "$SSH_USER@$SSH_HOST" "bash -s -- '${{ steps.source.outputs.sha }}' '$REMOTE_ARCHIVE' '$DOCUMENT_PILOT_TENDER' '$DOCUMENT_PILOT_CHECK_ONLY' '$DOCUMENT_PILOT_FULL_REFRESH' '$DOCUMENT_PILOT_BUDGET_RUB' '$RESTORE_BOARD_TENDER' '$DOCUMENT_PILOT_ROUTE_BUDGET_RUB' '$DOCUMENT_PILOT_ITEMS_ONLY' '$TEST_SCOPE_MODE' '$TEST_SCOPE_BASE' '$TEST_SCOPE_DJANGO'" <<'REMOTE'
           set -euo pipefail
 
           deploy_sha="$1"
@@ -373,6 +398,9 @@ jobs:
           pilot_budget="${6:-14}"
           pilot_route_budget="${8:-}"
           pilot_items_only="${9:-0}"
+          scope_mode="${10:-full}"
+          scope_base="${11:-}"
+          scope_django="${12:-}"
           restore_board_tender="${7:-}"
           root=/home/deploy
           app="$root/psadmin-test"
@@ -444,57 +472,71 @@ jobs:
             test -z "$(docker ps -aq --filter label=com.docker.compose.project=psadmin-test --filter "label=com.docker.compose.service=$service")"
           done
           echo "No automatic workers in psadmin-test"
-          # Focused, offline regressions. Django creates a separate test database;
-          # these tests never call a paid AI provider.
-          docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
-            orders.test_orders \
-            orders.test_pricing \
-            tender_selection.test_calculation_summary \
-            tender_selection.test_discovery_cursor_migration \
-            tender_selection.test_background_collection_gate \
-            tender_selection.test_bounded_manual_collection \
-            tender_selection.test_shared_intake_budget \
-            tender_selection.test_secondary_working_scope \
-            tender_selection.test_product_workspace \
-            tenders.test_product_financials \
-            tenders.test_tender_economy \
-            tender_selection.test_card_navigation \
-            tender_selection.test_results \
-            tender_selection.test_protocols \
-            tenders.test_source_memory \
-            tenders.test_document_evidence \
-            tenders.test_document_acceptance.DocumentRepeatSmokeTests \
-            tenders.test_document_acceptance.AcceptedRoutingFlowTests \
-            tenders.test_document_acceptance.DocumentAcceptanceSmokeTests \
-            tenders.test_source_routes.SourceRouteTests \
-            tenders.test_product_editing.ProductEditingTests.test_saved_price_batch_does_not_depend_on_route_hash \
-            tenders.test_product_editing.ProductEditingTests.test_route_price_survives_rename_in_one_working_calculation \
-            tenders.test_product_editing.ProductEditingTests.test_first_manual_batch_price_on_unpriced_tender_via_endpoint \
-            tenders.test_product_editing.ProductEditingTests.test_manual_step_price_preserves_other_steps_and_latest_automatic_result \
-            tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_interrupted_manual_refresh_is_terminal_without_writes_or_paid_retry \
-            tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_recent_heartbeat_keeps_manual_refresh_running \
-            tenders.test_analysis_presentation.ActionableAnalysisMessagesTests \
-            tenders.test_specification_status \
-            tenders.test_input_dependencies \
-            tenders.test_tender_data_operations \
-            tenders.test_document_semantic_review.SemanticReviewTests \
-            tender_selection.test_national_regime.ItemRiskTests \
-            tenders.test_document_reading_input.InlineDocumentVisionTests.test_gateway_sends_identical_images_once_without_losing_original_reference_numbers \
-            tenders.test_document_components.DocumentComponentAcceptanceTests.test_review_actions_appear_for_verified_groups_after_partial_analysis \
-            tenders.test_document_components.StagedCanonicalAcceptanceTests \
-            tenders.test_document_components.IntakeProposalHistoryTests \
-            tenders.test_intake_worker \
-            tenders.test_workboards \
-            tenders.test_task_routes \
-            tenders.test_board_access \
-            tenders.test_chat_admin_gate \
-            tenders.test_chat_sharing \
-            tenders.test_chat_history \
-            tenders.test_workboard_capabilities \
-            core.test_navigation \
-            tender_selection.test_import_number \
-            tender_selection.test_workspace_navigation --noinput -v 1 </dev/null
-          docker compose -f compose.test.yml exec -T -e PSADMIN_AGENT_MODE=legacy -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
+          # Always verify Django. Retain broad checks for unknown or mismatched scope.
+          docker compose -f compose.test.yml exec -T test-web python manage.py check </dev/null
+          if [ "$scope_mode" = targeted ] && [ "$previous_sha" = "$scope_base" ]; then
+            echo "Running only the exact integration's selected Django tests"
+            if [ -n "$scope_django" ]; then
+              read -r -a selected_tests <<< "$scope_django"
+              test_log="$(mktemp)"
+              docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test "${selected_tests[@]}" --noinput -v 1 </dev/null 2>&1 | tee "$test_log"
+              grep -Eq '^Ran [1-9][0-9]* tests? in ' "$test_log"
+              rm -f "$test_log"
+            fi
+          else
+            echo 'Full offline regression suite (no exact targeted scope for deployed base)'
+            # Focused, offline regressions. Django creates a separate test database;
+            # these tests never call a paid AI provider.
+            docker compose -f compose.test.yml exec -T -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 -e EIS_DIRECT_INTAKE=0 test-web python manage.py test \
+              orders.test_orders \
+              orders.test_pricing \
+              tender_selection.test_calculation_summary \
+              tender_selection.test_discovery_cursor_migration \
+              tender_selection.test_background_collection_gate \
+              tender_selection.test_bounded_manual_collection \
+              tender_selection.test_shared_intake_budget \
+              tender_selection.test_secondary_working_scope \
+              tender_selection.test_product_workspace \
+              tenders.test_product_financials \
+              tenders.test_tender_economy \
+              tender_selection.test_card_navigation \
+              tender_selection.test_results \
+              tender_selection.test_protocols \
+              tenders.test_source_memory \
+              tenders.test_document_evidence \
+              tenders.test_document_acceptance.DocumentRepeatSmokeTests \
+              tenders.test_document_acceptance.AcceptedRoutingFlowTests \
+              tenders.test_document_acceptance.DocumentAcceptanceSmokeTests \
+              tenders.test_source_routes.SourceRouteTests \
+              tenders.test_product_editing.ProductEditingTests.test_saved_price_batch_does_not_depend_on_route_hash \
+              tenders.test_product_editing.ProductEditingTests.test_route_price_survives_rename_in_one_working_calculation \
+              tenders.test_product_editing.ProductEditingTests.test_first_manual_batch_price_on_unpriced_tender_via_endpoint \
+              tenders.test_product_editing.ProductEditingTests.test_manual_step_price_preserves_other_steps_and_latest_automatic_result \
+              tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_interrupted_manual_refresh_is_terminal_without_writes_or_paid_retry \
+              tender_selection.test_analysis_updates.AnalysisUpdatesTests.test_recent_heartbeat_keeps_manual_refresh_running \
+              tenders.test_analysis_presentation.ActionableAnalysisMessagesTests \
+              tenders.test_specification_status \
+              tenders.test_input_dependencies \
+              tenders.test_tender_data_operations \
+              tenders.test_document_semantic_review.SemanticReviewTests \
+              tender_selection.test_national_regime.ItemRiskTests \
+              tenders.test_document_reading_input.InlineDocumentVisionTests.test_gateway_sends_identical_images_once_without_losing_original_reference_numbers \
+              tenders.test_document_components.DocumentComponentAcceptanceTests.test_review_actions_appear_for_verified_groups_after_partial_analysis \
+              tenders.test_document_components.StagedCanonicalAcceptanceTests \
+              tenders.test_document_components.IntakeProposalHistoryTests \
+              tenders.test_intake_worker \
+              tenders.test_workboards \
+              tenders.test_task_routes \
+              tenders.test_board_access \
+              tenders.test_chat_admin_gate \
+              tenders.test_chat_sharing \
+              tenders.test_chat_history \
+              tenders.test_workboard_capabilities \
+              core.test_navigation \
+              tender_selection.test_import_number \
+              tender_selection.test_workspace_navigation --noinput -v 1 </dev/null
+            docker compose -f compose.test.yml exec -T -e PSADMIN_AGENT_MODE=legacy -e PSADMIN_SHARED_INTAKE_QUOTA_DIR= -e PSADMIN_INTAKE_SHARED_QUOTA_REQUIRED=0 -e DJANGO_SECURE_COOKIES=0 test-web python manage.py test tender_selection.test_eis_intake_rules --noinput -v 2 </dev/null
+          fi
           test "$(sed -n 's/^sha=//p' ../../.twin-version)" = "$deploy_sha"
           docker compose -f compose.test.yml exec -T test-web python - <<'PY'
           import json

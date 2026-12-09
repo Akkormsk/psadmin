@@ -1,9 +1,6 @@
 name: Business operation coverage
 
 on:
-  push:
-    branches:
-      - "feature/**"
   pull_request:
     branches:
       - test-server
@@ -40,8 +37,16 @@ jobs:
           python manage.py audit_business_capabilities --coverage --base-ref origin/test-server --strict
           python manage.py audit_business_capabilities --coverage --strict
 
+      - name: Resolve integration test scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+        run: python3 scripts/test_scope.py --base "$BASE_SHA" --output "$GITHUB_OUTPUT"
+
       - name: Verify the coverage detector
+        if: steps.scope.outputs.mode == 'full'
         run: python manage.py test tenders.test_operation_coverage core.test_navigation --noinput -v 1
 
       - name: Verify collection context in shared navigation
+        if: steps.scope.outputs.mode == 'full'
         run: node scripts/check_structural_navigation.cjs
