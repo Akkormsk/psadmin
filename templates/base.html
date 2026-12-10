@@ -80,6 +80,7 @@
               <select id="assistant-mode-select" data-customized="true" aria-label="Выбор агента"></select>
               <p>Смена агента создаёт новую беседу. Предыдущая остаётся в истории.</p>
             </section>
+            <section><div class="assistant-section-label">Управление</div><a class="button-secondary" style="display:block;text-align:center;padding:12px;text-decoration:none" href="{% url 'assistant_center' %}">Все настройки ассистента →</a><p class="assistant-settings-hint">Инструкции, навыки, проактивность и интеграции.</p></section>
             <section><div class="assistant-section-label">Интерфейс</div><label class="assistant-debug-toggle"><span><strong>Режим отладки</strong><small>Показывать модель, время ответа, токены и стоимость.</small></span><span class="assistant-switch"><input type="checkbox" id="assistant-debug-toggle" aria-label="Режим отладки"><span class="assistant-switch-track"></span></span></label><p class="assistant-settings-hint">Не влияет на работу агента и сбор статистики.</p></section>
           </div>
           <footer class="assistant-settings__footer"><button type="button" id="assistant-settings-done">Готово</button></footer>

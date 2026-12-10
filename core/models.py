@@ -95,3 +95,31 @@ class ExternalMCPCall(models.Model):
     status = models.PositiveSmallIntegerField()
     duration_ms = models.PositiveIntegerField()
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+
+class AssistantProfile(models.Model):
+    """Owner's settings for one existing integration; never stores its chat/MCP keys."""
+    grant = models.OneToOneField(ExternalMCPGrant, on_delete=models.PROTECT,
+                                 related_name="assistant_profile")
+    instructions = models.TextField(blank=True, default="")
+    proactivity = models.CharField(max_length=20, default="off", choices=[
+        ("off", "Выключена"), ("important", "Важные новые знания"),
+        ("corrections", "Только явные исправления")])
+    management_token = models.BinaryField(default=bytes, editable=False)
+    management_agent_id = models.CharField(max_length=80, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class AssistantSkill(models.Model):
+    profile = models.ForeignKey(AssistantProfile, on_delete=models.PROTECT, related_name="skills")
+    name = models.CharField(max_length=100)
+    when_to_use = models.TextField()
+    instruction = models.TextField()
+    revision = models.PositiveIntegerField(default=1)
+    history = models.JSONField(default=list)
+    remote_id = models.CharField(max_length=80, blank=True, default="")
+    remote_version = models.PositiveIntegerField(null=True, blank=True)
+    published_revision = models.PositiveIntegerField(default=0)
+    remote_enabled = models.BooleanField(default=False)
+    sync_uncertain = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)

@@ -131,6 +131,13 @@ def respond_native(conversation, user, text, context=None, attachments=None):
             "если инструмент вернул waiting_confirmation: владелец подтверждает в PSADMIN. "
             "Не пытайтесь подтвердить сами. Результаты прежних подтверждений: " +
             json.dumps(receipts, ensure_ascii=False)})
+    from core.assistant_center import chat_settings
+    extra = chat_settings(state["integration_id"])
+    if extra:
+        if history and history[0]["role"] == "system":
+            history[0]["content"] += "\n\n" + extra
+        else:
+            history.insert(0, {"role": "system", "content": extra})
     history.append({"role": "user", "content": text})
     state.update(external_turn="running", external_endpoint=config[0], external_model=config[2])
     conversation.context = state
