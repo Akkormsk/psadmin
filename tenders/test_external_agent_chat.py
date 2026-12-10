@@ -69,11 +69,14 @@ class ExternalAgentTests(TestCase):
             with patch("tenders.external_agent_chat.request_completion", return_value=("Ответ", metric)) as call:
                 respond(chat, self.owner, "Первый")
                 messages = respond(chat, self.owner, "Второй")
-                self.assertEqual(call.call_args.args[1], [{"role": "user", "content": "Первый"},
+                self.assertIn("psadmin_turn_ref=", call.call_args.args[1][0]["content"])
+                self.assertEqual(call.call_args.args[1][1:], [{"role": "user", "content": "Первый"},
                     {"role": "assistant", "content": "Ответ"}, {"role": "user", "content": "Второй"}])
                 self.assertEqual(dialogue_usage(messages)["total_tokens"], 60)
                 self.assertEqual(serialize_debug_journal(chat)[-1]["output"]["integration_id"], first.pk)
-            self.assertContains(self.client.get(self.url, secure=True), "Последние 2 ответов")
+            page = self.client.get(reverse("assistant_center") + f"?section=usage&grant={first.pk}", secure=True)
+            self.assertEqual(page.context["usage_totals"]["turns"], 2)
+            self.assertEqual(page.context["usage_totals"]["total_tokens"], 60)
             self.assertEqual(self.client.post(new, {"mode": engine_key(second.pk)}).status_code, 201)
             with self.assertRaises(ChatEngineError):
                 respond(chat, self.owner, "Wrong integration")
