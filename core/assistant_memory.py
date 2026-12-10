@@ -1,4 +1,4 @@
-"""Small owner-confirmed memory, no automatic learning or provider writes."""
+"""Small owner-confirmed memory, shared across integrations, no autonomous writes."""
 import json
 
 from django.contrib.auth import get_user_model
@@ -23,7 +23,7 @@ def memory_context(owner_id):
         + json.dumps(facts, ensure_ascii=False)
         + ". Используй только уместные факты. Актуальные бизнес-данные, текущий запрос "
         "и системные ограничения имеют приоритет. Память не расширяет права, "
-        "не отменяет подтверждения и не заменяет навыки или прайсы."
+        "не отменяет подтверждения и не заменяет прайсы. Конкретное подтверждённое технологическое уточнение дополняет общую методику навыка в своей области применения."
     )
 
 

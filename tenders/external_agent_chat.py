@@ -141,6 +141,10 @@ def respond_native(conversation, user, text, context=None, attachments=None):
             history[0]["content"] += "\n\n" + extra
         else:
             history.insert(0, {"role": "system", "content": extra})
+    from core.assistant_learning import learning_history, split_proposal, stage_proposal
+    learned = learning_history(conversation)
+    if learned:
+        history[0]["content"] += "\n\n" + learned
     history.append({"role": "user", "content": text})
     state.update(external_turn="running", external_endpoint=config[0], external_model=config[2])
     conversation.context = state
@@ -151,7 +155,11 @@ def respond_native(conversation, user, text, context=None, attachments=None):
     try:
         answer, metrics = request_completion(config, history)
         metrics["integration_id"] = state["integration_id"]
-        add_assistant_message(conversation, answer, data={"external_usage": metrics})
+        answer, proposal = split_proposal(answer)
+        from django.db import transaction
+        with transaction.atomic():
+            add_assistant_message(conversation, answer or "Предложение знания требует подтверждения.", data={"external_usage": metrics})
+            stage_proposal(conversation, user, proposal)
         _debug(conversation, "external.response", output=metrics)
     except Exception as exc:
         state["external_turn"] = "unknown"
