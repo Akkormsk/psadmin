@@ -108,6 +108,8 @@ def center(request):
                         profile.proactivity = mode
                         profile.save(update_fields=["proactivity", "updated_at"])
                     elif action == "management":
+                        if not request.is_secure():
+                            raise PermissionDenied
                         timeweb_management.save_management(profile, connection.base_url, request.POST.get("management_token", ""))
                     elif action == "sheet_draft":
                         if not profile.skills.filter(name=SHEET_NAME).exists():
@@ -128,6 +130,8 @@ def center(request):
                         else:
                             AssistantSkill.objects.create(profile=profile, **fields)
                     elif action in {"publish", "disable"}:
+                        if not request.is_secure():
+                            raise PermissionDenied
                         skill = get_object_or_404(profile.skills, pk=request.POST.get("skill_id"))
                         if str(skill.revision) != request.POST.get("revision"):
                             raise ValueError("Версия изменилась. Откройте актуальную версию.")

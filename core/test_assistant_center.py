@@ -46,14 +46,14 @@ class AssistantCenterTests(TestCase):
     def test_native_create_connect_verify(self, api):
         profile = AssistantProfile.objects.create(grant=self.grant, management_agent_id="123", management_token=management_cipher(self.owner.pk).encrypt(b"management"))
         skill = AssistantSkill.objects.create(profile=profile, name="Skill", when_to_use="For test", instruction="Rules")
-        api.side_effect = [{"skill":{"id":456,"current_version":1}}, {}, {"agent_skills":[{"skill_id":456,"is_connected":True,"is_enabled":True,"pinned_version":1}]}]
+        api.side_effect = [{"agent":{"id":123,"access_id":"123"}}, {"skill":{"id":456,"current_version":1}}, {}, {"agent_skills":[{"skill_id":456,"is_connected":True,"is_enabled":True,"pinned_version":1}]}]
         publish(profile, skill, self.connection.base_url)
         skill.refresh_from_db()
         self.assertEqual(skill.remote_id, "456")
         self.assertTrue(skill.remote_enabled)
         self.assertEqual(skill.published_revision, 1)
-        self.assertEqual(api.call_args_list[0].args[0:3], ("management","POST","/skills"))
-        self.assertEqual(api.call_args_list[1].args[3], {"skill_ids":[456]})
+        self.assertEqual(api.call_args_list[1].args[0:3], ("management","POST","/skills"))
+        self.assertEqual(api.call_args_list[2].args[3], {"skill_ids":[456]})
         with self.assertRaises(ManagementError):
             agent_id("https://example.com/api/v1/cloud-ai/agents/123/v1")
 
@@ -62,14 +62,14 @@ class AssistantCenterTests(TestCase):
         from .timeweb_management import UncertainManagementError
         profile = AssistantProfile.objects.create(grant=self.grant, management_agent_id="123", management_token=management_cipher(self.owner.pk).encrypt(b"management"))
         skill = AssistantSkill.objects.create(profile=profile, name="Skill", when_to_use="For test", instruction="Rules")
-        api.side_effect = UncertainManagementError("Uncertain")
+        api.side_effect = [{"agent":{"id":123,"access_id":"123"}}, UncertainManagementError("Uncertain")]
         with self.assertRaises(UncertainManagementError):
             publish(profile, skill, self.connection.base_url)
         skill.refresh_from_db()
         self.assertTrue(skill.sync_uncertain)
         with self.assertRaises(ManagementError):
             publish(profile, skill, self.connection.base_url)
-        self.assertEqual(api.call_count, 1)
+        self.assertEqual(api.call_count, 2)
 
     @patch("core.external_agent_access.enabled", return_value=True)
     def test_integrations_moved_and_proactivity_grouped(self, enabled):
@@ -133,3 +133,32 @@ class AssistantCenterTests(TestCase):
         grant.refresh_from_db()
         self.assertEqual(bytes(connection.encrypted_token), encrypted)
         self.assertEqual(grant.digest, digest)
+
+    @patch("core.timeweb_management.existing_token", return_value="existing-api")
+    @patch("core.timeweb_management.api")
+    def test_reuse_existing_key_resolves_management_id(self, api, existing):
+        from .timeweb_management import save_management
+        profile = AssistantProfile.objects.create(grant=self.grant)
+        self.connection.base_url = "https://agent.timeweb.cloud/api/v1/cloud-ai/agents/abc-def/v1"
+        self.connection.save(update_fields=["base_url"])
+        api.side_effect = [
+            {"agents":[{"id":987,"access_id":"other"},{"id":432,"access_id":"abc-def"}]},
+            {"agent":{"id":432,"access_id":"abc-def"}},
+            {"agent_skills":[]},
+        ]
+        save_management(profile, self.connection.base_url)
+        profile.refresh_from_db()
+        self.assertEqual(profile.management_agent_id, "432")
+        self.assertEqual(bytes(profile.management_token), b"")
+        self.assertEqual(api.call_args_list[1].args[0:3], ("existing-api","GET","/agents/432"))
+        self.connection.refresh_from_db()
+        self.assertEqual(bytes(self.connection.encrypted_token), b"existing-secret")
+
+    @patch("core.timeweb_management.api")
+    def test_wrong_agent_is_never_modified(self, api):
+        profile = AssistantProfile.objects.create(grant=self.grant, management_agent_id="123", management_token=management_cipher(self.owner.pk).encrypt(b"management"))
+        skill = AssistantSkill.objects.create(profile=profile, name="Skill", when_to_use="Test", instruction="Rules")
+        api.return_value = {"agent":{"id":123,"access_id":"different"}}
+        with self.assertRaises(ManagementError):
+            publish(profile, skill, self.connection.base_url)
+        self.assertEqual(api.call_count, 1)
