@@ -7,7 +7,7 @@
     <title>{% block title %}PSADMIN{% endblock %}</title>
     {% if request.GET.workspace %}<style>body{visibility:hidden}body.is-ready{visibility:visible}</style>{% endif %}
     <link rel="stylesheet" href="{% static 'core/index.css' %}?v=20261209-fluid-selects">
-    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261209-edge-actions">
+    <link rel="stylesheet" href="{% static 'core/chat-mode.css' %}?v=20261210-assistant-center">
     {% block extra_head %}{% endblock %}
     {% if request.user.is_authenticated and request.user.profile.has_background %}<style>:root{--app-background-image:url("{% url 'account_background' %}?v={{ request.user.profile.background_updated_at|date:'U' }}")}</style>{% endif %}
 </head>
@@ -73,17 +73,30 @@
         <form class="assistant-drawer__composer" id="assistant-composer"><input id="assistant-file" type="file" hidden><button class="assistant-composer__attach" id="assistant-attach" type="button" aria-label="Прикрепить файл">📎</button><textarea id="assistant-input" rows="2" placeholder="Спросите о расчёте или прикрепите файл…"></textarea><button class="assistant-composer__send" type="submit" aria-label="Отправить">➜</button></form>
         <dialog id="assistant-settings" class="assistant-settings" aria-labelledby="assistant-settings-title">
           <header class="assistant-settings__header"><button type="button" id="assistant-settings-back" class="assistant-icon-button" aria-label="Назад к чату"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button><h2 id="assistant-settings-title">Настройки ассистента</h2><button type="button" id="assistant-settings-close" class="assistant-icon-button" aria-label="Закрыть настройки"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
-          <div class="assistant-settings__body">
+          <div class="assistant-settings__body assistant-settings-menu" id="assistant-settings-menu">
+            <div class="assistant-section-label">Управление ассистентом</div>
+<button type="button" class="assistant-settings-link" data-assistant-section="agent" data-title="Агент и модель"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3"/></svg></span><span class="assistant-settings-link-text"><strong>Агент и модель</strong><small>Выбор агента, модель и управление</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="instructions" data-title="Основные инструкции"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H5v20h14V7zM14 2v5h5M8 12h8M8 16h8"/></svg></span><span class="assistant-settings-link-text"><strong>Основные инструкции</strong><small>Роль, поведение, проактивность и обучение</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="skills" data-title="Навыки"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c-3-3-7-3-10-2v16c4-1 7 0 10 2 3-2 6-3 10-2V3c-3-1-7-1-10 2zm0 0v16"/></svg></span><span class="assistant-settings-link-text"><strong>Навыки</strong><small>Производственные и бизнес-знания</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="integrations" data-title="Интеграции и доступ"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v6m8-6v6M5 9h14v3a7 7 0 0 1-14 0zm7 10v3"/></svg></span><span class="assistant-settings-link-text"><strong>Интеграции и доступ</strong><small>MCP, API, READ / ACTION, журнал</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="memory" data-title="Память"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h4"/></svg></span><span class="assistant-settings-link-text"><strong>Память</strong><small>В разработке</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="tools" data-title="Инструменты"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 3 3 4-4a6 6 0 0 1-8 8l-7 7-3-3 7-7a6 6 0 0 1 8-8z"/></svg></span><span class="assistant-settings-link-text"><strong>Инструменты</strong><small>В разработке</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="usage" data-title="Расходы и статистика"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 17v-5m5 5V8m5 9V5"/></svg></span><span class="assistant-settings-link-text"><strong>Расходы и статистика</strong><small>Токены и время ответа</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+<button type="button" class="assistant-settings-link" data-assistant-section="interface" data-title="Интерфейс"><span class="assistant-settings-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg></span><span class="assistant-settings-link-text"><strong>Интерфейс</strong><small>Режим отладки</small></span><span class="assistant-settings-arrow" aria-hidden="true">›</span></button>
+          </div>
+          <div id="assistant-settings-agent" class="assistant-settings__body assistant-settings-local" hidden>
             <section id="assistant-mode" class="assistant-mode" hidden>
               <div class="assistant-section-label">Подключение</div>
               <label for="assistant-mode-select">Агент</label>
               <select id="assistant-mode-select" data-customized="true" aria-label="Выбор агента"></select>
               <p>Смена агента создаёт новую беседу. Предыдущая остаётся в истории.</p>
             </section>
-            <section><div class="assistant-section-label">Управление</div><a class="button-secondary" style="display:block;text-align:center;padding:12px;text-decoration:none" href="{% url 'assistant_center' %}">Все настройки ассистента →</a><p class="assistant-settings-hint">Инструкции, навыки, проактивность и интеграции.</p></section>
+          </div>
+          <div id="assistant-settings-interface" class="assistant-settings__body assistant-settings-local" hidden>
             <section><div class="assistant-section-label">Интерфейс</div><label class="assistant-debug-toggle"><span><strong>Режим отладки</strong><small>Показывать модель, время ответа, токены и стоимость.</small></span><span class="assistant-switch"><input type="checkbox" id="assistant-debug-toggle" aria-label="Режим отладки"><span class="assistant-switch-track"></span></span></label><p class="assistant-settings-hint">Не влияет на работу агента и сбор статистики.</p></section>
           </div>
-          <footer class="assistant-settings__footer"><button type="button" id="assistant-settings-done">Готово</button></footer>
+          <iframe id="assistant-settings-frame" class="assistant-settings-frame" title="Настройки ассистента" hidden referrerpolicy="same-origin"></iframe>
+          <footer class="assistant-settings__footer" id="assistant-settings-footer"><button type="button" id="assistant-settings-done">Готово</button></footer>
         </dialog>
     </aside>
     <script src="{% static 'core/chat-format.js' %}?v=20261209-bold"></script>
@@ -125,11 +138,52 @@
           applyDebug();
           try { localStorage.setItem(debugKey, debugToggle.checked ? "1" : "0"); } catch (error) {}
         });
-        settingsOpen.addEventListener("click", function () { hideHistory(); if (!settingsDialog.open) settingsDialog.showModal(); });
-        for (const button of [settingsClose, document.getElementById("assistant-settings-back"), document.getElementById("assistant-settings-done")]) {
+        const settingsMenu = document.getElementById("assistant-settings-menu");
+        const settingsAgent = document.getElementById("assistant-settings-agent");
+        const settingsInterface = document.getElementById("assistant-settings-interface");
+        const settingsFrame = document.getElementById("assistant-settings-frame");
+        const settingsTitle = document.getElementById("assistant-settings-title");
+        const settingsBack = document.getElementById("assistant-settings-back");
+        const settingsFooter = document.getElementById("assistant-settings-footer");
+        const settingsLinks = Array.from(settingsMenu.querySelectorAll("[data-assistant-section]"));
+        const sectionTitles = Object.fromEntries(settingsLinks.map(el => [el.dataset.assistantSection, el.dataset.title]));
+        let settingsSection = "menu";
+        function settingsScreen(section, navigate = true) {
+          if (section !== "menu" && !sectionTitles[section]) return;
+          settingsSection = section;
+          settingsMenu.hidden = section !== "menu";
+          settingsAgent.hidden = section !== "agent";
+          settingsInterface.hidden = section !== "interface";
+          settingsFrame.hidden = section === "menu" || section === "interface";
+          settingsFooter.hidden = section !== "menu" && section !== "interface";
+          settingsTitle.textContent = sectionTitles[section] || "Настройки ассистента";
+          settingsBack.setAttribute("aria-label", section === "menu" ? "Назад к чату" : "Все настройки");
+          if (navigate) {
+            if (settingsFrame.hidden) settingsFrame.removeAttribute("src");
+            else {
+              const query = new URLSearchParams({section, workspace:"1"});
+              if (section !== "integrations" && /^external:[0-9]+$/.test(selectedMode || "")) query.set("grant", selectedMode.split(":")[1]);
+              settingsFrame.src = "{% url 'assistant_center' %}?" + query;
+            }
+          }
+        }
+        settingsLinks.forEach(el => el.addEventListener("click", () => settingsScreen(el.dataset.assistantSection)));
+        settingsFrame.addEventListener("load", function () {
+          if (settingsFrame.hidden || !settingsFrame.getAttribute("src")) return;
+          try {
+            const url = new URL(settingsFrame.contentWindow.location.href);
+            if (url.origin === location.origin && url.pathname === "{% url 'assistant_center' %}") {
+              const section = url.searchParams.get("section");
+              if (sectionTitles[section] && section !== "interface") settingsScreen(section, false);
+            }
+          } catch (error) { /* Do not inspect non-same-origin content. */ }
+        });
+        settingsOpen.addEventListener("click", function () { hideHistory(); settingsScreen("menu"); if (!settingsDialog.open) settingsDialog.showModal(); });
+        settingsBack.addEventListener("click", function () { if (settingsSection === "menu") settingsDialog.close(); else settingsScreen("menu"); });
+        for (const button of [settingsClose, document.getElementById("assistant-settings-done")]) {
           button.addEventListener("click", function () { settingsDialog.close(); });
         }
-        settingsDialog.addEventListener("close", function () { if (drawer.classList.contains("is-open")) settingsOpen.focus(); });
+        settingsDialog.addEventListener("close", function () { settingsScreen("menu"); if (drawer.classList.contains("is-open")) settingsOpen.focus(); });
         let modeLabels = {};
         const engineName = engine => modeLabels[engine] || ({hermes:"Hermes", legacy:"Legacy", openclaw:"OpenClaw", timeweb:"Timeweb (архив)"})[engine] || "Внешний агент";
         const externalMode = engine => typeof engine === "string" && engine.startsWith("external:");
@@ -148,6 +202,7 @@
         }
         function applyMode(data) {
           if (data.mode) {
+            const previousMode = selectedMode;
             selectedMode = data.mode; modePanel.hidden = !data.switchable;
             modeLabels = data.mode_labels || {};
             const available = data.available_modes || ["hermes", "legacy", "auto"];
@@ -158,6 +213,7 @@
               option.textContent = key === "auto" ? "Auto" : engineName(key);
               modeSelect.appendChild(option);
             });
+            if (settingsDialog.open && settingsSection === "agent" && previousMode !== selectedMode) settingsScreen("agent");
           }
           if (data.conversation) { activeEngine = data.conversation.engine || "legacy"; engineLabel.textContent = data.conversation.engine_label || engineName(activeEngine); }
           syncControls();

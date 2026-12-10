@@ -128,3 +128,20 @@ body.assistant-open .assistant-launcher::after { display:none; }
 @media(prefers-reduced-motion:reduce) {
   .assistant-launcher,.assistant-launcher span:first-child,.assistant-drawer { transition:none; }
 }
+
+/* Settings navigation lives in the existing assistant drawer. */
+.assistant-settings-menu{gap:0;padding-top:20px}
+.assistant-settings-menu .assistant-section-label{margin:0 0 12px}
+.assistant-settings-link{display:flex;align-items:center;gap:12px;text-align:left;width:100%;padding:13px 0;background:transparent;border:0;border-bottom:1px solid var(--border);color:var(--ink);font:inherit;cursor:pointer}
+.assistant-settings-link:hover{background:var(--tint-neutral)}
+.assistant-settings-link:first-of-type{border-top:1px solid var(--border)}
+.assistant-settings-icon{width:36px;height:36px;flex:0 0 36px;border-radius:9px;background:var(--tint-neutral);color:var(--ink-2);display:grid;place-items:center}
+.assistant-settings-icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.assistant-settings-link-text{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.assistant-settings-link-text strong{font-weight:650;font-size:14px}
+.assistant-settings-link-text small{font-size:12px;line-height:1.4;color:var(--ink-3)}
+.assistant-settings-arrow{font-size:23px;color:var(--ink-3)}
+.assistant-settings-local{flex:none;padding:16px 20px;gap:12px}
+.assistant-settings-frame{display:block;flex:1 1 0;min-height:0;width:100%;border:0;background:var(--surface)}
+.assistant-settings [hidden]{display:none!important}
+.assistant-settings__body.assistant-settings-menu{flex:1;overflow:auto}

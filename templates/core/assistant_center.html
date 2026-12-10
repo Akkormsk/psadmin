@@ -3,20 +3,37 @@
 {% block extra_head %}
 <style>
 .assistant-center{max-width:1000px;margin:24px auto;padding:0 16px}.ac-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:24px}.ac-nav{display:flex;flex-direction:column;gap:4px}.ac-nav a{color:var(--ink);padding:11px 12px;border-radius:8px;text-decoration:none}.ac-nav a[aria-current=page]{background:var(--surface-2,var(--surface));font-weight:700;border:1px solid var(--border)}.ac-panel{min-width:0}.ac-card{border:1px solid var(--border);border-radius:12px;padding:16px;margin:0 0 14px;background:var(--surface)}.ac-card summary{cursor:pointer;font-weight:600}.ac-card label{display:block;margin:12px 0 6px}.ac-card :is(input:not([type=hidden]),select,textarea){box-sizing:border-box;width:100%;padding:9px;color:var(--ink);background:var(--surface);border:1px solid var(--field-border,var(--border));border-radius:8px;font:inherit}.ac-card textarea{resize:vertical;line-height:1.5}.ac-card button{margin-top:12px}.ac-card p,.ac-card small{color:var(--ink-3)}.ac-card pre{white-space:pre-wrap;overflow-wrap:anywhere}.ac-actions{display:flex;flex-wrap:wrap;gap:8px}.ac-actions form{margin:0}.ac-subtitle{color:var(--ink-3)}.ac-alert{border:1px solid var(--border);padding:12px;border-radius:8px}.ac-history{margin-top:12px}.ac-grants{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}.ac-grants a{padding:6px 10px;border:1px solid var(--border);border-radius:8px;color:var(--ink);text-decoration:none}.ac-grants a[aria-current=true]{font-weight:700;border-color:var(--ink)}@media(max-width:720px){.ac-layout{grid-template-columns:1fr}.ac-nav{flex-direction:row;overflow:auto;white-space:nowrap}}
+
+.assistant-center--embedded{max-width:none;margin:0;padding:0 16px 18px}
+.assistant-center--embedded .ac-layout{display:block}
+.assistant-center--embedded .ac-grants{margin:0 0 12px}
+.assistant-center--embedded .ac-card{padding:14px;margin-bottom:12px}
+.assistant-center--embedded .ac-card h2,.assistant-center--embedded .mcp-heading h2{font-size:17px;margin:0 0 8px}
+.assistant-center--embedded .ac-card h3{font-size:15px}
+.assistant-center--embedded .ac-card p,.assistant-center--embedded .ac-subtitle{font-size:13px;line-height:1.5}
+.assistant-center--embedded .mcp-card{padding:12px;overflow-wrap:anywhere}
+.assistant-center--embedded .mcp-permission-table th,.assistant-center--embedded .mcp-permission-table td{padding:8px 4px}
+.assistant-center--embedded .mcp-permission-table thead th{font-size:11px}
+.assistant-center--embedded .mcp-permission-table tbody th strong{font-size:12px}
+.assistant-center--embedded .mcp-permission-table tbody th small{font-size:10px}
+.assistant-center--embedded .mcp-heading{flex-wrap:wrap}
+.assistant-center--embedded .mcp-card .form-control{max-width:100%;box-sizing:border-box}
+body.workspace-embedded:has(.assistant-center--embedded){background:var(--surface);margin:0}
+body.workspace-embedded:has(.assistant-center--embedded) .app-workspace-stack{display:none}
 </style>
 {% endblock %}
 {% block content %}
-<main class="assistant-center">
-<h1>Настройки ассистента</h1><p class="ac-subtitle">Настройки выбранной интеграции. Рабочие подключения, ключи, инструкции и навыки — здесь.</p>
-{% if section != "integrations" %}<div class="ac-grants">{% for item in grants %}<a href="?grant={{ item.pk }}&amp;section={{ section }}" {% if item.pk == grant.pk %}aria-current="true"{% endif %}>{{ item.name }}</a>{% endfor %}</div>{% endif %}
-<div class="ac-layout"><nav class="ac-nav" aria-label="Настройки ассистента">
+<main class="assistant-center{% if request.GET.workspace == '1' %} assistant-center--embedded{% endif %}">
+{% if request.GET.workspace != "1" %}<h1>Настройки ассистента</h1><p class="ac-subtitle">Настройки выбранной интеграции. Рабочие подключения, ключи, инструкции и навыки — здесь.</p>{% endif %}
+{% if section != "integrations" %}<div class="ac-grants">{% for item in grants %}<a href="?grant={{ item.pk }}&amp;section={{ section }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}" {% if item.pk == grant.pk %}aria-current="true"{% endif %}>{{ item.name }}</a>{% endfor %}</div>{% endif %}
+<div class="ac-layout">{% if request.GET.workspace != "1" %}<nav class="ac-nav" aria-label="Настройки ассистента">
 {% for key,label in sections %}<a href="?{% if grant %}grant={{ grant.pk }}&amp;{% endif %}section={{ key }}" {% if section == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
-</nav><section class="ac-panel">
+</nav>{% endif %}<section class="ac-panel">
 {% if error %}<p class="ac-alert" role="alert">{{ error }}</p>{% endif %}
 {% if section == "integrations" %}{% include "core/_integrations.html" %}
-{% elif not grant %}<div class="ac-card"><h2>Нет подключённого внешнего агента</h2><p>Выберите или настройте API существующей интеграции в разделе «Интеграции и доступ».</p><a href="{% url 'assistant_center' %}?section=integrations">Открыть интеграции</a></div>
+{% elif not grant %}<div class="ac-card"><h2>Нет подключённого внешнего агента</h2><p>Выберите или настройте API существующей интеграции в разделе «Интеграции и доступ».</p><a href="{% url 'assistant_center' %}?section=integrations{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Открыть интеграции</a></div>
 {% elif section == "agent" %}
-<div class="ac-card"><h2>{{ grant.name }}</h2><p>Модель API: {{ grant.agent_connection.api_model|default:"По умолчанию у провайдера" }}</p><p>Адрес: {{ grant.agent_connection.base_url }}</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}">Изменить модель и подключение в интеграциях</a><p>Выбор активного агента и резервного Legacy — в шестерёнке чата. Автоматического повтора у другого агента нет.</p></div>
+<div class="ac-card"><h2>{{ grant.name }}</h2><p>Модель API: {{ grant.agent_connection.api_model|default:"По умолчанию у провайдера" }}</p><p>Адрес: {{ grant.agent_connection.base_url }}</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Изменить модель и подключение в интеграциях</a><p>Legacy — резервный агент. Автоматического повтора у другого агента нет.</p><p>Выбор уровня рассуждения и параметров модели — в разработке.</p></div>
 <div class="ac-card"><h3>Управление нативными навыками Timeweb</h3><p>{% if profile.management_token %}Отдельный ключ управления сохранён. Агент: {{ profile.management_agent_id }}.{% else %}Не подключено.{% endif %}</p><p>Нужен ключ API Timeweb Cloud с правами на AI-агентов и навыки. Это не ключ переписки и не MCP-токен. Оба существующих токена не меняются.</p>
 <form method="post" autocomplete="off">{% csrf_token %}<input type="hidden" name="action" value="management"><label for="ac-management-token">Ключ управления Timeweb Cloud</label><input type="password" id="ac-management-token" name="management_token" maxlength="4096" required autocomplete="new-password"><button class="button-success" type="submit">Проверить и сохранить ключ</button></form></div>
 {% elif section == "instructions" %}
@@ -36,7 +53,7 @@
 </details>{% empty %}<div class="ac-card"><p>Навыков пока нет.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="sheet_draft"><button class="button-success" type="submit">Создать черновик «Листовая печать»</button></form></div>{% endfor %}
 <details class="ac-card"><summary>＋ Добавить навык</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="skill_save"><label>Название<input name="name" maxlength="100" required></label><label>Когда применять<textarea name="when_to_use" rows="3" maxlength="4000" required></textarea></label><label>Инструкция<textarea name="instruction" rows="10" maxlength="24000" required></textarea></label><button class="button-success" type="submit">Сохранить черновик</button></form></details>
 {% elif section == "memory" %}<div class="ac-card"><h2>Память · в разработке</h2><p>Просмотр и корректировка подтверждённых фактов, управление сохранением и удалением. Нативную память провайдера не меняем.</p></div>
-{% elif section == "tools" %}<div class="ac-card"><h2>Инструменты · в разработке</h2><p>Python, поиск, работа с файлами. Разрешения READ/ACTION уже доступны в интеграциях.</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}">Разрешения и журнал</a></div>
-{% elif section == "usage" %}<div class="ac-card"><h2>Расходы и статистика</h2><p>Статистика токенов и журнал уже доступны в интеграции. Бюджеты, разбивка по навыкам и сверка фактической стоимости — в разработке.</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}">Открыть статистику</a></div>{% endif %}
+{% elif section == "tools" %}<div class="ac-card"><h2>Инструменты · в разработке</h2><p>Python, поиск, работа с файлами. Разрешения READ/ACTION уже доступны в интеграциях.</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Разрешения и журнал</a></div>
+{% elif section == "usage" %}<div class="ac-card"><h2>Расходы и статистика</h2><p>Статистика токенов и журнал уже доступны в интеграции. Бюджеты, разбивка по навыкам и сверка фактической стоимости — в разработке.</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Открыть статистику</a></div>{% endif %}
 </section></div></main>
 {% endblock %}

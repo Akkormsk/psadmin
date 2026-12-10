@@ -84,3 +84,20 @@ class AssistantCenterTests(TestCase):
         self.assertNotContains(page, "section=proactivity")
         self.grant.refresh_from_db()
         self.assertIsNone(self.grant.revoked_at)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_embedded_settings_use_same_origin_and_keep_workspace_on_save(self, enabled):
+        url = reverse("assistant_center") + f"?section=instructions&grant={self.grant.pk}&workspace=1"
+        response = self.client.get(url, secure=True)
+        self.assertEqual(response.headers.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertContains(response, "assistant-center--embedded")
+        self.assertNotContains(response, 'id="assistant-launcher"')
+        saved = self.client.post(url, {"action":"instructions","instructions":"Проверка"}, secure=True)
+        self.assertEqual(saved.status_code, 302)
+        self.assertIn("workspace=1", saved.headers["Location"])
+        self.assertContains(self.client.get(saved.headers["Location"], secure=True), "Проверка")
+        home = self.client.get(reverse("data"), secure=True)
+        self.assertContains(home, 'id="assistant-settings-frame"')
+        for section in ("agent","instructions","skills","integrations","memory","tools","usage","interface"):
+            self.assertContains(home, 'data-assistant-section="' + section + '"')
+        self.assertNotContains(home, "Все настройки ассистента →")

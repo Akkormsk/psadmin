@@ -27,7 +27,7 @@ class ExternalAgentTests(TestCase):
         self.owner = get_user_model().objects.create_superuser("external-owner", password="fixture")
         self.other = get_user_model().objects.create_superuser("external-other", password="fixture")
         self.client.force_login(self.owner)
-        self.url = reverse("data") + "?tab=integrations"
+        self.url = reverse("assistant_center") + "?section=integrations"
 
     def issue(self, name, **extra):
         response = self.client.post(self.url, {"action": "issue", "name": name,
