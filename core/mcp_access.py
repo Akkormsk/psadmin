@@ -29,6 +29,24 @@ def external_action_catalogue(user):
             if t["mcp_direct_read"] or t["requires_confirmation"] or t["read_only"]}
 
 
+def tool_switches(grant):
+    """Defaults preserve existing grants, including integrations without a profile."""
+    from .models import AssistantProfile
+    return AssistantProfile.objects.filter(grant_id=grant.pk).values_list(
+        "read_enabled", "write_enabled").first() or (True, True)
+
+
+def effective_tools(grant, actions=None):
+    """The switch can only narrow the explicit grant, never add rights."""
+    if actions is None:
+        actions = external_action_catalogue(grant.owner)
+    read_enabled, write_enabled = tool_switches(grant)
+    return frozenset(name for name in grant.tools if (
+        (read_enabled if actions[name]["mcp_direct_read"] else write_enabled)
+        if name in actions else (read_enabled and name.startswith("read_"))
+    ))
+
+
 def action_options(user):
     return sorted([(name, t["name"]) for name, t in external_action_catalogue(user).items()],
                   key=lambda item: item[1])

@@ -8,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from core.mcp_access import external_action_catalogue
+from core.mcp_access import external_action_catalogue, effective_tools
 from .business_registry import tool_name
 from core.models import ExternalMCPGrant
 from .business_registry import AssistantToolError
@@ -37,8 +37,10 @@ def grant_for_conversation(actor, conversation, *, lock=False, action_name=None)
             or conversation.engine_key != f"external:{grant.pk}"
             or not isinstance(grant.tools, list)):
         return None
-    permitted = {name for name, tool in external_action_catalogue(actor).items()
-                 if not tool["mcp_direct_read"] and name in grant.tools}
+    actions = external_action_catalogue(actor)
+    allowed = effective_tools(grant, actions)
+    permitted = {name for name, tool in actions.items()
+                 if not tool["mcp_direct_read"] and name in allowed}
     if not permitted or (action_name is not None and action_name not in permitted):
         return None
     return grant
@@ -85,7 +87,7 @@ class ExternalActionBridge(MCPReadBridge):
         if name in actions and actions[name]["mcp_direct_read"]:
             grant = ExternalMCPGrant.objects.select_for_update().filter(digest=self.digest, owner=actor, revoked_at__isnull=True).first()
             if (grant is None or (grant.expires_at is not None and grant.expires_at <= timezone.now())
-                    or not isinstance(grant.tools, list) or name not in grant.tools):
+                    or not isinstance(grant.tools, list) or name not in effective_tools(grant, actions)):
                 raise AssistantToolError("Action unavailable")
             return super().call_tool(name, arguments)
         ref = arguments.get(REF_FIELD)

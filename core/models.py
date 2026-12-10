@@ -105,6 +105,8 @@ class AssistantProfile(models.Model):
     proactivity = models.CharField(max_length=20, default="off", choices=[
         ("off", "Выключена"), ("important", "Важные новые знания"),
         ("corrections", "Только явные исправления")])
+    read_enabled = models.BooleanField(default=True)
+    write_enabled = models.BooleanField(default=True)
     management_token = models.BinaryField(default=bytes, editable=False)
     management_agent_id = models.CharField(max_length=80, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
