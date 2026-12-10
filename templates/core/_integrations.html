@@ -57,56 +57,13 @@
       </details>
       {% if not grant.api %}{% for pending in pending_connections %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="api_adopt"><input type="hidden" name="grant_id" value="{{ grant.pk }}"><input type="hidden" name="connection_id" value="{{ pending.pk }}"><button class="button-secondary" type="submit">Привязать прежний API: {{ pending.base_url }}</button></form>{% endfor %}{% endif %}
     {% endif %}
-    <details><summary>Статистика чата</summary>
-      {% if grant.usage %}<p>Последние {{ grant.usage.turns }} ответов · Вход: {{ grant.usage.input_tokens|default_if_none:"—" }} · Выход: {{ grant.usage.output_tokens|default_if_none:"—" }} · Кэш: {{ grant.usage.cache_read_tokens|default_if_none:"—" }} · Всего: {{ grant.usage.total_tokens|default_if_none:"—" }}</p><small>Фактическая стоимость не подтверждена.</small>{% else %}<p class="provider-muted">Пока нет ответов из чата PSADMIN.</p>{% endif %}
-    </details>
-    <details><summary>Последние вызовы MCP</summary>
-      {% if grant.recent_calls %}
-      <div class="mcp-journal-list">
-        <button type="button" class="button-secondary" data-mcp-journal-all>Открыть все вызовы</button>
-        {% for call in grant.recent_calls %}
-        <button type="button" class="mcp-journal-row" data-mcp-journal-call><span>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}</span><span>Открыть →</span><template><pre>{{ call.created_at|date:"d.m.Y H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}
-
-Запрос:
-{{ call.arguments }}
-
-Ответ:
-{{ call.result }}</pre></template></button>
-        {% endfor %}
-      </div>
-      {% else %}<p class="provider-muted">За последние сутки нет вызовов.</p>{% endif %}
-    </details>
+    {% if grant.active and grant.api %}<p><a href="{% url 'assistant_center' %}?section=usage&amp;grant={{ grant.pk }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Расходы, статистика и журнал диагностики</a></p>{% else %}<details><summary>Последние вызовы MCP</summary>{% for call in grant.recent_calls %}<details><summary>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }}</summary><pre>{{ call.arguments }}</pre><pre>{{ call.result }}</pre></details>{% empty %}<p>Нет вызовов.</p>{% endfor %}</details>{% endif %}
   </details>
   {% empty %}<p class="provider-muted">Интеграций пока нет.</p>{% endfor %}
   {% if pending_connections and not grants %}<p role="alert">Создайте интеграцию и привяжите ранее сохранённый API к её карточке.</p>{% endif %}
-  <dialog class="mcp-journal-dialog" aria-labelledby="mcp-journal-title">
-    <header><h3 id="mcp-journal-title">Журнал MCP</h3><button type="button" class="modal-close" data-mcp-journal-close aria-label="Закрыть журнал">×</button></header>
-    <small class="provider-muted">Сохранённые запросы и ответы. Длинные записи могут быть обрезаны при сохранении.</small>
-    <textarea readonly aria-label="Содержимое журнала MCP" spellcheck="false"></textarea>
-    <div class="mcp-journal-actions"><button type="button" class="button-success" data-mcp-journal-copy>Копировать</button><small role="status" data-mcp-journal-status></small></div>
-  </dialog>
   <script>
   (function(){
     const root = document.currentScript.closest(".mcp-integrations");
-    const dialog = root.querySelector(".mcp-journal-dialog");
-    const journalText = dialog.querySelector("textarea");
-    const journalStatus = dialog.querySelector("[data-mcp-journal-status]");
-    function callText(button) { return button.querySelector("template").content.querySelector("pre").textContent; }
-    root.addEventListener("click", function(event) {
-      const one = event.target.closest("[data-mcp-journal-call]");
-      const all = event.target.closest("[data-mcp-journal-all]");
-      if (!one && !all) return;
-      journalText.value = one ? callText(one) : Array.from(all.closest(".mcp-journal-list").querySelectorAll("[data-mcp-journal-call]"), callText).join("\n\n--------------------\n\n");
-      journalStatus.textContent = "";
-      if (!dialog.open) dialog.showModal();
-      journalText.scrollTop = 0;
-    });
-    dialog.querySelector("[data-mcp-journal-close]").addEventListener("click", () => dialog.close());
-    dialog.querySelector("[data-mcp-journal-copy]").addEventListener("click", async function() {
-      try { await navigator.clipboard.writeText(journalText.value); journalStatus.textContent = "Скопировано"; }
-      catch (error) { journalText.focus(); journalText.select(); journalStatus.textContent = "Текст выделен — нажмите Ctrl+C"; }
-    });
-    dialog.addEventListener("close", function() { journalText.value = ""; journalStatus.textContent = ""; });
     root.querySelectorAll("[data-mcp-permissions]").forEach(table => {
       const cells = Array.from(table.querySelectorAll("[data-mcp-cell]"));
       const members = cell => Array.from(cell.querySelectorAll('input[name="tools"]'));

@@ -159,6 +159,12 @@ def center(request):
     read_enabled, write_enabled = tool_switches(grant) if grant else (False, False)
     rows = permission_rows(request.user, grant.tools) if grant and section == "tools" else []
     counts = {kind: sum(cell["count"] for row in rows for cell in row["cells"] if cell["kind"] == kind) for kind in ("read", "write")}
+    usage = {}
+    if grant and section == "usage":
+        from .assistant_usage import usage_context, export_response
+        usage = usage_context(request, grant)
+        if request.method == "GET" and request.GET.get("format") in {"json", "mcp"}:
+            return export_response(usage)
     return render(request, "core/assistant_center.html", {"sections": SECTIONS, "section": section,
         "grants": grants, "grant": grant, "profile": profile, "skills": skills, "error": error,
-        "read_enabled": read_enabled, "write_enabled": write_enabled, "tool_counts": counts})
+        "read_enabled": read_enabled, "write_enabled": write_enabled, "tool_counts": counts, **usage})

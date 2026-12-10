@@ -183,3 +183,28 @@ class AssistantCenterTests(TestCase):
         manager = get_user_model().objects.create_user("manager-control", password="password")
         self.client.force_login(manager)
         self.assertEqual(self.client.post(url, {"action": "tool_switches"}, secure=True).status_code, 403)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_usage_journal_scopes_conversation_and_keeps_unknown_cost(self, enabled):
+        from tenders.models import OwnerInteraction, OwnerFeedbackEvent
+        from .models import ExternalMCPCall
+        import json
+        ctx = {"kind":"assistant_conversation", "owner_id":self.owner.pk, "integration_id":self.grant.pk, "title":"Диагностика"}
+        conv = OwnerInteraction.objects.create(question="Диагностика", context=ctx, engine_key=f"external:{self.grant.pk}", status="archived")
+        OwnerFeedbackEvent.objects.create(interaction=conv, scope="assistant_conversation", raw_text="Ответ", payload={"role":"assistant","data":{"external_usage":{"input_tokens":123,"output_tokens":7,"total_tokens":130,"duration_ms":1000}}})
+        ExternalMCPCall.objects.create(grant=self.grant, tool="read_calculator_settings", arguments="{}", result="{}", status=200, duration_ms=2)
+        url = reverse("assistant_center") + f"?section=usage&grant={self.grant.pk}&conversation={conv.pk}"
+        self.assertContains(self.client.get(url, secure=True), "Копировать JSON")
+        response = self.client.get(url + "&format=json", secure=True)
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertEqual(data["usage"]["total_tokens"], 130)
+        self.assertIsNone(data["usage"]["actual_rub"])
+        self.assertEqual(data["mcp_journal"]["scope"], "integration")
+        self.assertEqual(data["mcp_journal"]["calls"][0]["tool"], "read_calculator_settings")
+        self.assertEqual(data["messages"][0]["text"], "Ответ")
+        another = get_user_model().objects.create_superuser("usage-other", "other@usage.test", "password")
+        other = OwnerInteraction.objects.create(question="Private", context={**ctx,"owner_id":another.pk}, engine_key=conv.engine_key, status="open")
+        self.assertEqual(self.client.get(reverse("assistant_center") + f"?section=usage&grant={self.grant.pk}&conversation={other.pk}&format=json", secure=True).status_code, 404)
+        self.client.force_login(another)
+        self.assertEqual(self.client.get(url + "&format=json", secure=True).status_code, 404)
