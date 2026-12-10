@@ -114,7 +114,8 @@ class ExternalMCPTests(TestCase):
         entry = next(t for t in json.loads(response.content)["result"]["tools"] if t["name"] == PILOT_CALCULATE)
         schema = entry["inputSchema"]
         self.assertEqual(set(schema["required"]), {"product_quantity", "lines"})
-        self.assertNotIn("psadmin_turn_ref", schema["properties"])
+        self.assertIn("psadmin_turn_ref", schema["properties"])
+        self.assertNotIn("psadmin_turn_ref", schema["required"])
         line = schema["properties"]["lines"]["items"]
         self.assertEqual(line["type"], "object")
         self.assertEqual(set(line["required"]), {"category", "quantity"})
