@@ -99,6 +99,31 @@ class ExternalAgentTests(TestCase):
             self.assertIsNone(_grant("Bearer " + raw))
 
     @patch("mysite.external_mcp._enabled", return_value=True)
+    def test_explicit_sheet_printing_learning_across_new_conversations(self, enabled):
+        from core.models import AssistantMemory, AssistantProfile
+        with patch.dict("os.environ", ENV, clear=True):
+            grant, _ = self.issue("Learning", api_url=URL, api_token=TOKEN)
+            AssistantProfile.objects.create(grant=grant, proactivity="off")
+            self.client.post(reverse("assistant_conversation_new"), {"mode": engine_key(grant.pk)})
+            chat = create_conversation(self.owner)
+            rule = "Листовая печать: разные товары — отдельные запуски с отдельной подготовкой."
+            reply = 'Итого 2165,95 руб.\nPSADMIN_MEMORY: ' + json.dumps({"text": rule, "reason": "explicit"}, ensure_ascii=False)
+            with patch("tenders.external_agent_chat.request_completion", return_value=(reply, {"model": "fixture"})):
+                messages = respond(chat, self.owner, "Зафиксируй, что разные товары — разные запуски.")
+            draft = next(m for m in messages if m["kind"] == "confirmation_required")
+            self.assertEqual(draft["data"]["text"], rule)
+            self.assertFalse(AssistantMemory.objects.exists())
+            self.assertFalse(any("PSADMIN_MEMORY:" in m["text"] for m in messages))
+            url = reverse("assistant_conversation_action_confirm", args=[chat.pk, draft["id"]])
+            saved = self.client.post(url, {"accept": "yes", "knowledge_text": rule}, secure=True)
+            self.assertEqual(saved.status_code, 200, saved.content)
+            self.assertEqual(AssistantMemory.objects.get(owner=self.owner).text, rule)
+            fresh = create_conversation(self.owner)
+            with patch("tenders.external_agent_chat.request_completion", return_value=("Два запуска", {"model": "fixture"})) as call:
+                respond(fresh, self.owner, "Рассчитай листовки и наклейки.")
+                self.assertIn(rule, call.call_args.args[1][0]["content"])
+
+    @patch("mysite.external_mcp._enabled", return_value=True)
     def test_pending_config_explicit_adoption_and_mcp_only(self, enabled):
         with patch.dict("os.environ", ENV, clear=True):
             first, raw = self.issue("Existing grant")
