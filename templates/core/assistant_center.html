@@ -68,6 +68,6 @@ body.workspace-embedded:has(.assistant-center--embedded) .app-workspace-stack{di
 <div class="ac-tool-row"><div><strong>Фоновые задачи</strong><small>Длительные и регулярные поручения</small></div><small>В разработке</small></div>
 <div class="ac-tool-row"><div><strong>Внешние коммуникации</strong><small>Письма и сообщения</small></div><small>В разработке</small></div></div>
 <div class="ac-card"><h3>Права сотрудников</h3><p>Права пользователя и права интеграции — верхняя граница доступа ассистента. Текущий внешний агент доступен только владельцу. Подключение менеджеров и наследование их индивидуальных прав требуют отдельной реализации в настройках пользователей PSADMIN; права не расширяются этим экраном.</p></div>
-{% elif section == "usage" %}<div class="ac-card"><h2>Расходы и статистика</h2><p>Статистика токенов и журнал уже доступны в интеграции. Бюджеты, разбивка по навыкам и сверка фактической стоимости — в разработке.</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Открыть статистику</a></div>{% endif %}
+{% elif section == "usage" %}{% include "core/_assistant_usage.html" %}{% endif %}
 </section></div></main>
 {% endblock %}

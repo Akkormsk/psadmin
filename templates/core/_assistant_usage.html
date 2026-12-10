@@ -1,0 +1,35 @@
+<div class="ac-card">
+<h2>Расходы и статистика</h2>
+<div class="ac-grants" aria-label="Период">
+<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period=day{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}" {% if usage_period == "day" %}aria-current="true"{% endif %}>Сегодня</a>
+<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period=week{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}" {% if usage_period == "week" %}aria-current="true"{% endif %}>7 дней</a>
+<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period=month{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}" {% if usage_period == "month" %}aria-current="true"{% endif %}>Месяц</a></div>
+<p><strong>Стоимость: — ₽</strong><br><small>Timeweb возвращает статистику стоимости агента; единица измерения и сверка списаний пока не подтверждены. Лимиты и предупреждения не активны.</small></p>
+<div class="ac-tool-row"><strong>Запросов / ответов с учётом</strong><span>{{ usage_totals.requests }} / {{ usage_totals.turns }}</span></div>
+<div class="ac-tool-row"><strong>Входные токены</strong><span>{{ usage_totals.input_tokens|default_if_none:"—" }}</span></div>
+<div class="ac-tool-row"><strong>Выходные токены</strong><span>{{ usage_totals.output_tokens|default_if_none:"—" }}</span></div>
+<div class="ac-tool-row"><strong>Всего токенов</strong><span>{{ usage_totals.total_tokens|default_if_none:"—" }}</span></div>
+<div class="ac-tool-row"><strong>Кэш чтения</strong><span>{{ usage_totals.cache_read_tokens|default_if_none:"—" }}</span></div>
+<div class="ac-tool-row"><strong>Среднее время ответа</strong><span>{{ usage_totals.average_seconds|default_if_none:"—" }} с</span></div>
+<p><small>Статистика ответов из PSADMIN, включая архив. Не включает неизвестные расходы, внутренние запросы провайдера и расходы вне PSADMIN.</small></p>
+</div>
+<div class="ac-card"><h3>Журнал бесед</h3>
+{% if usage_selected %}
+<p><strong>{{ usage_selected.context.title|default:usage_selected.question }}</strong> · #{{ usage_selected.pk }}</p>
+<p>В JSON входят диалог, метрики ответов, диагностические события беседы и отдельный журнал MCP агента. Вызовы MCP не привязаны к конкретной беседе; история MCP ограничена сутками и 100 записями, длинные записи могут быть обрезаны.</p>
+<label for="ac-diagnostics">Полная диагностика (JSON)</label>
+<textarea id="ac-diagnostics" readonly rows="14" spellcheck="false">{{ usage_export }}</textarea>
+<div class="ac-actions"><button type="button" class="button-success" id="ac-copy-diagnostics">Копировать JSON</button><a class="button-secondary" href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;conversation={{ usage_selected.pk }}&amp;format=json">Скачать JSON</a></div>
+<small id="ac-copy-status" role="status"></small>
+<script>(function(){const input=document.getElementById("ac-diagnostics"), status=document.getElementById("ac-copy-status");document.getElementById("ac-copy-diagnostics").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(input.value);status.textContent="Скопировано";}catch(e){input.focus();input.select();status.textContent="Текст выделен — скопируйте вручную.";}});})();</script>
+<p><small>Выгрузка может содержать конфиденциальные данные компании. Публичная ссылка не создаётся.</small></p>
+{% endif %}
+{% for item in usage_rows %}
+<div class="ac-tool-row"><div><a href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;page={{ usage_page.number }}&amp;conversation={{ item.id }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">{{ item.title }}</a><small>#{{ item.id }}{% if item.archived %} · Архив{% endif %}</small></div><small>{{ item.created_at }}</small></div>
+{% empty %}<p>Нет бесед за выбранный период.</p>{% endfor %}
+{% if usage_page.has_previous %}<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;page={{ usage_page.previous_page_number }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">← Назад</a>{% endif %}
+{% if usage_page.has_next %}<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;page={{ usage_page.next_page_number }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Ещё беседы →</a>{% endif %}
+</div>
+<div class="ac-card"><h3>Журнал MCP агента</h3><p>Последние сутки · до 100 вызовов. Не является журналом конкретной беседы.</p>
+<a href="?section=usage&amp;grant={{ grant.pk }}&amp;format=mcp">Скачать весь журнал MCP (JSON)</a>
+{% for call in usage_calls %}<details class="ac-card"><summary>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}</summary><pre>{{ call.arguments }}</pre><pre>{{ call.result }}</pre></details>{% empty %}<p>Нет сохранённых вызовов.</p>{% endfor %}</div>
