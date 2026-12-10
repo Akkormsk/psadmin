@@ -1,4 +1,4 @@
-"""Native Timeweb Skills management, independent of existing chat/MCP credentials."""
+"""Native Timeweb Skills management using the verified existing API credential or optional separate key."""
 import json
 import re
 from urllib.parse import urlsplit
@@ -74,32 +74,73 @@ def api(token, method, path, payload=None):
 
 
 @sensitive_variables("token")
-def save_management(profile, base_url, token):
-    aid = agent_id(base_url)
+def existing_token(profile, base_url):
+    from .external_agent_access import configuration, completion_url
+    # Use the chat credential only for the exact, verified Timeweb endpoint.
+    agent_id(base_url)
+    config = configuration(profile.grant.owner, "external:" + str(profile.grant_id))
+    if not config or config[0] != completion_url(base_url):
+        raise ManagementError("Сохранённый API-ключ агента недоступен.")
+    return config[1]
+
+
+@sensitive_variables("token")
+def verify_agent(token, access_id, numeric_id):
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", numeric_id):
+        raise ManagementError("Неверный ID управления Timeweb.")
+    actual = api(token, "GET", "/agents/" + numeric_id).get("agent")
+    if not isinstance(actual, dict) or str(actual.get("id")) != numeric_id or str(actual.get("access_id")) != access_id:
+        raise ManagementError("Идентификатор управления не соответствует выбранному агенту.")
+    return numeric_id
+
+
+@sensitive_variables("token")
+def resolve_agent(token, access_id):
+    agents = api(token, "GET", "/agents").get("agents")
+    matches = [a for a in agents if isinstance(a, dict) and str(a.get("access_id")) == access_id] if isinstance(agents, list) else []
+    if len(matches) != 1:
+        raise ManagementError("Не удалось однозначно найти агента Timeweb по идентификатору доступа.")
+    rid = matches[0].get("id")
+    if type(rid) is not int or rid <= 0:
+        raise ManagementError("Timeweb не вернул числовой ID управления.")
+    return verify_agent(token, access_id, str(rid))
+
+
+@sensitive_variables("token")
+def save_management(profile, base_url, token=""):
+    access_id = agent_id(base_url)
     token = token.strip()
-    if not token or len(token) > 4096 or not token.isascii() or any(ord(c) <= 32 or ord(c) >= 127 for c in token):
-        raise ManagementError("Введите отдельный ключ управления Timeweb Cloud без Bearer.")
-    if profile.management_agent_id and profile.management_agent_id != aid:
+    separate = bool(token)
+    if separate and (len(token) > 4096 or not token.isascii() or any(ord(c) <= 32 or ord(c) >= 127 for c in token)):
+        raise ManagementError("Введите ключ Timeweb Cloud без Bearer.")
+    if not separate:
+        token = existing_token(profile, base_url)
+    aid = resolve_agent(token, access_id)
+    if profile.management_agent_id and profile.management_agent_id not in {aid, access_id}:
         raise ManagementError("Агент изменился. Создайте отдельную интеграцию для другого агента.")
-    actual = api(token, "GET", "/agents/" + aid).get("agent")
-    if not isinstance(actual, dict) or identifier(actual.get("id")) != aid:
-        raise ManagementError("Не удалось подтвердить агента по ключу управления.")
-    profile.management_token = management_cipher(profile.grant.owner_id).encrypt(token.encode("ascii"))
+    linked = api(token, "GET", "/agents/" + aid + "/skills").get("agent_skills")
+    if not isinstance(linked, list):
+        raise ManagementError("Не удалось подтвердить доступ к навыкам.")
+    profile.management_token = management_cipher(profile.grant.owner_id).encrypt(token.encode("ascii")) if separate else b""
     profile.management_agent_id = aid
     profile.save(update_fields=["management_token", "management_agent_id", "updated_at"])
 
 
 @sensitive_variables("token")
 def publish(profile, skill, base_url, *, disable=False):
-    aid = agent_id(base_url)
-    if aid != profile.management_agent_id or not profile.management_token:
-        raise ManagementError("Сначала подключите отдельный ключ управления Timeweb Cloud.")
+    access_id = agent_id(base_url)
+    if skill.profile_id != profile.pk:
+        raise ManagementError("Навык относится к другой интеграции.")
+    if not profile.management_agent_id:
+        raise ManagementError("Сначала проверьте доступ к нативным навыкам Timeweb.")
     if skill.sync_uncertain:
         raise ManagementError("Предыдущая операция не подтверждена. Сверьте навык в Timeweb; повтор заблокирован.")
     try:
-        token = management_cipher(profile.grant.owner_id).decrypt(bytes(profile.management_token)).decode("ascii")
+        token = management_cipher(profile.grant.owner_id).decrypt(bytes(profile.management_token)).decode("ascii") if profile.management_token else existing_token(profile, base_url)
     except (InvalidToken, UnicodeError):
         raise ManagementError("Ключ управления недоступен.") from None
+    # Identity is checked on every mutation, including after a credential or URL change.
+    aid = verify_agent(token, access_id, profile.management_agent_id)
     agent_path = "/agents/" + aid + "/skills"
     payload = {"name": skill.name, "when_to_use": skill.when_to_use, "instruction": skill.instruction}
     # Never adopt a pre-existing skill by name or overwrite changes made elsewhere.

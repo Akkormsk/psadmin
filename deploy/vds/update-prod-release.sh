@@ -192,3 +192,7 @@ docker exec psadmin-test-test-web-1 python manage.py shell --no-imports -c 'from
 docker ps --format '{{.Names}} {{.Status}}'
 docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}'
 echo "PROD_VERIFIED $sha; existing PROD DB retained, shared EIS quota enabled."
+# Explicit first skill initialization, after the release is healthy. Failure must not roll back PROD.
+if ! docker exec psadmin-web-1 python manage.py shell --no-imports -c 'from core.assistant_first_skill import publish_first_skill; print("FIRST_SKILL:", publish_first_skill())'; then
+  echo "FIRST_SKILL: execution not confirmed; inspect before any retry."
+fi
