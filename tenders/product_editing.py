@@ -1089,6 +1089,9 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     snapshot_steps = snapshot['steps']
     if step_id not in {step['id'] for step in snapshot_steps} or mode not in ('unit', 'total') or action not in ('set', 'automatic'):
         raise ValueError('Некорректный этап или способ ввода.')
+    if action == 'set' and isinstance(amount, str):
+        # The price field accepts grouped amounts; normalize them before Decimal validation.
+        amount = ''.join(amount.split())
     value = _number(amount) if action == 'set' else None
     if value is not None and value != value.quantize(Decimal('0.01')):
         raise ValueError('Укажите цену с точностью до копейки.')
