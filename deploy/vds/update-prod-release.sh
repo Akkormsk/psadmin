@@ -153,6 +153,9 @@ offline python manage.py migrate --check
 offline python scripts/verify_release_financial_data.py compare /proof/baseline.json
 docker exec psadmin-db-1 psql -XAt -U psadmin -d psadmin -v ON_ERROR_STOP=1 -c 'SELECT id FROM tenders_workboardcard ORDER BY id' > "$private/cards.after"
 cmp "$private/cards.before" "$private/cards.after"
+# Owner-approved initial instructions: only create an absent profile after verifying
+# the old data. Never overwrite a saved profile or touch the connection credentials.
+offline python manage.py shell --no-imports -c 'from mysite.external_mcp import _enabled, public_host; assert _enabled() and public_host()=="admin.psodin.ru"; from core.assistant_initial_settings import initialize_timeweb_luna; print("Assistant profile:", initialize_timeweb_luna())'
 # Enable the shared ledger only while all former consumers are stopped.
 gate_activated=1
 new run --rm -T --no-deps -e TENDER_DISCOVERY_BACKGROUND_ENABLED=1 -e MODULBANK_AUTOSYNC_ENABLED=0 -e OASIS_AUTOSYNC_ENABLED=0 web python manage.py shell --no-imports -c 'exec(open("scripts/activate_shared_intake_budget.py").read())'

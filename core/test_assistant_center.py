@@ -101,3 +101,35 @@ class AssistantCenterTests(TestCase):
         for section in ("agent","instructions","skills","integrations","memory","tools","usage","interface"):
             self.assertContains(home, 'data-assistant-section="' + section + '"')
         self.assertNotContains(home, "Все настройки ассистента →")
+
+    def test_initial_settings_only_for_existing_prod_agent_without_profile(self):
+        from .assistant_initial_settings import initialize_timeweb_luna, PROD_AGENT_URL, INITIAL_INSTRUCTIONS
+        self.assertIn("skipped", initialize_timeweb_luna())
+        # Explicitly use the intended ID in the test, independent of sequence state.
+        grant = ExternalMCPGrant.objects.filter(pk=1).first()
+        if grant is None:
+            grant = ExternalMCPGrant.objects.create(pk=1, owner=self.owner, name="Timeweb Luna", digest="b"*64, tools=["read_calculator_settings"])
+            connection = ExternalAgentConnection.objects.create(owner=self.owner, grant=grant, base_url=PROD_AGENT_URL, encrypted_token=b"preserved-secret")
+        else:
+            grant.name = "Timeweb Luna"
+            grant.save(update_fields=["name"])
+            connection = grant.agent_connection
+            connection.base_url = PROD_AGENT_URL
+            connection.save(update_fields=["base_url"])
+        encrypted = bytes(connection.encrypted_token)
+        digest = grant.digest
+        self.assertEqual(initialize_timeweb_luna(), "initialized")
+        profile = AssistantProfile.objects.get(grant=grant)
+        self.assertEqual(profile.instructions, INITIAL_INSTRUCTIONS)
+        self.assertEqual(profile.proactivity, "important")
+        profile.instructions = ""
+        profile.proactivity = "off"
+        profile.save()
+        self.assertIn("preserved", initialize_timeweb_luna())
+        profile.refresh_from_db()
+        self.assertEqual(profile.instructions, "")
+        self.assertEqual(profile.proactivity, "off")
+        connection.refresh_from_db()
+        grant.refresh_from_db()
+        self.assertEqual(bytes(connection.encrypted_token), encrypted)
+        self.assertEqual(grant.digest, digest)
