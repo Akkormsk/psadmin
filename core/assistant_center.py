@@ -40,7 +40,11 @@ def chat_settings(grant_id):
     if profile and profile.instructions.strip():
         parts.append("Настройки владельца: " + profile.instructions.strip())
     if profile and profile.proactivity in PROACTIVITY:
-        parts.append(PROACTIVITY[profile.proactivity] + " Назови конкретный факт или правило, зачем оно пригодится и куда сохранить. Не предлагай запоминать разовые сделки, цены, статусы, секреты, персональные данные или непроверенные предположения. Не повторяй отвергнутые предложения в этой беседе. Не утверждай, что память или навык обновлены: сейчас это только предложение владельцу, без автоматической записи.")
+        parts.append(PROACTIVITY[profile.proactivity] + " Назови конкретный факт или правило, зачем оно пригодится и куда сохранить. Не предлагай запоминать разовые сделки, цены, статусы, секреты, персональные данные или непроверенные предположения. Не повторяй отвергнутые предложения в этой беседе. Не утверждай, что память или навык обновлены до подтверждения владельца в карточке PSADMIN.")
+    from .assistant_learning import LEARNING_PROTOCOL
+    parts.append(LEARNING_PROTOCOL)
+    if not profile or profile.proactivity == "off":
+        parts.append("Проактивность выключена: предложения только по явной просьбе владельца.")
     memory = memory_context(grant.owner_id)
     if memory:
         parts.append(memory)

@@ -224,6 +224,8 @@ def conversation_action_confirm(request, conversation_id, event_id):
     if request.method != "POST":
         return HttpResponseBadRequest("POST required")
     with transaction.atomic():
+        from django.contrib.auth import get_user_model
+        get_user_model().objects.select_for_update().get(pk=request.user.pk)
         conversation = conversation_for_user(request.user, conversation_id)
         if not conversation:
             return JsonResponse({"detail": "Беседа не найдена"}, status=404)
@@ -237,6 +239,21 @@ def conversation_action_confirm(request, conversation_id, event_id):
         event = conversation.feedback_events.filter(pk=event_id).first()
         payload = event.payload if event else {}
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
+        from core.assistant_learning import ORIGIN, confirm_proposal
+        if data.get("origin") == ORIGIN:
+            if (not request.is_secure() or engine_id(conversation.engine_key) is None
+                    or conversation.context.get("external_turn") != "done"):
+                return JsonResponse({"detail": "Подтверждение знания недоступно."}, status=409)
+            if request.POST.get("accept") not in {"yes", "no"}:
+                return JsonResponse({"detail": "Выберите принять или отклонить."}, status=400)
+            try:
+                receipt, replayed = confirm_proposal(conversation, request.user, event_id,
+                    accept=request.POST["accept"] == "yes", edited_text=request.POST.get("knowledge_text"))
+            except ValueError as exc:
+                return JsonResponse({"detail": str(exc)}, status=409)
+            messages = serialize_messages(conversation)
+            return JsonResponse({"messages": messages, "usage": dialogue_usage(messages),
+                                 "receipt": receipt, "replayed": replayed})
         if conversation.engine_key == "hermes" and conversation.context.get("hermes_turn", {}).get("state") in {"running", "unknown"}:
             return JsonResponse({"detail": "Дождитесь завершения или сверки запуска Hermes"}, status=409)
         if engine_id(conversation.engine_key) is not None:
