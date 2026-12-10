@@ -16,7 +16,7 @@
 <div class="ac-card"><h3>Журнал бесед</h3>
 {% if usage_selected %}
 <p><strong>{{ usage_selected.context.title|default:usage_selected.question }}</strong> · #{{ usage_selected.pk }}</p>
-<p>В JSON входят диалог, метрики ответов, диагностические события беседы и отдельный журнал MCP агента. Вызовы MCP не привязаны к конкретной беседе; история MCP ограничена сутками и 100 записями, длинные записи могут быть обрезаны.</p>
+<p>В JSON входят диалог, метрики ответов, диагностические события и вызовы MCP с подтверждённой привязкой к этой беседе. Старые и непомеченные вызовы доступны только в общем журнале. История MCP ограничена сутками и 100 записями на агента.</p>
 <label for="ac-diagnostics">Полная диагностика (JSON)</label>
 <textarea id="ac-diagnostics" readonly rows="14" spellcheck="false">{{ usage_export }}</textarea>
 <div class="ac-actions"><button type="button" class="button-success" id="ac-copy-diagnostics">Копировать JSON</button><a class="button-secondary" href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;conversation={{ usage_selected.pk }}&amp;format=json">Скачать JSON</a></div>
@@ -30,6 +30,6 @@
 {% if usage_page.has_previous %}<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;page={{ usage_page.previous_page_number }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">← Назад</a>{% endif %}
 {% if usage_page.has_next %}<a href="?section=usage&amp;grant={{ grant.pk }}&amp;period={{ usage_period }}&amp;page={{ usage_page.next_page_number }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Ещё беседы →</a>{% endif %}
 </div>
-<div class="ac-card"><h3>Журнал MCP агента</h3><p>Последние сутки · до 100 вызовов. Не является журналом конкретной беседы.</p>
+<div class="ac-card"><h3>Журнал MCP агента</h3><p>Последние сутки · до 100 вызовов по агенту, включая старые и непомеченные вызовы.</p>
 <a href="?section=usage&amp;grant={{ grant.pk }}&amp;format=mcp">Скачать весь журнал MCP (JSON)</a>
-{% for call in usage_calls %}<details class="ac-card"><summary>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}</summary><pre>{{ call.arguments }}</pre><pre>{{ call.result }}</pre></details>{% empty %}<p>Нет сохранённых вызовов.</p>{% endfor %}</div>
+{% for call in usage_calls %}<details class="ac-card"><summary>{{ call.created_at|date:"H:i:s" }} · {{ call.tool }} · {{ call.duration_ms }} мс · HTTP {{ call.status }}{% if call.conversation_id %} · Беседа #{{ call.conversation_id }}{% else %} · Без привязки{% endif %}</summary><pre>{{ call.arguments }}</pre><pre>{{ call.result }}</pre></details>{% empty %}<p>Нет сохранённых вызовов.</p>{% endfor %}</div>

@@ -57,12 +57,14 @@ def usage_context(request, grant):
         raise Http404
     export = None
     if conversation or request.GET.get("format") == "mcp":
-        # No exact conversation correlation exists for historical READ calls.
-        mcp = {"scope": "integration", "integration_id": grant.pk,
-               "retention": "last 24 hours, up to 100 saved calls; not conversation-specific; long records may be truncated",
+        selected_calls = grant.calls.filter(created_at__gte=now - timedelta(days=1), conversation_id=conversation.pk).order_by("-pk")[:100] if conversation else calls
+        mcp = {"scope": "conversation" if conversation else "integration", "integration_id": grant.pk,
+               "conversation_id": conversation.pk if conversation else None,
+               "retention": "last 24 hours, up to 100 saved calls per integration; long records may be truncated",
+               "correlation": "only verified turn references; old or untagged calls are omitted from conversation export",
                "calls": [{"id": c.pk, "created_at": c.created_at.isoformat(), "tool": c.tool,
-                          "duration_ms": c.duration_ms, "status": c.status,
-                          "arguments": c.arguments, "result": c.result} for c in calls]}
+                          "duration_ms": c.duration_ms, "status": c.status, "conversation_id": c.conversation_id,
+                          "arguments": c.arguments, "result": c.result} for c in selected_calls]}
         export = {"exported_at": now.isoformat(), "mcp_journal": mcp}
         if conversation:
             messages = serialize_messages(conversation)

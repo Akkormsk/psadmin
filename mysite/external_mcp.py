@@ -166,13 +166,24 @@ class ExternalMCPMiddleware:
                        ("Accept", "Content-Type", "MCP-Protocol-Version", "Mcp-Session-Id")
                        if k in request.headers}
             headers["Host"] = host
+            from core.mcp_correlation import JournalBridge, verified_conversation_id
+            conversation_id = None
+            try:
+                call = json.loads(body)
+                if isinstance(call, dict) and call.get("method") == "tools/call":
+                    params = call.get("params") or {}
+                    args = params.get("arguments") or {} if isinstance(params, dict) else {}
+                    if isinstance(args, dict):
+                        conversation_id = verified_conversation_id(digest, args.get("psadmin_turn_ref"))
+            except (ValueError, TypeError, UnicodeError):
+                pass
             started = time.monotonic()
-            status, data, reply = async_to_sync(dispatch_mcp)(bridge, host, request.method, body, headers)
+            status, data, reply = async_to_sync(dispatch_mcp)(JournalBridge(bridge), host, request.method, body, headers)
             from core.mcp_journal import record_call
             if len(data) > MAX_RESPONSE:
-                record_call(digest, body, 502, b'', round((time.monotonic() - started) * 1000))
+                record_call(digest, body, 502, b'', round((time.monotonic() - started) * 1000), conversation_id=conversation_id)
                 return _response(502)
-            record_call(digest, body, status, data, round((time.monotonic() - started) * 1000))
+            record_call(digest, body, status, data, round((time.monotonic() - started) * 1000), conversation_id=conversation_id)
             return _response(status, data, {k: v for k, v in reply.items() if k.lower() in
                 {"content-type", "mcp-protocol-version", "mcp-session-id", "retry-after", "allow"}})
         except Exception:
