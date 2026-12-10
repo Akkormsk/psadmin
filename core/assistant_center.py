@@ -107,6 +107,16 @@ def center(request):
                             raise ValueError("Неизвестный режим.")
                         profile.proactivity = mode
                         profile.save(update_fields=["proactivity", "updated_at"])
+                    elif action == "tool_switches":
+                        if section != "tools":
+                            raise ValueError("Откройте раздел инструментов.")
+                        read = request.POST.get("read_enabled", "off")
+                        write = request.POST.get("write_enabled", "off")
+                        if read not in {"on", "off"} or write not in {"on", "off"}:
+                            raise ValueError("Некорректный режим.")
+                        profile.read_enabled = read == "on"
+                        profile.write_enabled = write == "on"
+                        profile.save(update_fields=["read_enabled", "write_enabled", "updated_at"])
                     elif action == "management":
                         if not request.is_secure():
                             raise PermissionDenied
@@ -145,5 +155,10 @@ def center(request):
         except (ValueError, AssistantProfile.DoesNotExist):
             error = "Не удалось сохранить настройки."
     skills = list(profile.skills.order_by("pk")) if profile else []
+    from .mcp_access import tool_switches, permission_rows
+    read_enabled, write_enabled = tool_switches(grant) if grant else (False, False)
+    rows = permission_rows(request.user, grant.tools) if grant and section == "tools" else []
+    counts = {kind: sum(cell["count"] for row in rows for cell in row["cells"] if cell["kind"] == kind) for kind in ("read", "write")}
     return render(request, "core/assistant_center.html", {"sections": SECTIONS, "section": section,
-        "grants": grants, "grant": grant, "profile": profile, "skills": skills, "error": error})
+        "grants": grants, "grant": grant, "profile": profile, "skills": skills, "error": error,
+        "read_enabled": read_enabled, "write_enabled": write_enabled, "tool_counts": counts})

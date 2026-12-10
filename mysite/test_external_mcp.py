@@ -369,3 +369,34 @@ class ExternalMCPTests(TestCase):
             self.assertEqual(WorkBoard.objects.filter(name="Synthetic board confirmed").count(), 1)
             self.assertTrue(self.client.post(url, {"accept": "yes"}, secure=True, HTTP_HOST=HOST).json()["replayed"])
             self.assertEqual(WorkBoard.objects.filter(name="Synthetic board confirmed").count(), 1)
+
+    def test_tool_switches_filter_managed_bearer_without_expanding_grants(self):
+        from core.models import AssistantProfile, ExternalMCPGrant
+        from core.mcp_access import effective_tools
+        from tenders.external_action_pilot import grant_for_conversation
+        from types import SimpleNamespace
+        grant = ExternalMCPGrant.objects.create(owner=self.actor, name="Switches", digest=self.digest,
+            tools=["read_cash_transactions", "action_cash_transaction_create", "action_calculator_sheet_calculate"])
+        profile = AssistantProfile.objects.create(grant=grant, read_enabled=True, write_enabled=False)
+        auth = "Bearer " + self.token
+        allowed = _grant(auth)[2]
+        self.assertIn("read_cash_transactions", allowed)
+        self.assertIn("action_calculator_sheet_calculate", allowed)
+        self.assertNotIn("action_cash_transaction_create", allowed)
+        self.assertNotIn("action_status", allowed)
+        conversation = SimpleNamespace(context={"integration_id": grant.pk}, engine_key=f"external:{grant.pk}")
+        self.assertIsNone(grant_for_conversation(self.actor, conversation, action_name="action_cash_transaction_create"))
+        profile.read_enabled = False
+        profile.write_enabled = True
+        profile.save()
+        allowed = _grant(auth)[2]
+        self.assertNotIn("read_cash_transactions", allowed)
+        self.assertNotIn("describe_read", allowed)
+        self.assertNotIn("action_calculator_sheet_calculate", allowed)
+        self.assertIn("action_cash_transaction_create", allowed)
+        self.assertIsNotNone(grant_for_conversation(self.actor, conversation, action_name="action_cash_transaction_create"))
+        profile.write_enabled = False
+        profile.save()
+        self.assertEqual(_grant(auth)[2], frozenset())
+        self.assertEqual(effective_tools(grant), frozenset())
+        self.assertEqual(grant.tools, ["read_cash_transactions", "action_cash_transaction_create", "action_calculator_sheet_calculate"])

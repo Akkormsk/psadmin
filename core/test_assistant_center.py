@@ -162,3 +162,24 @@ class AssistantCenterTests(TestCase):
         with self.assertRaises(ManagementError):
             publish(profile, skill, self.connection.base_url)
         self.assertEqual(api.call_count, 1)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_tool_switches_do_not_change_explicit_grants_or_credentials(self, enabled):
+        url = reverse("assistant_center") + f"?grant={self.grant.pk}&section=tools"
+        page = self.client.get(url, secure=True)
+        self.assertContains(page, "Чтение данных")
+        self.assertContains(page, "Права сотрудников")
+        self.assertEqual(self.client.post(url, {"action": "tool_switches", "write_enabled": "on"}, secure=True).status_code, 302)
+        profile = AssistantProfile.objects.get(grant=self.grant)
+        self.assertFalse(profile.read_enabled)
+        self.assertTrue(profile.write_enabled)
+        self.grant.refresh_from_db()
+        self.connection.refresh_from_db()
+        self.assertEqual(self.grant.tools, ["read_calculator_settings"])
+        self.assertEqual(bytes(self.connection.encrypted_token), b"existing-secret")
+        self.assertEqual(self.client.post(url, {"action": "tool_switches", "read_enabled": "on", "write_enabled": "on"}, secure=True).status_code, 302)
+        profile.refresh_from_db()
+        self.assertTrue(profile.read_enabled)
+        manager = get_user_model().objects.create_user("manager-control", password="password")
+        self.client.force_login(manager)
+        self.assertEqual(self.client.post(url, {"action": "tool_switches"}, secure=True).status_code, 403)

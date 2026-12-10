@@ -60,14 +60,16 @@ def _grant(auth):
     except DatabaseError:
         return None
     if managed is not None:
-        from core.mcp_access import external_action_catalogue
+        from core.mcp_access import external_action_catalogue, effective_tools
         actions = external_action_catalogue(managed.owner)
         tools = managed.tools
         if (managed.revoked_at is not None or (managed.expires_at is not None and managed.expires_at <= timezone.now())
                 or not isinstance(tools, list) or not 1 <= len(tools) <= 128
                 or any(not isinstance(t, str) or (t not in actions and not re.fullmatch(r"read_[A-Za-z0-9_]{1,100}", t)) for t in tools)):
             return None
-        allowed = frozenset(tools) | {"describe_read"}
+        allowed = effective_tools(managed, actions)
+        if any(name.startswith("read_") for name in allowed):
+            allowed |= {"describe_read"}
         if any(name in allowed and not t["mcp_direct_read"] for name, t in actions.items()):
             allowed |= {"action_status"}
         return digest, managed.owner_id, allowed
