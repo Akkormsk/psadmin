@@ -89,6 +89,8 @@ class ExternalAgentConnection(models.Model):
 
 class ExternalMCPCall(models.Model):
     grant = models.ForeignKey(ExternalMCPGrant, on_delete=models.CASCADE, related_name="calls")
+    # Only set after verifying a host-generated active turn reference and the grant.
+    conversation_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     tool = models.CharField(max_length=120)
     arguments = models.TextField()
     result = models.TextField()

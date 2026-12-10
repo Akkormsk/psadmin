@@ -193,3 +193,30 @@ class ExternalAgentTests(TestCase):
             self.assertNotIn("external_turn_ref_digest", chat.context)
             self.assertTrue(any(m["kind"] == "confirmation_required" for m in messages))
             self.assertFalse(CashTransaction.objects.exists())
+
+    def test_mcp_correlation_requires_exact_active_grant_and_turn(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.mcp_correlation import verified_conversation_id, JournalBridge
+        from core.models import ExternalMCPGrant
+        from tenders.models import OwnerInteraction
+        from tenders.external_action_pilot import turn_digest
+        from unittest.mock import Mock
+        from django.contrib.auth import get_user_model
+        actor = get_user_model().objects.create_superuser("journal-actor", password="x")
+        grant = ExternalMCPGrant.objects.create(owner=actor, name="Journal", digest="f"*64, tools=["read_cash_transactions"])
+        ref = "a"*32
+        ctx = {"kind":"assistant_conversation", "owner_id":actor.pk, "integration_id":grant.pk,
+               "external_turn":"running", "external_turn_ref_digest":turn_digest(ref),
+               "external_turn_started_at":timezone.now().isoformat()}
+        chat = OwnerInteraction.objects.create(question="Journal", status="open", engine_key=f"external:{grant.pk}", context=ctx)
+        self.assertEqual(verified_conversation_id(grant.digest, ref), chat.pk)
+        self.assertIsNone(verified_conversation_id("e"*64, ref))
+        self.assertIsNone(verified_conversation_id(grant.digest, "b"*32))
+        chat.context["external_turn_started_at"] = (timezone.now()-timedelta(minutes=6)).isoformat()
+        chat.save(update_fields=["context"])
+        self.assertIsNone(verified_conversation_id(grant.digest, ref))
+        bridge = Mock()
+        wrapper = JournalBridge(bridge)
+        wrapper.call_tool("read_cash_transactions", {"plan":{"fields":["id"]}, "psadmin_turn_ref":ref})
+        bridge.call_tool.assert_called_once_with("read_cash_transactions", {"plan":{"fields":["id"]}})

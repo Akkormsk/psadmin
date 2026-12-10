@@ -118,19 +118,22 @@ def respond_native(conversation, user, text, context=None, attachments=None):
     history = [{"role": m["role"], "content": m["text"]}
                for m in previous_messages
                if m["kind"] == "text" and m["role"] in {"user", "assistant"}]
+    ref = new_turn_ref()
+    state.update(external_turn_ref_digest=turn_digest(ref),
+                 external_turn_started_at=timezone.now().isoformat())
+    history.insert(0, {"role": "system", "content":
+        "PSADMIN: текущая ссылка хода psadmin_turn_ref=" + ref +
+        ". Передавай её во всех вызовах MCP (включая чтение и калькуляторы), если поле доступно. "
+        "Это служебная метка журнала; не показывай пользователю."})
     if grant_for_conversation(user, conversation):
-        ref = new_turn_ref()
-        state.update(external_turn_ref_digest=turn_digest(ref),
-                     external_turn_started_at=timezone.now().isoformat())
         receipts = [{"request_id": m["data"].get("request_id"), "status": m["data"].get("status")}
                     for m in previous_messages if m["kind"] == "external_action_receipt"][-10:]
-        history.insert(0, {"role": "system", "content":
-            "PSADMIN: текущая ссылка хода psadmin_turn_ref=" + ref +
-            ". Передавайте её без изменений в ACTION, который готовит запись, и action_status. "
+        history[0]["content"] += (
+            "\nПередавайте ссылку без изменений в ACTION, который готовит запись, и action_status. "
             "Не показывайте ссылку пользователю. Не утверждайте, что действие выполнено, "
             "если инструмент вернул waiting_confirmation: владелец подтверждает в PSADMIN. "
             "Не пытайтесь подтвердить сами. Результаты прежних подтверждений: " +
-            json.dumps(receipts, ensure_ascii=False)})
+            json.dumps(receipts, ensure_ascii=False))
     from core.assistant_center import chat_settings
     extra = chat_settings(state["integration_id"])
     if extra:

@@ -192,7 +192,8 @@ class AssistantCenterTests(TestCase):
         ctx = {"kind":"assistant_conversation", "owner_id":self.owner.pk, "integration_id":self.grant.pk, "title":"Диагностика"}
         conv = OwnerInteraction.objects.create(question="Диагностика", context=ctx, engine_key=f"external:{self.grant.pk}", status="archived")
         OwnerFeedbackEvent.objects.create(interaction=conv, scope="assistant_conversation", raw_text="Ответ", payload={"role":"assistant","data":{"external_usage":{"input_tokens":123,"output_tokens":7,"total_tokens":130,"duration_ms":1000}}})
-        ExternalMCPCall.objects.create(grant=self.grant, tool="read_calculator_settings", arguments="{}", result="{}", status=200, duration_ms=2)
+        ExternalMCPCall.objects.create(grant=self.grant, conversation_id=conv.pk, tool="read_calculator_settings", arguments="{}", result="{}", status=200, duration_ms=2)
+        ExternalMCPCall.objects.create(grant=self.grant, tool="unlinked", arguments="{}", result="{}", status=200, duration_ms=2)
         url = reverse("assistant_center") + f"?section=usage&grant={self.grant.pk}&conversation={conv.pk}"
         self.assertContains(self.client.get(url, secure=True), "Копировать JSON")
         response = self.client.get(url + "&format=json", secure=True)
@@ -200,7 +201,8 @@ class AssistantCenterTests(TestCase):
         data = json.loads(response.content)
         self.assertEqual(data["usage"]["total_tokens"], 130)
         self.assertIsNone(data["usage"]["actual_rub"])
-        self.assertEqual(data["mcp_journal"]["scope"], "integration")
+        self.assertEqual(data["mcp_journal"]["scope"], "conversation")
+        self.assertEqual(len(data["mcp_journal"]["calls"]), 1)
         self.assertEqual(data["mcp_journal"]["calls"][0]["tool"], "read_calculator_settings")
         self.assertEqual(data["messages"][0]["text"], "Ответ")
         another = get_user_model().objects.create_superuser("usage-other", "other@usage.test", "password")

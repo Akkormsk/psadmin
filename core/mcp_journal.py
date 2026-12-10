@@ -15,7 +15,7 @@ def _bounded(value):
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + " … [обрезано]"
 
 
-def record_call(digest, body, status, data, duration_ms):
+def record_call(digest, body, status, data, duration_ms, *, conversation_id=None):
     try:
         request = json.loads(body)
         if not isinstance(request, dict) or request.get("method") != "tools/call":
@@ -35,7 +35,7 @@ def record_call(digest, body, status, data, duration_ms):
             if grant is None:
                 return  # Old environment-only grants have no managed journal.
             ExternalMCPCall.objects.create(
-                grant=grant, tool=params["name"][:120],
+                grant=grant, conversation_id=conversation_id, tool=params["name"][:120],
                 arguments=_bounded(arguments), result=_bounded(result),
                 status=status, duration_ms=max(0, duration_ms),
             )
