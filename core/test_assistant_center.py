@@ -1,0 +1,103 @@
+from unittest.mock import patch
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from .assistant_center import chat_settings
+from .models import AssistantProfile, AssistantSkill, ExternalAgentConnection, ExternalMCPGrant
+from .timeweb_management import agent_id, ManagementError, management_cipher, publish
+
+
+class AssistantCenterTests(TestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_superuser("owner-control", "owner@example.com", "password")
+        self.grant = ExternalMCPGrant.objects.create(owner=self.owner, name="Timeweb", digest="a"*64, tools=["read_calculator_settings"])
+        self.connection = ExternalAgentConnection.objects.create(owner=self.owner, grant=self.grant, base_url="https://agent.timeweb.cloud/api/v1/cloud-ai/agents/123/v1", encrypted_token=b"existing-secret", api_model="openai/gpt-6-luna")
+        self.client.force_login(self.owner)
+        self.url = reverse("assistant_center") + f"?grant={self.grant.pk}&section=skills"
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_draft_edit_and_credentials_untouched(self, enabled):
+        self.assertEqual(self.client.post(self.url, {"action":"sheet_draft"}).status_code, 302)
+        skill = AssistantSkill.objects.get()
+        self.assertEqual(skill.revision, 1)
+        self.assertFalse(skill.remote_enabled)
+        self.assertEqual(self.client.post(self.url, {"action":"skill_save", "skill_id":skill.pk, "revision":1, "name":skill.name, "when_to_use":skill.when_to_use, "instruction":"Новое правило"}).status_code, 302)
+        skill.refresh_from_db()
+        self.assertEqual(skill.revision, 2)
+        self.assertEqual(skill.history[0]["revision"], 1)
+        self.connection.refresh_from_db()
+        self.grant.refresh_from_db()
+        self.assertEqual(bytes(self.connection.encrypted_token), b"existing-secret")
+        self.assertEqual(self.grant.digest, "a"*64)
+        self.assertEqual(self.grant.tools, ["read_calculator_settings"])
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_settings_scope_and_proactivity(self, enabled):
+        self.assertEqual(self.client.post(self.url, {"action":"instructions","instructions":"Используй штатный калькулятор."}).status_code, 302)
+        self.assertEqual(self.client.post(self.url, {"action":"proactivity","proactivity":"important"}).status_code, 302)
+        self.assertIn("не более одного", chat_settings(self.grant.pk))
+        self.assertIn("штатный калькулятор", chat_settings(self.grant.pk))
+        another = get_user_model().objects.create_superuser("other-control", "other@example.com", "password")
+        self.client.force_login(another)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    @patch("core.timeweb_management.api")
+    def test_native_create_connect_verify(self, api):
+        profile = AssistantProfile.objects.create(grant=self.grant, management_agent_id="123", management_token=management_cipher(self.owner.pk).encrypt(b"management"))
+        skill = AssistantSkill.objects.create(profile=profile, name="Skill", when_to_use="For test", instruction="Rules")
+        api.side_effect = [{"skill":{"id":456,"current_version":1}}, {}, {"agent_skills":[{"skill_id":456,"is_connected":True,"is_enabled":True,"pinned_version":1}]}]
+        publish(profile, skill, self.connection.base_url)
+        skill.refresh_from_db()
+        self.assertEqual(skill.remote_id, "456")
+        self.assertTrue(skill.remote_enabled)
+        self.assertEqual(skill.published_revision, 1)
+        self.assertEqual(api.call_args_list[0].args[0:3], ("management","POST","/skills"))
+        self.assertEqual(api.call_args_list[1].args[3], {"skill_ids":[456]})
+        with self.assertRaises(ManagementError):
+            agent_id("https://example.com/api/v1/cloud-ai/agents/123/v1")
+
+    @patch("core.timeweb_management.api")
+    def test_uncertain_create_blocks_repeat(self, api):
+        from .timeweb_management import UncertainManagementError
+        profile = AssistantProfile.objects.create(grant=self.grant, management_agent_id="123", management_token=management_cipher(self.owner.pk).encrypt(b"management"))
+        skill = AssistantSkill.objects.create(profile=profile, name="Skill", when_to_use="For test", instruction="Rules")
+        api.side_effect = UncertainManagementError("Uncertain")
+        with self.assertRaises(UncertainManagementError):
+            publish(profile, skill, self.connection.base_url)
+        skill.refresh_from_db()
+        self.assertTrue(skill.sync_uncertain)
+        with self.assertRaises(ManagementError):
+            publish(profile, skill, self.connection.base_url)
+        self.assertEqual(api.call_count, 1)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_integrations_moved_and_proactivity_grouped(self, enabled):
+        old = reverse("data") + "?tab=integrations"
+        new = reverse("assistant_center") + "?section=integrations"
+        self.assertRedirects(self.client.get(old, secure=True), new, fetch_redirect_response=False)
+        self.assertEqual(self.client.post(old, {"action": "revoke", "grant_id": self.grant.pk}, secure=True).status_code, 405)
+        self.assertNotContains(self.client.get(reverse("data"), secure=True), "?tab=integrations")
+        self.assertContains(self.client.get(new, secure=True), f'id="integration-{self.grant.pk}"')
+        page = self.client.get(reverse("assistant_center") + f"?section=instructions&grant={self.grant.pk}", secure=True)
+        self.assertContains(page, "Проактивность и обучение")
+        self.assertNotContains(page, "section=proactivity")
+        self.grant.refresh_from_db()
+        self.assertIsNone(self.grant.revoked_at)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_embedded_settings_use_same_origin_and_keep_workspace_on_save(self, enabled):
+        url = reverse("assistant_center") + f"?section=instructions&grant={self.grant.pk}&workspace=1"
+        response = self.client.get(url, secure=True)
+        self.assertEqual(response.headers.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertContains(response, "assistant-center--embedded")
+        self.assertNotContains(response, 'id="assistant-launcher"')
+        saved = self.client.post(url, {"action":"instructions","instructions":"Проверка"}, secure=True)
+        self.assertEqual(saved.status_code, 302)
+        self.assertIn("workspace=1", saved.headers["Location"])
+        self.assertContains(self.client.get(saved.headers["Location"], secure=True), "Проверка")
+        home = self.client.get(reverse("data"), secure=True)
+        self.assertContains(home, 'id="assistant-settings-frame"')
+        for section in ("agent","instructions","skills","integrations","memory","tools","usage","interface"):
+            self.assertContains(home, 'data-assistant-section="' + section + '"')
+        self.assertNotContains(home, "Все настройки ассистента →")

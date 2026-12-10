@@ -11,7 +11,7 @@ class ManagedMCPGrantTests(TestCase):
     def setUp(self):
         self.owner = get_user_model().objects.create_superuser("mcp-owner", password="test")
         self.manager = get_user_model().objects.create_user("mcp-manager", password="test")
-        self.url = reverse("data") + "?tab=integrations"
+        self.url = reverse("assistant_center") + "?section=integrations"
 
     def test_manager_cannot_access_data(self):
         self.client.force_login(self.manager)
@@ -111,7 +111,7 @@ class ManagedMCPGrantTests(TestCase):
         all_tools = [name for name, _ in read_options(self.owner)]
         payload = {"action": "permissions", "grant_id": grant.pk, "tools": all_tools}
         updated = self.client.post(self.url, payload, secure=True)
-        self.assertRedirects(updated, f"/data/?tab=integrations&integration={grant.pk}#integration-{grant.pk}", fetch_redirect_response=False)
+        self.assertRedirects(updated, f"/assistant/settings/?section=integrations&integration={grant.pk}#integration-{grant.pk}", fetch_redirect_response=False)
         grant.refresh_from_db()
         self.assertEqual(initial, (grant.pk, grant.digest, grant.expires_at, grant.created_at, grant.name))
         self.assertEqual(_grant("Bearer " + token)[2], set(all_tools) | {"describe_read"})
