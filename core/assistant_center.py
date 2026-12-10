@@ -14,7 +14,7 @@ from . import timeweb_management
 
 SECTIONS = [
     ("agent", "Агент и модель"), ("instructions", "Основные инструкции"),
-    ("skills", "Навыки"), ("proactivity", "Проактивность"),
+    ("skills", "Навыки"), ("integrations", "Интеграции и доступ"),
     ("memory", "Память"), ("tools", "Инструменты"), ("usage", "Расходы и статистика"),
 ]
 SHEET_NAME = "Листовая печать"
@@ -55,14 +55,19 @@ def _url(gid, section):
 
 @login_required
 @never_cache
-@sensitive_post_parameters("management_token")
+@sensitive_post_parameters("management_token", "api_token")
 @require_http_methods(["GET", "POST"])
 def center(request):
     if not request.user.is_active or not request.user.is_superuser:
         raise PermissionDenied
+    section = request.GET.get("section", "agent")
+    if section == "integrations":
+        from .views import _integrations
+        return _integrations(request, SECTIONS)
+    if section == "proactivity":
+        section = "instructions"
     modes = available_modes(request.user)
     grants = list(_active_grants(request.user).filter(pk__in=[engine_id(k) for k in modes]).select_related("agent_connection").order_by("pk"))
-    section = request.GET.get("section", "agent")
     if section not in dict(SECTIONS):
         section = "agent"
     selected = request.GET.get("grant")

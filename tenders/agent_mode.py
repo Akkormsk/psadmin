@@ -155,7 +155,7 @@ def create_with_mode(user, title, context, requested=None):
     external = engine_id(requested) is not None
     if external:
         if os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") != "1" or not configuration(user, requested):
-            raise ChatEngineError("Настройте API интеграции в разделе Данные → Интеграции.")
+            raise ChatEngineError("Настройте API интеграции в разделе Настройки ассистента → Интеграции.")
     if requested not in (None, "legacy", "openclaw") and not external and os.getenv("PSADMIN_LOCAL_HERMES_RETIRED") == "1":
         raise ChatEngineError("Этот режим недоступен.")
     if requested is not None and (not switching_enabled() or (requested not in MODES and not external)):

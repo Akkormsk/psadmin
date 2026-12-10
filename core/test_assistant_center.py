@@ -70,3 +70,17 @@ class AssistantCenterTests(TestCase):
         with self.assertRaises(ManagementError):
             publish(profile, skill, self.connection.base_url)
         self.assertEqual(api.call_count, 1)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_integrations_moved_and_proactivity_grouped(self, enabled):
+        old = reverse("data") + "?tab=integrations"
+        new = reverse("assistant_center") + "?section=integrations"
+        self.assertRedirects(self.client.get(old, secure=True), new, fetch_redirect_response=False)
+        self.assertEqual(self.client.post(old, {"action": "revoke", "grant_id": self.grant.pk}, secure=True).status_code, 405)
+        self.assertNotContains(self.client.get(reverse("data"), secure=True), "?tab=integrations")
+        self.assertContains(self.client.get(new, secure=True), f'id="integration-{self.grant.pk}"')
+        page = self.client.get(reverse("assistant_center") + f"?section=instructions&grant={self.grant.pk}", secure=True)
+        self.assertContains(page, "Проактивность и обучение")
+        self.assertNotContains(page, "section=proactivity")
+        self.grant.refresh_from_db()
+        self.assertIsNone(self.grant.revoked_at)

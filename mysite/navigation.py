@@ -13,6 +13,7 @@ from django.urls import reverse
 PAGES = {
     "index": ("Главная", None),
     "data": ("Данные", "index"),
+    "assistant_center": ("Настройки ассистента", "index"),
     "account": ("Мой аккаунт", "index"),
     "calculator_home": ("Калькулятор", "index"),
     "calculator_estimate": ("Расчёт", "calculator_home"),

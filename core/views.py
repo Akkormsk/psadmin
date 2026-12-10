@@ -33,7 +33,13 @@ def data(request):
         raise PermissionDenied
     tab = request.GET.get("tab", "counterparties")
     if tab == "integrations":
-        return _integrations(request)
+        if request.method != "GET":
+            return HttpResponse(status=405)
+        from urllib.parse import urlencode
+        query = {"section": "integrations"}
+        if request.GET.get("integration"):
+            query["integration"] = request.GET["integration"]
+        return redirect("/assistant/settings/?" + urlencode(query))
     if request.method == "POST":
         return HttpResponse(status=405)
     return render(request, "core/data.html", {
@@ -44,7 +50,7 @@ def data(request):
     })
 
 
-def _integrations(request):
+def _integrations(request, sections):
     from mysite.external_mcp import _enabled, public_host, PATH
     from .external_agent_access import save_connection, remove_connection, adopt_connection, engine_key
     from .models import ExternalAgentConnection
@@ -70,21 +76,21 @@ def _integrations(request):
                 opened = str(grant_id)
                 editing_permissions = True
                 update_permissions(request.user, grant_id, request.POST.getlist("tools"))
-                return redirect(f"/data/?tab=integrations&integration={grant_id}#integration-{grant_id}")
+                return redirect(f"/assistant/settings/?section=integrations&integration={grant_id}#integration-{grant_id}")
             elif action == "api_save":
                 save_connection(request.user, int(request.POST.get("grant_id", "0")),
                     request.POST.get("api_url", ""), request.POST.get("api_token", ""),
                     request.POST.get("api_model", ""), request.POST.get("api_kind", "chat_completions"))
-                return redirect("/data/?tab=integrations")
+                return redirect("/assistant/settings/?section=integrations")
             elif action == "api_remove":
                 remove_connection(request.user, int(request.POST.get("grant_id", "0")))
-                return redirect("/data/?tab=integrations")
+                return redirect("/assistant/settings/?section=integrations")
             elif action == "api_adopt":
                 adopt_connection(request.user, int(request.POST.get("grant_id", "0")), int(request.POST.get("connection_id", "0")))
-                return redirect("/data/?tab=integrations")
+                return redirect("/assistant/settings/?section=integrations")
             elif action == "revoke":
                 revoke_grant(request.user, int(request.POST.get("grant_id", "0")))
-                return redirect("/data/?tab=integrations")
+                return redirect("/assistant/settings/?section=integrations")
             else:
                 return HttpResponse(status=400)
         except ValueError as exc:
@@ -111,8 +117,8 @@ def _integrations(request):
             scope="assistant_conversation", payload__data__external_usage__isnull=False,
         ).order_by("-pk").values_list("payload", flat=True)[:100]
         grant.usage = dialogue_usage(list(receipts))
-    response = render(request, "core/data.html", {
-        "tab": "integrations", "navigation_title": "Данные", "grants": grants,
+    response = render(request, "core/assistant_center.html", {
+        "section": "integrations", "sections": sections, "navigation_title": "Настройки ассистента", "grants": grants,
         "read_options": options, "action_options": actions, "permission_rows": permission_rows(request.user), "mcp_enabled": _enabled(), "pending_connections": pending,
         "mcp_url": "https://" + public_host() + PATH, "new_token": token, "new_grant_id": new_grant_id, "integration_error": error, "editing_permissions": editing_permissions,
     })
