@@ -32,6 +32,7 @@ body.workspace-embedded:has(.assistant-center--embedded) .app-workspace-stack{di
 </nav>{% endif %}<section class="ac-panel">
 {% if error %}<p class="ac-alert" role="alert">{{ error }}</p>{% endif %}
 {% if section == "integrations" %}{% include "core/_integrations.html" %}
+{% elif section == "memory" %}{% include "core/_assistant_memory.html" %}
 {% elif not grant %}<div class="ac-card"><h2>Нет подключённого внешнего агента</h2><p>Выберите или настройте API существующей интеграции в разделе «Интеграции и доступ».</p><a href="{% url 'assistant_center' %}?section=integrations{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Открыть интеграции</a></div>
 {% elif section == "agent" %}
 <div class="ac-card"><h2>{{ grant.name }}</h2><p>Модель API: {{ grant.agent_connection.api_model|default:"По умолчанию у провайдера" }}</p><p>Адрес: {{ grant.agent_connection.base_url }}</p><a href="{% url 'assistant_center' %}?section=integrations&amp;integration={{ grant.pk }}{% if request.GET.workspace == '1' %}&amp;workspace=1{% endif %}">Изменить модель и подключение в интеграциях</a><p>Legacy — резервный агент. Автоматического повтора у другого агента нет.</p><p>Выбор уровня рассуждения и параметров модели — в разработке.</p></div>
@@ -53,7 +54,6 @@ body.workspace-embedded:has(.assistant-center--embedded) .app-workspace-stack{di
 <details class="ac-history"><summary>История локальных версий</summary>{% for old in skill.history reversed %}<details><summary>v{{ old.revision }} — {{ old.name }}</summary><pre>{{ old.when_to_use }}</pre><pre>{{ old.instruction }}</pre></details>{% empty %}<p>Предыдущих версий пока нет.</p>{% endfor %}</details>
 </details>{% empty %}<div class="ac-card"><p>Навыков пока нет.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="sheet_draft"><button class="button-success" type="submit">Создать черновик «Листовая печать»</button></form></div>{% endfor %}
 <details class="ac-card"><summary>＋ Добавить навык</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="skill_save"><label>Название<input name="name" maxlength="100" required></label><label>Когда применять<textarea name="when_to_use" rows="3" maxlength="4000" required></textarea></label><label>Инструкция<textarea name="instruction" rows="10" maxlength="24000" required></textarea></label><button class="button-success" type="submit">Сохранить черновик</button></form></details>
-{% elif section == "memory" %}<div class="ac-card"><h2>Память · в разработке</h2><p>Просмотр и корректировка подтверждённых фактов, управление сохранением и удалением. Нативную память провайдера не меняем.</p></div>
 {% elif section == "tools" %}
 <div class="ac-card"><h2>Инструменты ассистента</h2><p>Общие разрешения для {{ grant.name }}. Доступ к конкретным разделам и данным задаётся отдельно в интеграциях. Выключение инструмента не сбрасывает эти разрешения.</p>
 <form method="post">{% csrf_token %}<input type="hidden" name="action" value="tool_switches">

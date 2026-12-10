@@ -9,7 +9,8 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
 from .external_agent_access import _active_grants, available_modes, engine_id
-from .models import AssistantProfile, AssistantSkill
+from .models import AssistantProfile, AssistantSkill, AssistantMemory
+from .assistant_memory import edit_memory, memory_context
 from . import timeweb_management
 
 SECTIONS = [
@@ -31,14 +32,18 @@ PROACTIVITY = {
 
 
 def chat_settings(grant_id):
-    profile = AssistantProfile.objects.filter(grant_id=grant_id).first()
-    if not profile:
+    grant = _active_grants().filter(pk=grant_id).first()
+    if grant is None:
         return ""
+    profile = AssistantProfile.objects.filter(grant_id=grant_id).first()
     parts = []
-    if profile.instructions.strip():
+    if profile and profile.instructions.strip():
         parts.append("Настройки владельца: " + profile.instructions.strip())
-    if profile.proactivity in PROACTIVITY:
+    if profile and profile.proactivity in PROACTIVITY:
         parts.append(PROACTIVITY[profile.proactivity] + " Назови конкретный факт или правило, зачем оно пригодится и куда сохранить. Не предлагай запоминать разовые сделки, цены, статусы, секреты, персональные данные или непроверенные предположения. Не повторяй отвергнутые предложения в этой беседе. Не утверждай, что память или навык обновлены: сейчас это только предложение владельцу, без автоматической записи.")
+    memory = memory_context(grant.owner_id)
+    if memory:
+        parts.append(memory)
     return "\n\n".join(parts)
 
 
@@ -83,7 +88,17 @@ def center(request):
         grant = next((g for g in grants if g.pk == active), grants[0])
     profile = AssistantProfile.objects.filter(grant=grant).first() if grant else None
     error = ""
-    if request.method == "POST":
+    if request.method == "POST" and section == "memory":
+        try:
+            edit_memory(request.user, request.POST)
+        except ValueError as exc:
+            error = str(exc)
+        if not error:
+            url = reverse("assistant_center") + "?section=memory"
+            if request.GET.get("workspace") == "1":
+                url += "&workspace=1"
+            return redirect(url)
+    elif request.method == "POST":
         if not grant:
             raise PermissionDenied
         action = request.POST.get("action")
@@ -167,4 +182,4 @@ def center(request):
             return export_response(usage)
     return render(request, "core/assistant_center.html", {"sections": SECTIONS, "section": section,
         "grants": grants, "grant": grant, "profile": profile, "skills": skills, "error": error,
-        "read_enabled": read_enabled, "write_enabled": write_enabled, "tool_counts": counts, **usage})
+        "read_enabled": read_enabled, "write_enabled": write_enabled, "tool_counts": counts, "memories": AssistantMemory.objects.filter(owner=request.user) if section == "memory" else [], **usage})

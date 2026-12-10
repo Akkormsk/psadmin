@@ -127,3 +127,15 @@ class AssistantSkill(models.Model):
     remote_enabled = models.BooleanField(default=False)
     sync_uncertain = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class AssistantMemory(models.Model):
+    """Explicitly saved, owner-private facts independent of provider and model."""
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="assistant_memories")
+    text = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [models.UniqueConstraint(fields=["owner", "text"], name="assistant_memory_owner_text_unique")]

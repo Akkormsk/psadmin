@@ -210,3 +210,27 @@ class AssistantCenterTests(TestCase):
         self.assertEqual(self.client.get(reverse("assistant_center") + f"?section=usage&grant={self.grant.pk}&conversation={other.pk}&format=json", secure=True).status_code, 404)
         self.client.force_login(another)
         self.assertEqual(self.client.get(url + "&format=json", secure=True).status_code, 404)
+
+    @patch("core.external_agent_access.enabled", return_value=True)
+    def test_owner_memory_shared_between_own_integrations_not_other_owners(self, enabled):
+        from .models import AssistantMemory
+        from .assistant_center import chat_settings
+        url = reverse("assistant_center") + "?section=memory"
+        self.assertContains(self.client.get(url, secure=True), "Пока нет сохранённых фактов")
+        self.assertEqual(self.client.post(url, {"action":"memory_add","text":"Отчёты сначала итог."}, secure=True).status_code, 302)
+        fact = AssistantMemory.objects.get(owner=self.owner)
+        second = ExternalMCPGrant.objects.create(owner=self.owner, name="Second", digest="b"*64, tools=["read_calculator_settings"])
+        self.assertIn(fact.text, chat_settings(self.grant.pk))
+        self.assertIn(fact.text, chat_settings(second.pk))
+        other = get_user_model().objects.create_superuser("other-memory", "other@memory.test", "password")
+        other_grant = ExternalMCPGrant.objects.create(owner=other, name="Other", digest="c"*64, tools=["read_calculator_settings"])
+        self.assertNotIn(fact.text, chat_settings(other_grant.pk))
+        self.client.force_login(other)
+        self.assertNotContains(self.client.get(url, secure=True), fact.text)
+        self.assertEqual(self.client.post(url, {"action":"memory_delete","memory_id":fact.pk}, secure=True).status_code, 404)
+        self.client.force_login(self.owner)
+        self.assertContains(self.client.post(url, {"action":"memory_add","text":fact.text}, secure=True), "Этот факт уже сохранён")
+        self.assertEqual(self.client.post(url, {"action":"memory_edit","memory_id":fact.pk,"text":"Новый факт"}, secure=True).status_code, 302)
+        self.assertIn("Новый факт", chat_settings(second.pk))
+        self.assertEqual(self.client.post(url, {"action":"memory_delete","memory_id":fact.pk}, secure=True).status_code, 302)
+        self.assertNotIn("Новый факт", chat_settings(second.pk))
