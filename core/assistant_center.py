@@ -87,6 +87,10 @@ def center(request):
             # the transaction so confirmed remote IDs and uncertainty flags survive.
             with transaction.atomic():
                 locked = _active_grants(request.user).select_for_update().get(pk=grant.pk)
+                from .models import ExternalAgentConnection
+                connection = ExternalAgentConnection.objects.filter(grant=locked, owner=request.user).first()
+                if connection is None:
+                    raise PermissionDenied
                 profile, _ = AssistantProfile.objects.get_or_create(grant=locked)
                 try:
                     if action == "instructions":
@@ -99,7 +103,7 @@ def center(request):
                         profile.proactivity = mode
                         profile.save(update_fields=["proactivity", "updated_at"])
                     elif action == "management":
-                        timeweb_management.save_management(profile, grant.agent_connection.base_url, request.POST.get("management_token", ""))
+                        timeweb_management.save_management(profile, connection.base_url, request.POST.get("management_token", ""))
                     elif action == "sheet_draft":
                         if not profile.skills.filter(name=SHEET_NAME).exists():
                             AssistantSkill.objects.create(profile=profile, name=SHEET_NAME, when_to_use=SHEET_WHEN, instruction=SHEET_RULES)
@@ -122,7 +126,7 @@ def center(request):
                         skill = get_object_or_404(profile.skills, pk=request.POST.get("skill_id"))
                         if str(skill.revision) != request.POST.get("revision"):
                             raise ValueError("Версия изменилась. Откройте актуальную версию.")
-                        timeweb_management.publish(profile, skill, grant.agent_connection.base_url, disable=action == "disable")
+                        timeweb_management.publish(profile, skill, connection.base_url, disable=action == "disable")
                     else:
                         raise ValueError("Неизвестное действие.")
                 except ValueError as exc:

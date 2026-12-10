@@ -53,6 +53,20 @@ class AssistantCenterTests(TestCase):
         self.assertTrue(skill.remote_enabled)
         self.assertEqual(skill.published_revision, 1)
         self.assertEqual(api.call_args_list[0].args[0:3], ("management","POST","/skills"))
-        self.assertEqual(api.call_args_list[1].args[3], {"skill_ids":["456"]})
+        self.assertEqual(api.call_args_list[1].args[3], {"skill_ids":[456]})
         with self.assertRaises(ManagementError):
             agent_id("https://example.com/api/v1/cloud-ai/agents/123/v1")
+
+    @patch("core.timeweb_management.api")
+    def test_uncertain_create_blocks_repeat(self, api):
+        from .timeweb_management import UncertainManagementError
+        profile = AssistantProfile.objects.create(grant=self.grant, management_agent_id="123", management_token=management_cipher(self.owner.pk).encrypt(b"management"))
+        skill = AssistantSkill.objects.create(profile=profile, name="Skill", when_to_use="For test", instruction="Rules")
+        api.side_effect = UncertainManagementError("Uncertain")
+        with self.assertRaises(UncertainManagementError):
+            publish(profile, skill, self.connection.base_url)
+        skill.refresh_from_db()
+        self.assertTrue(skill.sync_uncertain)
+        with self.assertRaises(ManagementError):
+            publish(profile, skill, self.connection.base_url)
+        self.assertEqual(api.call_count, 1)

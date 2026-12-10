@@ -20,7 +20,9 @@ SAVED_CALCULATIONS = {
     "tenders_tenderestimate", "tenders_tenderline", "tender_selection_discoverycursor",
     "tender_selection_tender", "tender_selection_documentpreview",
     "tender_selection_contractstat", "tender_selection_tenderdismissalfeedback",
-    "core_profile", "core_profilebackground", "tenders_tenderknowledgesource",
+    "core_profile", "core_profilebackground",
+    "core_externalmcpgrant", "core_externalagentconnection",
+    "core_assistantprofile", "core_assistantskill", "tenders_tenderknowledgesource",
     "tenders_conversationattachment", "tenders_providerknowledgestaging",
 }
 

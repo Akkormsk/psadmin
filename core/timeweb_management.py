@@ -114,15 +114,21 @@ def publish(profile, skill, base_url, *, disable=False):
                     raise ManagementError("Не удалось сверить существующий навык.")
                 if version(remote.get("current_version")) != skill.remote_version:
                     raise ManagementError("Навык изменён в Timeweb. Публикация остановлена, чтобы не затереть изменения.")
-                if remote.get("agents_count", 0) > 1:
-                    raise ManagementError("Навык используется несколькими агентами. Общие навыки не изменяем.")
+                count = remote.get("agents_count")
+                if type(count) is not int or count < 0:
+                    raise ManagementError("Не удалось проверить, у каких агентов используется навык.")
+                if count:
+                    linked_before = api(token, "GET", agent_path).get("agent_skills")
+                    own = next((x for x in linked_before if isinstance(x, dict) and str(x.get("skill_id")) == rid and x.get("is_enabled") is True), None) if isinstance(linked_before, list) else None
+                    if count > 1 or own is None:
+                        raise ManagementError("Навык используется другим агентом. Общие навыки не изменяем.")
                 if any(remote.get(k) != v for k, v in payload.items()):
                     updated = api(token, "PATCH", "/skills/" + rid, payload).get("skill")
                     if not isinstance(updated, dict) or identifier(updated.get("id")) != rid:
                         raise UncertainManagementError("Изменение навыка не подтверждено.")
                     skill.remote_version = version(updated.get("current_version"))
                     skill.save(update_fields=["remote_version", "updated_at"])
-                api(token, "POST", agent_path + "/connect", {"skill_ids": [rid]})
+                api(token, "POST", agent_path + "/connect", {"skill_ids": [int(rid) if rid.isdigit() else rid]})
         else:
             if disable:
                 raise ManagementError("Навык ещё не опубликован.")
@@ -133,7 +139,7 @@ def publish(profile, skill, base_url, *, disable=False):
             skill.remote_id = rid
             skill.remote_version = version(created.get("current_version"))
             skill.save(update_fields=["remote_id", "remote_version", "updated_at"])
-            api(token, "POST", agent_path + "/connect", {"skill_ids": [rid]})
+            api(token, "POST", agent_path + "/connect", {"skill_ids": [int(rid) if rid.isdigit() else rid]})
         linked = api(token, "GET", agent_path).get("agent_skills")
         match = next((x for x in linked if isinstance(x, dict) and str(x.get("skill_id")) == rid), None) if isinstance(linked, list) else None
         if not match or match.get("is_connected") is not True or match.get("is_enabled") is not (not disable) or (not disable and match.get("pinned_version") != skill.remote_version):
