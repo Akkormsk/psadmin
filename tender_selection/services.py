@@ -897,25 +897,14 @@ def _classify(facts) -> dict:
 
 
 def _risk_input_fingerprint(tender):
-    # Risk depends on notice and document versions, not on mutable goods,
-    # accepted specification, route or item-binding state.
+    from tenders.input_freshness import conditions_fingerprint
     from tenders.source_memory import signature
-    from tenders.tender_data import document_preview_map
-    from .notification import parse_notification
-    urls = [doc['url'] for doc in parse_notification(tender.notification_raw or {}).get('documents', []) if doc.get('url')]
-    previews = document_preview_map(tender, urls)
-    return signature(['risk-source-input-v1', tender.notification_raw, [
-        (url, preview.pk, preview.content_hash, preview.parser_version, preview.html, preview.error, preview.kind)
-        for url, preview in sorted(previews.items())]])
+    return signature([_document_input_fingerprint(tender), conditions_fingerprint(tender.conditions)])
 
 
 def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
     from tenders.tender_data import save_analysis_projection
-    input_key = expected_inputs or _risk_input_fingerprint(tender)
-    # Legacy manually seeded snapshots cannot claim independent provenance.
-    if data.get('conditions_key') or data.get('notice_key'):
-        data = {**data, 'risk_input_key': input_key}
-    return save_analysis_projection(tender, kind='risk', input_fingerprint=input_key,
+    return save_analysis_projection(tender, kind='risk', input_fingerprint=expected_inputs or _risk_input_fingerprint(tender),
         values={'risk_assessment': data, 'risk_assessment_docs': document_names,
                 'risk_checked_at': timezone.now(), 'risk_error': ''},
         basis=[{'document_name': name} for name in document_names], expected_inputs=expected_inputs)
@@ -2141,7 +2130,7 @@ def _publish_intake(job):
 
 
 def _save_intake_proposals(job, result, *, incomplete, verified_parent_ids=None):
-    from tenders.models import TenderSourceItem, TenderCommercialItem, CalculationComponent
+    from tenders.models import TenderSourceItem
     result['created'] = [item for item in result['created'] if not item.is_active and item.source_type not in {'document_extraction', 'document_enrichment'}]
     ids = [item.pk for item in result['created']]
     with transaction.atomic():
@@ -2152,17 +2141,10 @@ def _save_intake_proposals(job, result, *, incomplete, verified_parent_ids=None)
         if ids or (not incomplete and result.get('state') == 'no_change') or previous.filter(metadata__analysis_job_id=job.pk).exists():
             job.diagnostics.setdefault('superseded_pending_proposals', []).extend(json.loads(json.dumps(list(previous.values()), default=str)))
             job.save(update_fields=['diagnostics', 'updated_at'])
-            prior_ids = list(previous.values_list('pk', flat=True))
             for prior in previous:
                 prior.source_type = "document_superseded"
                 prior.metadata = {**prior.metadata, "superseded_by_job_id": job.pk}
                 prior.save(update_fields=["source_type", "metadata"])
-            # Only historical preview goods are retired; their IDs, components,
-            # route plans and prices remain in the database.
-            drafts = TenderCommercialItem.objects.filter(tender_id=job.tender_id,
-                source_items__pk__in=prior_ids, status='draft', provenance__draft=True)
-            CalculationComponent.objects.filter(commercial_item__in=drafts, status='active').update(status='superseded')
-            drafts.update(status='superseded')
         for item in result['created']:
             item.source_type = 'document_proposal'
             item.metadata = {**item.metadata, 'analysis_incomplete': incomplete and (verified_parent_ids is None or item.parent_id not in verified_parent_ids), 'analysis_job_id': job.pk}
@@ -2189,18 +2171,6 @@ def _staged_document_analysis(job, enricher):
         and candidate.diagnostics['stages'][name].get('outcome') != 'source_only'
         for name in ('structure', 'national_regime', 'tz'))
         and not any(gap.get('stage') in {'source_binding', 'structure', 'national_regime', 'tz'} for gap in candidate.diagnostics.get('analysis_gaps', []))), None)
-    from django.conf import settings
-    # A completed historical job is not evidence of current complete applicability.
-    # Compare the exact current document references, not just the old job's status.
-    if previous and settings.CALCULATION_V2_SOURCE_MEMORY_ENABLED:
-        from tenders.source_memory import ADDRESS_CONTRACT
-        saved = previous.diagnostics.get('source_reading') or {}
-        if saved.get('address_contract') != ADDRESS_CONTRACT or not saved.get('binding_complete') or enricher.input_gaps:
-            previous = None
-        else:
-            current_memory = enricher._prepare_source_memory(job)
-            if not current_memory.binding_complete() or enricher.document_evidence.restored_refs != saved.get('records'):
-                previous = None
     adopted = False
     if previous and previous.diagnostics.get('source_reading', {}).get('storage') != 'documents':
         legacy_reading = previous.diagnostics.get('source_reading', {})
@@ -2225,6 +2195,7 @@ def _staged_document_analysis(job, enricher):
         _refresh_shared_risk(job, enricher)
         return {'created': [], 'state': previous.diagnostics['enrichment_state'], 'diagnostics': []}
 
+    from django.conf import settings
     if getattr(settings, 'CALCULATION_V2_SOURCE_MEMORY_ENABLED', False):
         from tenders.services import TenderAIError
         for active_stage, execute in (('source_reading', enricher.read_source_memory), ('source_binding', enricher.bind_source_memory)):
@@ -2236,9 +2207,9 @@ def _staged_document_analysis(job, enricher):
                 stages[active_stage] = {**stages.get(active_stage, {}), 'state': 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'failed', 'outcome': 'source_only', 'warning': str(exc)}
                 job.diagnostics['analysis_gaps'].append({'stage': active_stage, 'reason': str(exc)})
                 _publish_intake(job)
-    # A legacy content-only reading is not yet a classification. Risk consumes
-    # the same current addresses, including the independently accepted conditions.
-    # Binding errors are caught above; they must not suppress independent risk.
+
+    # Conditions are independent of item composition and specification.
+    # Do not wait for a potentially expensive or unsuccessful item stage.
     _refresh_shared_risk(job, enricher)
 
     def ask(name, label, instruction, task, validator, limit, fallback):
@@ -2412,13 +2383,12 @@ def _staged_document_analysis(job, enricher):
         stages[name]['state'] = 'waiting_budget' if job.diagnostics.get('awaiting_budget') else 'complete'
         return validated
 
-    structure_instruction = '''Задача только структуры поставки. Прочитай извещение И ВСЕ документы; для КАЖДОГО working_item верни ровно одну запись; если task.requested_source_ids передан, верни ТОЛЬКО эти позиции, остальные будут разобраны отдельно с теми же документами. Раздели готовое изделие с комплектностью и набор самостоятельных товаров по смыслу, а не по слову в названии. Принадлежности, расходники, документы и штатная упаковка основного готового изделия — его комплектность. Набор разных самостоятельных изделий — kit, каждый товар отдельным элементом goods, включая отдельно описанную изготовляемую упаковку набора. Не требуй буквального слова «самостоятельные» в документе. Прежние характеристики могут ошибочно содержать разные товары как вложенные словари: обязательно переоцени такую структуру. Нельзя отвечать items:[] или пропускать позиции, даже если нет новых характеристик. Если данных недостаточно — unclear с объяснением, одна целая позиция. Количество внутри набора бери из документа с обоснованием, не выдумывай единицу при отсутствии основания. Не извлекай все характеристики и 1875 на этом шаге. Формат {"items":[{"source_id":integer,"kind":"finished|kit|unclear","name":"краткое название исходной поставки","reason":"обоснование структуры","evidence":[{"doc_id":integer,"quote":"ОДИН дословный непрерывный фрагмент ячейки/абзаца","section":"раздел/таблица"}],"goods":[{"commercial_item_id":integer|null,"component_id":integer|null,"accepted_source_item_id":integer|null,"is_new_product":boolean,"name":"товар","quantity_per_parent":number,"unit":"единица"}]}]}. Для evidence копируй текст дословно, не соединяй разные ячейки через двоеточия/тире/точки с запятой и не вставляй многоточия. Если основания в разных местах — отдельные объекты evidence. Для unclear evidence может быть пустым. Для finished/unclear goods содержит один готовый товар, его название можно нормализовать; для kit перечисли ВСЕ составляющие. Цена принадлежит исходной поставке, цены частей не придумывай.'''
+    structure_instruction = '''Задача только структуры поставки. Прочитай извещение И ВСЕ документы; для КАЖДОГО working_item верни ровно одну запись; если task.requested_source_ids передан, верни ТОЛЬКО эти позиции, остальные будут разобраны отдельно с теми же документами. Раздели готовое изделие с комплектностью и набор самостоятельных товаров по смыслу, а не по слову в названии. Принадлежности, расходники, документы и штатная упаковка основного готового изделия — его комплектность. Набор разных самостоятельных изделий — kit, каждый товар отдельным элементом goods, включая отдельно описанную изготовляемую упаковку набора. Не требуй буквального слова «самостоятельные» в документе. Прежние характеристики могут ошибочно содержать разные товары как вложенные словари: обязательно переоцени такую структуру. Нельзя отвечать items:[] или пропускать позиции, даже если нет новых характеристик. Если данных недостаточно — unclear с объяснением, одна целая позиция. Количество внутри набора бери из документа с обоснованием, не выдумывай единицу при отсутствии основания. Не извлекай все характеристики и 1875 на этом шаге. Формат {"items":[{"source_id":integer,"kind":"finished|kit|unclear","name":"краткое название исходной поставки","reason":"обоснование структуры","evidence":[{"doc_id":integer,"quote":"ОДИН дословный непрерывный фрагмент ячейки/абзаца","section":"раздел/таблица"}],"goods":[{"accepted_source_item_id":integer|null,"is_new_product":boolean,"name":"товар","quantity_per_parent":number,"unit":"единица"}]}]}. Для evidence копируй текст дословно, не соединяй разные ячейки через двоеточия/тире/точки с запятой и не вставляй многоточия. Если основания в разных местах — отдельные объекты evidence. Для unclear evidence может быть пустым. Для finished/unclear goods содержит один готовый товар, его название можно нормализовать; для kit перечисли ВСЕ составляющие. Цена принадлежит исходной поставке, цены частей не придумывай.'''
     structure_instruction += "\n" + enricher.PRODUCT_NAMING_RULE + (
         "\nВ working_items.accepted_items переданы уже принятые товары. Для того же товара обязательно верни "
-        "commercial_item_id и component_id из одной записи независимо от уточнения названия, порядка и количества. "
-        "accepted_source_item_id — ссылка на доказательство; используй её как совместимую ссылку только если постоянные ID не переданы. "
-        "Сопоставляй по всему содержимому и источникам. Не придумывай ID. Только для действительно нового товара верни "
-        "commercial_item_id=null, component_id=null, accepted_source_item_id=null и is_new_product=true. Неоднозначное соответствие не угадывай. "
+        "accepted_source_item_id независимо от уточнения названия, порядка и количества. Сопоставляй по всему "
+        "содержимому и источникам. Не придумывай ID. Только для действительно нового товара верни "
+        "accepted_source_item_id=null и is_new_product=true. Неоднозначное соответствие не угадывай. "
         "Характеристики, убранные из названия, должны остаться в ТЗ с источниками, а не исчезнуть."
     )
     if os.getenv('PSADMIN_ITEM_COLLECTION_ONLY') == '1':
@@ -2426,12 +2396,16 @@ def _staged_document_analysis(job, enricher):
         enricher.validation_gaps = []
         stages['structure'] = {'state': 'deferred', 'cost_rub': '0'}
         job.diagnostics['structure_requires_review'] = [good['source_id'] for good in goods]
+        result = {'created': [], 'state': 'no_change', 'diagnostics': []}
     else:
         goods = ask('structure', 'Определяем товары и состав наборов…', structure_instruction, {}, enricher.reconcile_structure, min(16000, 5000 + len(sources)*600), lambda: enricher.reconcile_structure([]))
         job.diagnostics['analysis_gaps'].extend(enricher.validation_gaps)
         job.diagnostics["structure_requires_review"] = [good["source_id"] for good in goods if good["kind"] == "unclear"]
-        # Intermediate results belong to the saved analysis, not a second
-        # generation of proposed working products.
+        enricher.prepared_entries(goods)
+        result = enrich_suspicious_tender(job.tender, assess_quality(job.tender, sources), enricher)
+        if result['state'] in {'validation_failure', 'system_extraction_failure'}:
+            raise ValueError('Состав не прошёл проверку: ' + str(enricher.diagnostics.get('final_failure_reason') or result['state']))
+        _save_intake_proposals(job, result, incomplete=True)
         _publish_intake(job)
 
     if os.getenv('PSADMIN_ITEM_COLLECTION_ONLY') != '1':
@@ -2444,42 +2418,34 @@ def _staged_document_analysis(job, enricher):
         _refresh_phase(job, 'national_regime', 'Проверяем требования 1875…')
         if unchecked and any('1875' in doc.get('evidence_text', '') for doc in enricher.stage_documents):
             def verify_national(rows):
+                if any(not isinstance(row, dict) or not isinstance(row.get('key'), str)
+                        or row.get('status') not in {'ban', 'restriction', 'advantage', 'none', 'unknown'}
+                        or not isinstance(row.get('basis'), list) or any(not isinstance(basis, dict) for basis in row['basis']) for row in rows):
+                    raise ValueError('Проверка 1875 вернула некорректный формат позиций или оснований.')
+                mapped = {row.get('key'): row for row in rows}
+                if len(mapped) != len(rows) or set(mapped) != {good['key'] for good in unchecked}:
+                    raise ValueError('Проверка 1875 пропустила товарные позиции.')
                 documents = {doc['url']: {**doc, 'text': doc.get('evidence_text', '')} for doc in enricher.stage_documents}
                 result = {}
                 for good in unchecked:
-                    matches = [row for row in rows if isinstance(row, dict) and row.get('key') == good['key']]
-                    try:
-                        if len(matches) != 1:
-                            raise ValueError('Проверка 1875 не дала однозначного ответа по товару.')
-                        row = matches[0]
-                        if (row.get('status') not in {'ban', 'restriction', 'advantage', 'none', 'unknown'}
-                                or not isinstance(row.get('basis'), list)
-                                or any(not isinstance(basis, dict) for basis in row['basis'])):
-                            raise ValueError('Некорректный формат основания 1875.')
-                        evidence = []
-                        for basis in row['basis']:
-                            if hasattr(enricher, 'source_memory'):
-                                proof = enricher.stage_quote(basis, source_id=good['source_id'], purpose='national_regime')
-                                evidence.append({**basis, 'source_url': proof['document_url'],
-                                                 'page_or_section': proof['page_or_section'],
-                                                 'document_ref': proof.get('document_ref')})
-                            else:
-                                doc = enricher.document_lookup.get(basis.get('doc_id'))
-                                evidence.append({**basis, 'source_url': doc['url'] if doc else ''})
-                        result[good['key']] = document_item({'status': row['status'], 'basis': evidence}, documents,
-                                                           name=good['name'], component=good['kind']=='kit')
-                    except (ValueError, TypeError, KeyError) as exc:
-                        job.diagnostics['analysis_gaps'].append({'stage': 'national_regime', 'key': good['key'],
-                            'reason': str(exc), 'affects_specification': False})
+                    row = mapped[good['key']]
+                    evidence = row.get('basis', [])
+                    for basis in evidence:
+                        doc = enricher.document_lookup.get(basis.get('doc_id'))
+                        basis['source_url'] = doc['url'] if doc else ''
+                    result[good['key']] = document_item({'status': row.get('status'), 'basis': evidence}, documents, name=good['name'], component=good['kind']=='kit')
                 return result
             national = ask('national_regime', 'Проверяем требования 1875…',
                 '''Определи только подтверждённые требования заказчика по ПП1875 для каждого переданного товара. Не делай вывод по коду/названию или общему знанию закона. Если явного требования нет — unknown. Формат {"items":[{"key":"ключ товара","status":"ban|restriction|advantage|none|unknown","basis":[{"doc_id":integer,"quote":"точная цитата с требованием, 1875 и названием товара либо явным применением ко всем товарам","page_or_section":"раздел","scope":"item|all_items"}]}]}. Не переноси требование к набору автоматически на части. Для unknown basis пустой.''',
-                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}},
-                verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
+                {'goods': unchecked, 'notification_evidence': {good['key']: native[good['key']] for good in unchecked}}, verify_national, min(16000, 10000 + len(unchecked)*400), lambda: {})
         else:
             stages['national_regime'] = {'state': 'complete', 'result': [], 'cost_rub': '0'}
-        # Confirmed 1875 facts travel through the final shared proposal writer,
-        # never a separate name-based update of intermediate drafts.
+        # Only evidence verified by the existing national-regime service can be persisted.
+        for item in result['created']:
+            match = next((good for good in goods if good['source_id'] == item.parent_id and good['name'] == item.original_text), None)
+            if match and match['key'] in national:
+                item.metadata['national_regime'] = national[match['key']]
+                item.save(update_fields=['metadata'])
         _publish_intake(job)
 
     else:
@@ -2491,9 +2457,7 @@ def _staged_document_analysis(job, enricher):
 Для товара из набора (kind=kit) характеристики извещения относятся к набору целиком. Привязывай их к составляющей только если это явно следует из исходных данных: укажи notification_refs с номерами фактов и точным исходным значением. Не присваивай сомнительные характеристики составляющим.
 
 Формат: {"items":[{"key":"ключ товара","characteristics":[{"name":"характеристика","value":"предлагаемое подтверждённое значение","resolution":"new|merge|conflict","baseline_refs":[],"notification_refs":[],"document_value":"точное значение документа для уточнения или расхождения","reason":"объяснение уточнения или расхождения","quote":"точная цитата документа","scope":"product|completeness"}]}]}. Для сведения исключительно из извещения в составе набора укажи notification_refs, без ссылки на документ. Не изменяй состав товаров и не делай выводов по 1875."""
-    if hasattr(enricher, 'source_memory'):
-        instruction += "\nvalue и quote скопируй дословно из одного выбранного фрагмента; не объединяй значения разных фрагментов."
-    elif hasattr(enricher, 'source_fragments'):
+    if hasattr(enricher, 'source_fragments'):
         instruction += "\nДля каждого дополнения верни fragment_id из документа: у абзаца это поле fragment_id, у строки таблицы — соответствующий элемент row_fragment_ids, у изображения — из image_fragments. Не придумывай ID. value и quote скопируй дословно из одного выбранного фрагмента; для таблицы скопируй значение из той же строки. Не объединяй значения из разных фрагментов в одну запись. Номер документа не нужен."
     else:
         instruction += "\nДля каждого дополнения укажи doc_id, точную цитату quote и раздел section."
@@ -2513,14 +2477,11 @@ def _staged_document_analysis(job, enricher):
     if result['state'] in {'validation_failure', 'system_extraction_failure'}:
         raise ValueError('ТЗ не прошло проверку: ' + str(enricher.diagnostics.get('final_failure_reason') or result['state']))
     gaps = job.diagnostics.get('analysis_gaps', [])
-    # The writer only receives validated additions. A missing characteristic
-    # or legal annotation is a separate coverage gap, not a reason to block
-    # review of a proven composition and independent technical facts.
+    blocked_keys = {gap.get('key') for gap in gaps if gap.get('stage') in {'tz', 'national_regime'} and gap.get('key') and gap.get('affects_specification') is not False}
     blocked_parents = {gap.get('source_id') for gap in gaps if gap.get('stage') == 'structure'}
-    retained_parents = {good['source_id'] for good in goods if good.get('retained_composition')}
-    verified_parent_ids = ({good['source_id'] for good in goods if good['kind'] != 'unclear'}
-        - {good['source_id'] for good in goods if good['kind'] == 'unclear'}
-        - (blocked_parents - retained_parents))
+    verified_parent_ids = {good['source_id'] for good in goods if good['kind'] != 'unclear'}
+    verified_parent_ids -= {good['source_id'] for good in goods if good['key'] in blocked_keys or good['kind'] == 'unclear'}
+    verified_parent_ids -= blocked_parents
     _save_intake_proposals(job, result, incomplete=any(gap.get('stage') != 'risk' for gap in gaps), verified_parent_ids=verified_parent_ids)
     if stages['structure'].get('outcome') == 'source_only' and not result['created']:
         result['state'] = 'structure_incomplete'

@@ -2,7 +2,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -269,21 +269,10 @@ class StagedCanonicalAcceptanceTests(TestCase):
                 self.assertEqual(component.requirements, effective_item_requirements(source, strict=True))
         self.assertEqual(parent.quantity, 100)
         self.assertEqual(self.tender.notification_raw, self.payload)
-        # The historical fixture has no actual document references. Accepting
-        # its proposals preserves the goods, but cannot certify current reading.
-        # A completed legacy status must not bypass the structural reader.
-        from tender_selection.services import _staged_input_fingerprint
-        with override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True):
-            reader = GatewayDocumentEnricher()
-            cached_repeat.diagnostics['staged_input_fingerprint'] = _staged_input_fingerprint(self.tender, reader)
-            cached_repeat.save(update_fields=['diagnostics'])
-            reused_job = TenderComputeJob.objects.create(tender=self.tender, version='v2-canonical-repeat', status='ready')
-            with patch('tender_selection.services.documents_html'), patch.object(reader, 'read_source_memory', side_effect=AssertionError('Structural reading required')) as read:
-                with self.assertRaisesRegex(AssertionError, 'Structural reading required'):
-                    _staged_document_analysis(reused_job, reader)
-            read.assert_called_once_with(reused_job)
-            self.assertNotIn('document_analysis_reused', reused_job.diagnostics)
-        self.assertTrue(all(TenderSourceItem.objects.filter(pk=proposal.pk, is_active=True).exists() for proposal in proposals))
+        reused_job = TenderComputeJob.objects.create(tender=self.tender, version='v2-canonical-repeat', status='ready')
+        with patch('tender_selection.services.documents_html'), patch.object(GatewayDocumentEnricher, 'ask_stage', side_effect=AssertionError('Accepted facts were reanalyzed')):
+            _staged_document_analysis(reused_job, GatewayDocumentEnricher())
+        self.assertEqual(reused_job.diagnostics['document_analysis_reused'], cached_repeat.pk)
 
 
 class IntakeProposalHistoryTests(TestCase):

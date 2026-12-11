@@ -174,10 +174,7 @@ def mark_tender_inputs_changed(tender, *, commercial_ids=()):
         from .source_memory import signature
         notice_only_current = bool(current.risk_assessment and current.risk_assessment.get('preliminary')
             and current.risk_assessment.get('notice_key') == signature(current.notification_raw or {}))
-        from tender_selection.services import _risk_input_fingerprint
-        independent_current = bool(current.risk_assessment and current.risk_assessment.get('risk_input_key')
-            and current.risk_assessment['risk_input_key'] == _risk_input_fingerprint(current))
-        if current.risk_assessment and not current.risk_assessment.get('stale') and not notice_only_current and not independent_current:
+        if current.risk_assessment and not current.risk_assessment.get('stale') and not notice_only_current:
             saved = TenderAnalysis.objects.using(using).filter(tender=current, kind='risk', commercial_item__isnull=True, component__isnull=True).order_by('-pk').first()
             if saved is None or saved.result != current.risk_assessment:
                 historical = TenderAnalysis(tender=current, kind='risk', result=deepcopy(current.risk_assessment),
@@ -187,7 +184,7 @@ def mark_tender_inputs_changed(tender, *, commercial_ids=()):
             data['stale'] = True
             current.risk_assessment = data
             current.save(using=using, update_fields=['risk_assessment'])
-        if not notice_only_current and not independent_current:
+        if not notice_only_current:
             invalidate_analysis(current, kind='risk')
         tender.risk_assessment = current.risk_assessment
         if commercial_ids:
