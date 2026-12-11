@@ -413,14 +413,14 @@ class SourceRetrievalTests(TestCase):
         self.assertEqual(job.diagnostics['stages']['risk']['state'], 'complete')
         from tender_selection.risk_assessment import refresh_risk_from_conditions
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Risk repeat must be offline')):
-            refresh_risk_from_conditions(job, engine)
+            refresh_risk_from_conditions(job)
         self.assertTrue(job.diagnostics['stages']['risk']['reused'])
         self.assertEqual(job.diagnostics['stages']['risk']['cost_rub'], '0')
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
     def test_read_facts_survive_unbound_product_and_product_edit_without_reread(self):
         from tender_selection.risk_assessment import refresh_risk_from_conditions
-        from tender_selection.services import _risk_input_fingerprint
+        from .tender_data import _risk_input_fingerprint
         from .document_evidence import risk_reading_context
         from .tender_data import mark_tender_inputs_changed
         from .models import TenderAnalysis
@@ -451,7 +451,7 @@ class SourceRetrievalTests(TestCase):
         self.assertTrue(complete)
         self.assertEqual(len(context['conditions']), 1)
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No repeated reading or risk call')):
-            refresh_risk_from_conditions(job, engine)
+            refresh_risk_from_conditions(job)
         self.tender.refresh_from_db()
         self.assertEqual(job.diagnostics['stages']['risk']['state'], 'complete')
         self.assertEqual(self.tender.risk_assessment['risk_facts']['execution_days'], 5)
@@ -467,14 +467,15 @@ class SourceRetrievalTests(TestCase):
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No repeated reading or risk call')):
             resumed = self.engine()
             resumed.read_source_memory(repeated)
-            refresh_risk_from_conditions(repeated, resumed)
+            refresh_risk_from_conditions(repeated)
         self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
 
     @override_settings(CALCULATION_V2_SOURCE_MEMORY_ENABLED=True)
     def test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs(self):
         from tender_selection.risk_assessment import refresh_risk_from_conditions, condition_excerpts, _card_summary
         from tender_selection.notification import parse_notification
-        from tender_selection.services import _save_risk_result, _risk_input_fingerprint
+        from tender_selection.risk_assessment import _save_risk_result
+        from .tender_data import _risk_input_fingerprint
         from .document_evidence import risk_reading_context
         from .source_memory import signature
         self.tender.law, self.tender.source = 'fz44', Tender.EIS
@@ -498,7 +499,7 @@ class SourceRetrievalTests(TestCase):
         with patch('tenders.services._ai_gateway_json', side_effect=answer):
             engine.read_source_memory(job)
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Risk needs no model')):
-            refresh_risk_from_conditions(job, engine)
+            refresh_risk_from_conditions(job)
         self.tender.refresh_from_db()
         self.assertTrue(self.tender.risk_assessment['risk_facts']['documents_sufficient'])
         # Reproduce a pre-fix stored completed job, with the old order-sensitive
@@ -523,7 +524,7 @@ class SourceRetrievalTests(TestCase):
         with patch('tender_selection.risk_assessment.condition_excerpts',
                    return_value=[{**row, 'id': str(index + 1)} for index, row in enumerate(reversed(excerpts))]), \
                 patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No paid repeat')):
-            refresh_risk_from_conditions(repeated, GatewayDocumentEnricher())
+            refresh_risk_from_conditions(repeated)
         self.assertTrue(repeated.diagnostics['stages']['risk']['reused'])
         self.assertEqual(repeated.diagnostics['stages']['risk']['state'], 'complete')
         self.tender.refresh_from_db()
@@ -534,7 +535,7 @@ class SourceRetrievalTests(TestCase):
         # history-dependent migration.
         third = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': reading})
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('No paid repeat')):
-            refresh_risk_from_conditions(third, GatewayDocumentEnricher())
+            refresh_risk_from_conditions(third)
         self.assertTrue(third.diagnostics['stages']['risk']['reused'])
         self.assertEqual(third.diagnostics['stages']['risk']['conditions_key'],
                          repeated.diagnostics['stages']['risk']['conditions_key'])

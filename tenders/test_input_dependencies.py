@@ -4,7 +4,8 @@ from unittest.mock import Mock, patch
 
 from django.test import TestCase
 
-from tender_selection.services import decide_document_proposals, push_to_estimate, risk_assessment_for, _save_risk_result
+from tender_selection.services import decide_document_proposals, push_to_estimate, risk_assessment_for
+from tender_selection.risk_assessment import _save_risk_result
 from . import test_document_components as fixtures
 from .calculation_v2_pipeline import RouteDecision, route_tender_batch
 from .routes import source_route_snapshots
@@ -118,7 +119,7 @@ class InputDependenciesSmokeTests(TestCase):
         enricher.ask_stage.side_effect = answer
         with patch('tenders.services._ai_gateway_json', side_effect=AssertionError('Unexpected paid call')), \
                 patch('tender_selection.services.documents_html', side_effect=AssertionError('Unexpected document read')):
-            refresh_risk_from_conditions(job, enricher)
+            refresh_risk_from_conditions(job, enricher.ask_stage)
         enricher.ask_stage.assert_called_once()
         self.assertEqual(job.diagnostics['stages']['risk']['state'], 'partial')
         self.tender.refresh_from_db()
@@ -135,7 +136,7 @@ class InputDependenciesSmokeTests(TestCase):
         next_job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}})
         no_ai = Mock()
         no_ai.ask_stage.side_effect = AssertionError('First-pass evidence must not be interpreted again')
-        refresh_risk_from_conditions(next_job, no_ai)
+        refresh_risk_from_conditions(next_job, no_ai.ask_stage)
         no_ai.ask_stage.assert_not_called()
         self.assertEqual(next_job.diagnostics['stages']['risk']['state'], 'complete')
         latest = TenderAnalysis.objects.get(tender=self.tender, kind='risk', is_current=True)
@@ -191,11 +192,11 @@ class InputDependenciesSmokeTests(TestCase):
         no_ai = Mock()
         no_ai.ask_stage.side_effect = AssertionError('Saved typed evidence should not be read again')
         job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}, 'stages': {'source_binding': {'state': 'partial'}}})
-        refresh_risk_from_conditions(job, no_ai)
+        refresh_risk_from_conditions(job, no_ai.ask_stage)
         self.tender.refresh_from_db()
         self.assertNotIn('samples', self.tender.risk_assessment['risk_facts'])
         job = TenderComputeJob.objects.create(tender=self.tender, diagnostics={'source_reading': {'complete': True}, 'stages': {'source_binding': {'state': 'complete'}}})
-        refresh_risk_from_conditions(job, no_ai)
+        refresh_risk_from_conditions(job, no_ai.ask_stage)
         self.tender.refresh_from_db()
         self.assertEqual(self.tender.risk_assessment['risk_facts']['samples'], 'none')
         self.assertEqual(self.tender.risk_assessment['risk_absence']['samples'], 'not_found_in_checked_documents')

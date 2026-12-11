@@ -132,8 +132,8 @@ class RiskAssessmentDocumentsTests(TestCase):
         with patch("tender_selection.risk_assessment.condition_excerpts", return_value=[excerpt]), \
                 patch.object(services, "documents_html") as fetch, \
                 patch.object(enricher, "ask_stage", wraps=enricher.ask_stage) as assess:
-            refresh_risk_from_conditions(job, enricher)
-            refresh_risk_from_conditions(job, enricher)
+            refresh_risk_from_conditions(job, enricher.ask_stage)
+            refresh_risk_from_conditions(job, enricher.ask_stage)
         fetch.assert_not_called()
         assess.assert_called_once()
         tender.refresh_from_db()
@@ -153,7 +153,7 @@ class RiskAssessmentDocumentsTests(TestCase):
         excerpt["risk_values"] = inline["risk_values"]
         with patch("tender_selection.risk_assessment.condition_excerpts", return_value=[excerpt]), \
                 patch.object(services, "documents_html") as fetch:
-            refresh_risk_from_conditions(job, SimpleNamespace())
+            refresh_risk_from_conditions(job)
         fetch.assert_not_called()
         tender.refresh_from_db()
         self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 5)
@@ -171,7 +171,7 @@ class RiskAssessmentDocumentsTests(TestCase):
                   "basis": {"execution_days": [1], "delivery_mode": ["2"], "samples": ["99"]}}]
         enricher = SimpleNamespace(_use_context=lambda *args: None, ask_stage=lambda *args, **kwargs: (reply, {"cost_rub": "0"}))
         with patch("tender_selection.risk_assessment.condition_excerpts", return_value=excerpts):
-            refresh_risk_from_conditions(job, enricher)
+            refresh_risk_from_conditions(job, enricher.ask_stage)
         tender.refresh_from_db()
         facts = tender.risk_assessment["risk_facts"]
         self.assertEqual(facts["execution_days"], 5)
@@ -181,6 +181,23 @@ class RiskAssessmentDocumentsTests(TestCase):
         self.assertEqual(tender.risk_assessment["risk_level"], "high")
         self.assertEqual(job.diagnostics["stages"]["risk"]["state"], "partial")
         self.assertEqual([row["field"] for row in tender.risk_assessment["risk_unresolved"]], ["samples"])
+
+    def test_missing_semantics_without_interpreter_remain_unverified(self):
+        from tenders.models import TenderComputeJob
+        from .risk_assessment import refresh_risk_from_conditions
+        tender = Tender.objects.create(purchase_number="risk-no-interpreter", notification_raw=_notification())
+        tender.conditions = {"conditions": [{"document": {"name": "Контракт"},
+            "section": "5", "facts": [{"quote": "Срок исполнения — 5 календарных дней."}]}]}
+        tender.save(update_fields=["conditions"])
+        job = TenderComputeJob.objects.create(tender=tender, diagnostics={"source_reading": {"complete": True}})
+        with patch.object(services, "documents_html", side_effect=AssertionError("Unexpected document read")), \
+                patch("tenders.services._ai_gateway_json", side_effect=AssertionError("Unexpected model call")):
+            refresh_risk_from_conditions(job)
+        tender.refresh_from_db()
+        facts = tender.risk_assessment["risk_facts"]
+        self.assertFalse(facts["documents_sufficient"])
+        self.assertNotEqual(facts.get("samples"), "none")
+        self.assertEqual(job.diagnostics["stages"]["risk"]["state"], "partial")
 
     def test_inline_bad_quote_does_not_erase_valid_deadline(self):
         from .risk_assessment import normalize_inline_risk
@@ -200,7 +217,7 @@ class RiskAssessmentDocumentsTests(TestCase):
             risk_assessment={"risk_facts": {"documents_sufficient": True, "execution_days": 90}})
         job = TenderComputeJob.objects.create(tender=tender, version="v2-intake", status="running",
             diagnostics={"source_reading": {"complete": False}})
-        refresh_risk_from_conditions(job, SimpleNamespace())
+        refresh_risk_from_conditions(job)
         tender.refresh_from_db()
         self.assertEqual(tender.risk_assessment["risk_facts"]["execution_days"], 90)
         self.assertTrue(tender.risk_error)

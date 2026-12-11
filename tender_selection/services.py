@@ -880,41 +880,6 @@ def start_extras_refresh_in_background(tender_id: int, *, force: bool = False) -
     threading.Thread(target=_job, daemon=True).start()
 
 
-def _classify(facts) -> dict:
-    from .risk_policy import classify_risk
-
-    settings = FilterSettings.load()
-    return classify_risk(
-        facts, warning_days=settings.risk_warning_days, critical_days=settings.risk_critical_days,
-        levels=settings.risk_factor_levels,
-    )
-
-
-def _risk_input_fingerprint(tender):
-    # Risk depends on notice and document versions, not on mutable goods,
-    # accepted specification, route or item-binding state.
-    from tenders.source_memory import signature
-    from tenders.tender_data import document_preview_map
-    from .notification import parse_notification
-    urls = [doc['url'] for doc in parse_notification(tender.notification_raw or {}).get('documents', []) if doc.get('url')]
-    previews = document_preview_map(tender, urls)
-    return signature(['risk-source-input-v1', tender.notification_raw, [
-        (url, preview.pk, preview.content_hash, preview.parser_version, preview.html, preview.error, preview.kind)
-        for url, preview in sorted(previews.items())]])
-
-
-def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
-    from tenders.tender_data import save_analysis_projection
-    input_key = expected_inputs or _risk_input_fingerprint(tender)
-    # Legacy manually seeded snapshots cannot claim independent provenance.
-    if data.get('conditions_key') or data.get('notice_key'):
-        data = {**data, 'risk_input_key': input_key}
-    return save_analysis_projection(tender, kind='risk', input_fingerprint=input_key,
-        values={'risk_assessment': data, 'risk_assessment_docs': document_names,
-                'risk_checked_at': timezone.now(), 'risk_error': ''},
-        basis=[{'document_name': name} for name in document_names], expected_inputs=expected_inputs)
-
-
 def risk_assessment_for(tender, *, force=False):
     """Compatibility read: only common intake can populate risk facts."""
     from .national_regime import risk_projection
@@ -2518,14 +2483,22 @@ def _refresh_intake_profile(job, *, stage='profile', max_cost_rub=None):
     return profile_disposition(job.tender)
 
 
+def _interpret_saved_risk(enricher, job, stage, instruction, task, *, output_tokens):
+    """Temporary legacy interpretation belongs to intake, not to risk assessment."""
+    enricher._use_context("Условия из единого сохранённого разбора закупки.", [])
+    enricher.context_fragment_ids = []
+    return enricher.ask_stage(job, stage, instruction, task, output_tokens=output_tokens)
+
+
 def _refresh_shared_risk(job, enricher):
+    from functools import partial
     from .risk_assessment import refresh_risk_from_conditions
     from tenders.services import TenderAIError
     if job.tender.law != 'fz44' or job.tender.source != Tender.EIS:
         return
     _refresh_phase(job, 'risk', 'Оцениваем условия закупки…')
     try:
-        refresh_risk_from_conditions(job, enricher)
+        refresh_risk_from_conditions(job, partial(_interpret_saved_risk, enricher))
     except (ValueError, TenderAIError) as exc:
         job.diagnostics.setdefault('stages', {}).setdefault('risk', {}).update(state='partial', warning=str(exc))
         job.tender.risk_error = str(exc)[:300]

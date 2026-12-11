@@ -196,6 +196,18 @@ def record_document_error(tender, url, message):
             link.save(using=using, update_fields=['last_error', 'updated_at'])
 
 
+def _risk_input_fingerprint(tender):
+    # Risk depends on notice and document versions, not on mutable goods,
+    # accepted specification, route or item-binding state.
+    from tenders.source_memory import signature
+    from .notification import parse_notification
+    urls = [doc['url'] for doc in parse_notification(tender.notification_raw or {}).get('documents', []) if doc.get('url')]
+    previews = document_preview_map(tender, urls)
+    return signature(['risk-source-input-v1', tender.notification_raw, [
+        (url, preview.pk, preview.content_hash, preview.parser_version, preview.html, preview.error, preview.kind)
+        for url, preview in sorted(previews.items())]])
+
+
 def publish_analysis(tender, *, kind, input_fingerprint, result, basis=None, commercial_item=None, component=None, job=None):
     using = tender._state.db or DEFAULT_DB_ALIAS
     with transaction.atomic(using=using):
@@ -229,8 +241,11 @@ def save_analysis_projection(tender, *, kind, values, input_fingerprint, basis=N
     with transaction.atomic(using=using):
         current = Tender.objects.using(using).select_for_update().get(pk=tender.pk)
         if expected_inputs is not None:
-            from tender_selection.services import _risk_input_fingerprint, _document_input_fingerprint
-            actual_inputs = _risk_input_fingerprint(current) if kind == 'risk' else _document_input_fingerprint(current)
+            if kind == 'risk':
+                actual_inputs = _risk_input_fingerprint(current)
+            else:
+                from tender_selection.services import _document_input_fingerprint
+                actual_inputs = _document_input_fingerprint(current)
             if actual_inputs != expected_inputs:
                 return False
         if expected_title is not None and (current.title != expected_title or current.status != Tender.NEW or current.review != Tender.UNREVIEWED):
@@ -269,7 +284,6 @@ def mark_tender_inputs_changed(tender, *, commercial_ids=()):
         from .source_memory import signature
         notice_only_current = bool(current.risk_assessment and current.risk_assessment.get('preliminary')
             and current.risk_assessment.get('notice_key') == signature(current.notification_raw or {}))
-        from tender_selection.services import _risk_input_fingerprint
         independent_current = bool(current.risk_assessment and current.risk_assessment.get('risk_input_key')
             and current.risk_assessment['risk_input_key'] == _risk_input_fingerprint(current))
         if current.risk_assessment and not current.risk_assessment.get('stale') and not notice_only_current and not independent_current:

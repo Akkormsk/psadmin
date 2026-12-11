@@ -1,6 +1,34 @@
 """Risk facts derived from shared document evidence; no private document reader."""
 from __future__ import annotations
 
+from django.utils import timezone
+from .models import FilterSettings
+from tenders.tender_data import _risk_input_fingerprint
+
+
+def _classify(facts) -> dict:
+    from .risk_policy import classify_risk
+
+    settings = FilterSettings.load()
+    return classify_risk(
+        facts, warning_days=settings.risk_warning_days, critical_days=settings.risk_critical_days,
+        levels=settings.risk_factor_levels,
+    )
+
+
+def _save_risk_result(tender, data, document_names, *, expected_inputs=None):
+    from tenders.tender_data import save_analysis_projection
+    input_key = expected_inputs or _risk_input_fingerprint(tender)
+    # Legacy manually seeded snapshots cannot claim independent provenance.
+    if data.get('conditions_key') or data.get('notice_key'):
+        data = {**data, 'risk_input_key': input_key}
+    return save_analysis_projection(tender, kind='risk', input_fingerprint=input_key,
+        values={'risk_assessment': data, 'risk_assessment_docs': document_names,
+                'risk_checked_at': timezone.now(), 'risk_error': ''},
+        basis=[{'document_name': name} for name in document_names], expected_inputs=expected_inputs)
+
+
+
 def _card_summary(card: dict) -> str:
     """Компактная сводка из уже разобранного извещения — числа отсюда надёжнее,
     чем выковыривать их заново из прозы контракта (хотя модель туда тоже заглянет)."""
@@ -74,7 +102,6 @@ def save_preliminary_risk(tender):
     """Publish notice facts before paid work; never downgrade a current full assessment."""
     from .models import Tender
     from .notification import parse_notification
-    from .services import _classify, _save_risk_result, _risk_input_fingerprint
     from tenders.source_memory import signature
     tender.refresh_from_db(fields=["notification_raw", "conditions", "risk_assessment", "risk_checked_at", "risk_error"])
     if tender.law != "fz44" or tender.source != Tender.EIS or not tender.notification_raw or tender.status == Tender.DISMISSED:
@@ -269,11 +296,9 @@ def merge_evidence(facts_and_basis, *, issues=None):
     return values, basis
 
 
-def refresh_risk_from_conditions(job, enricher):
-    """Use only the shared source memory and its budget/cache, never fetch files."""
-    from django.utils import timezone
+def refresh_risk_from_conditions(job, interpret_missing=None):
+    """Assess saved evidence. An optional coordinator callback handles legacy missing semantics."""
     from .notification import parse_notification
-    from .services import _risk_input_fingerprint, _save_risk_result, _classify
     from .models import Tender
     tender = job.tender
     tender.refresh_from_db(fields=["conditions", "risk_assessment", "risk_assessment_docs", "risk_checked_at", "risk_error", "notification_raw"])
@@ -365,13 +390,11 @@ def refresh_risk_from_conditions(job, enricher):
         collected.append((facts, basis))
     metrics = {"state": "complete", "cost_rub": "0", "first_pass": True}
     rows = []
-    interpretation_pending = bool(missing and (job.diagnostics.get("awaiting_budget") or job.diagnostics.get("billing_uncertain")))
+    interpretation_pending = bool(missing and (interpret_missing is None or job.diagnostics.get("awaiting_budget") or job.diagnostics.get("billing_uncertain")))
     if missing and not interpretation_pending:
-        enricher._use_context("Условия из единого сохранённого разбора закупки.", [])
-        enricher.context_fragment_ids = []
         from tenders.services import TenderAIError
         try:
-            rows, metrics = enricher.ask_stage(job, "risk", _INSTRUCTION,
+            rows, metrics = interpret_missing(job, "risk", _INSTRUCTION,
                 {"excerpts": missing, "notice": _card_summary(card)}, output_tokens=4096)
             stages["risk"] = metrics
             collected.append(validated_facts(rows, missing, issues=issues))

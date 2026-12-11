@@ -105,6 +105,8 @@ class SavedIntakeReplayTests(TestCase):
         from tenders.document_evidence import risk_reading_context
         from tenders.calculation_v2_pipeline import GatewayDocumentEnricher
         from tenders.services import TenderAIError
+        from functools import partial
+        from tender_selection.services import _interpret_saved_risk
         from tender_selection.risk_assessment import refresh_risk_from_conditions, condition_excerpts
         from .models import TenderCommercialItem, CalculationComponent, ComponentOperationStep
         reports = []
@@ -145,7 +147,7 @@ class SavedIntakeReplayTests(TestCase):
                       override_settings(CALCULATION_V2_CONTEXT_LIMITS=self.snapshot['context_limits']),
                       patch('tenders.services._ai_gateway_json', side_effect=TenderAIError('Offline replay: no saved answer for this request')) as gateway):
                     engine = GatewayDocumentEnricher(model=(prior.diagnostics.get('stages', {}).get('risk') or {}).get('model'))
-                    refresh_risk_from_conditions(job, engine)
+                    refresh_risk_from_conditions(job, partial(_interpret_saved_risk, engine))
                 tender.refresh_from_db()
                 self.assertEqual(before, identities())
                 prior.refresh_from_db()
