@@ -184,6 +184,7 @@ class Tender(models.Model):
     kanban_visible_until = models.DateTimeField("Показывать на доске до", null=True, blank=True, help_text="Временное ручное закрепление просроченной карточки; срок подачи из ЕИС не меняется.")
     archived_at = models.DateTimeField("В архиве с", null=True, blank=True)
     archived_from_stage = models.CharField("Этап при архивировании", max_length=16, blank=True, db_index=True)
+    restored_at = models.DateTimeField("Восстановлен из архива", null=True, blank=True)
     created_at = models.DateTimeField("Создан", auto_now_add=True)
 
     PROFILE_SIGNAL_CLEAR = "clear"

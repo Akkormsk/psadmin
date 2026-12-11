@@ -77,7 +77,7 @@ def visible_found_tenders(queryset, *, show_all=False, include_board_pins=False,
     hidden = queryset.filter(excluded).count()
     queryset = queryset.exclude(excluded)
     if not show_all:
-        expired_filter = Q(collecting_finished_at__lt=now)
+        expired_filter = Q(collecting_finished_at__lt=now, restored_at__isnull=True)
         if include_board_pins:
             expired_filter &= ~Q(kanban_visible_until__gt=now)
         expired = queryset.filter(expired_filter).count()
@@ -793,13 +793,19 @@ def purge_stale() -> dict:
     with transaction.atomic():
         archived_evaluation = Tender.objects.filter(
             status=Tender.NEW, review=Tender.INTERESTING,
-            collecting_finished_at__lt=now,
+            collecting_finished_at__lt=now, restored_at__isnull=True,
         ).exclude(kanban_visible_until__gt=now).update(status=Tender.DISMISSED, archived_at=now, archived_from_stage="evaluation")
         archived_calculation = Tender.objects.filter(
             status=Tender.PUSHED,
-            outcome_status__in=(Tender.OUTCOME_DRAFT, Tender.OUTCOME_NOT_PARTICIPATED),
-            collecting_finished_at__lt=now,
+            outcome_status=Tender.OUTCOME_DRAFT,
+            collecting_finished_at__lt=now, restored_at__isnull=True,
         ).exclude(kanban_visible_until__gt=now).update(status=Tender.DISMISSED, archived_at=now, archived_from_stage="calculation")
+        archived_calculation += Tender.objects.filter(
+            status=Tender.PUSHED, outcome_status=Tender.OUTCOME_NOT_PARTICIPATED,
+            collecting_finished_at__lt=now, restored_at__isnull=True,
+        ).exclude(kanban_visible_until__gt=now).update(
+            status=Tender.DISMISSED, archived_at=now, archived_from_stage="not_participated",
+        )
     return {
         "expired_incoming": expired_incoming, "archived_incoming": archived_incoming,
         "archived_evaluation": archived_evaluation, "archived_calculation": archived_calculation,
@@ -1333,8 +1339,10 @@ def _record_contract_stat(tender) -> None:
 
 
 def archive_stage_for(tender) -> str:
-    if not tender.estimates.exists():
+    if (tender.status == Tender.NEW and tender.restored_at) or not tender.estimates.exists():
         return "incoming" if tender.review == Tender.UNREVIEWED else "evaluation"
+    if tender.status != Tender.DISMISSED and tender.outcome_status == Tender.OUTCOME_NOT_PARTICIPATED:
+        return "not_participated"
     return {
         Tender.OUTCOME_DRAFT: "calculation",
         Tender.OUTCOME_NOT_PARTICIPATED: "calculation",
@@ -1346,10 +1354,11 @@ def archive_stage_for(tender) -> str:
 
 
 def archive_tender(tender) -> None:
+    if tender.status == Tender.DISMISSED:
+        return
+    tender.archived_from_stage = archive_stage_for(tender)
     tender.status = Tender.DISMISSED
     tender.archived_at = timezone.now()
-    if not tender.archived_from_stage:
-        tender.archived_from_stage = archive_stage_for(tender)
     tender.save(update_fields=["status", "archived_at", "archived_from_stage"])
 
 
@@ -1369,10 +1378,33 @@ def dismiss_tender(tender, *, reason=None) -> None:
 def restore_tender(tender) -> None:
     if tender.status != Tender.DISMISSED:
         raise ValueError("Скрытый тендер не найден")
-    tender.status = Tender.PUSHED if tender.estimates.exists() else Tender.NEW
+    stage = tender.archived_from_stage or archive_stage_for(tender)
+    outcomes = {
+        "calculation": Tender.OUTCOME_DRAFT,
+        "bidding": Tender.OUTCOME_PENDING,
+        "published": Tender.OUTCOME_PUBLISHED,
+        "lost": Tender.OUTCOME_LOST,
+        "won": Tender.OUTCOME_WON,
+        "not_participated": Tender.OUTCOME_NOT_PARTICIPATED,
+    }
+    fields = ["status", "archived_at", "archived_from_stage", "restored_at"]
+    if stage in ("incoming", "evaluation"):
+        tender.status = Tender.NEW
+        if stage == "incoming":
+            tender.review = Tender.UNREVIEWED
+        elif tender.review == Tender.UNREVIEWED:
+            tender.review = Tender.INTERESTING
+        fields.append("review")
+    elif stage in outcomes and tender.estimates.exists():
+        tender.status = Tender.PUSHED
+        tender.outcome_status = outcomes[stage]
+        fields.append("outcome_status")
+    else:
+        raise ValueError("Невозможно восстановить тендер на исходном этапе. Проверьте этап архива и привязку расчёта.")
     tender.archived_at = None
     tender.archived_from_stage = ""
-    tender.save(update_fields=["status", "archived_at", "archived_from_stage"])
+    tender.restored_at = timezone.now()
+    tender.save(update_fields=fields)
     from .models import TenderHistory
     TenderHistory.objects.filter(tender_id=tender.pk).update(filtered_out=False, reason_code="",
         reason_text="", decision_source="manual", decision_at=timezone.now())
@@ -1685,11 +1717,12 @@ def restore_hidden_tender(user, tender_id, keep_on_board_hours=0):
     tender = Tender.objects.select_for_update().filter(pk=tender_id).first()
     if tender is None or (tender.status != Tender.DISMISSED and not keep_on_board_hours):
         raise ValueError("Скрытый тендер не найден")
-    if tender.status == Tender.DISMISSED:
+    was_archived = tender.status == Tender.DISMISSED
+    if was_archived:
         restore_tender(tender)
     if keep_on_board_hours:
         tender.kanban_visible_until = timezone.now() + timedelta(hours=keep_on_board_hours)
-        if tender.status == Tender.NEW:
+        if not was_archived and tender.status == Tender.NEW:
             tender.review = Tender.INTERESTING
         tender.save(update_fields=["kanban_visible_until", "review"])
         from django.contrib.admin.models import LogEntry, CHANGE

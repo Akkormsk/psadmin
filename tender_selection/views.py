@@ -359,7 +359,7 @@ def kanban(request):
 
     # «Входящие» больше не колонка канбана — это отдельный список (tender_list);
     # сюда тендер попадает только после «В работу» (review != unreviewed).
-    review_tenders = _visible(Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).exclude(estimates__isnull=False), "review")
+    review_tenders = _visible(Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).exclude(estimates__isnull=False, restored_at__isnull=True), "review")
     orgs = {o.inn: o for o in Organization.objects.filter(inn__in={t.customer_inn for t in review_tenders if t.customer_inn})}
     for t in review_tenders:
         t.org = orgs.get(t.customer_inn)
@@ -371,7 +371,9 @@ def kanban(request):
 
     live_estimates = _latest_tender_estimates(TenderEstimate.objects.filter(
         tender__isnull=False,
-    ).exclude(tender__status=Tender.DISMISSED)).select_related("tender")
+    ).exclude(tender__status=Tender.DISMISSED).exclude(
+        tender__status=Tender.NEW, tender__restored_at__isnull=False,
+    )).select_related("tender")
     estimate_orgs = {
         org.inn: org for org in Organization.objects.filter(
             inn__in=live_estimates.values_list("tender__customer_inn", flat=True),
@@ -385,7 +387,7 @@ def kanban(request):
     calculation = [
         estimate_card(e) for e in
         live_estimates.filter(tender__outcome_status=Tender.OUTCOME_DRAFT).filter(
-            Q(tender__collecting_finished_at__gte=timezone.now()) | Q(tender__collecting_finished_at__isnull=True) | Q(tender__kanban_visible_until__gt=timezone.now())
+            Q(tender__collecting_finished_at__gte=timezone.now()) | Q(tender__collecting_finished_at__isnull=True) | Q(tender__kanban_visible_until__gt=timezone.now()) | Q(tender__restored_at__isnull=False)
         ).order_by(
             *_deadline_order("calculation", "tender__collecting_finished_at", "updated_at")
         )
@@ -440,9 +442,9 @@ def _board_count(settings) -> int:
     from tenders.models import TenderEstimate
 
     review, _hidden, _expired = visible_found_tenders(
-        Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).exclude(estimates__isnull=False).only("title", "object_info", "collecting_finished_at", "kanban_visible_until"),  include_board_pins=True,
+        Tender.objects.filter(status=Tender.NEW).exclude(review=Tender.UNREVIEWED).exclude(estimates__isnull=False, restored_at__isnull=True).only("title", "object_info", "collecting_finished_at", "kanban_visible_until"),  include_board_pins=True,
     )
-    estimates = TenderEstimate.objects.filter(tender__isnull=False).exclude(tender__status=Tender.DISMISSED).exclude(Q(tender__outcome_status=Tender.OUTCOME_DRAFT, tender__collecting_finished_at__lt=timezone.now()) & ~Q(tender__kanban_visible_until__gt=timezone.now())).values("tender_id").distinct().count()
+    estimates = TenderEstimate.objects.filter(tender__isnull=False).exclude(tender__status=Tender.DISMISSED).exclude(tender__status=Tender.NEW, tender__restored_at__isnull=False).exclude(Q(tender__outcome_status=Tender.OUTCOME_DRAFT, tender__collecting_finished_at__lt=timezone.now(), tender__restored_at__isnull=True) & ~Q(tender__kanban_visible_until__gt=timezone.now())).values("tender_id").distinct().count()
     return len(review) + estimates
 
 
@@ -547,7 +549,7 @@ def tender_list(request):
         "nav_counts": {
             "incoming": sum(
                 not tender.filtered_out and (
-                    tender.collecting_finished_at is None or tender.collecting_finished_at >= now
+                    tender.restored_at is not None or tender.collecting_finished_at is None or tender.collecting_finished_at >= now
                 ) for tender in rows
             ),
             "board": _board_count(settings),
@@ -1693,10 +1695,19 @@ def dismiss_estimate(request, pk):
 @require_POST
 def restore(request, pk):
     tender = get_object_or_404(Tender, pk=pk, status=Tender.DISMISSED)
-    restore_hidden_tender(request.user, tender.pk)
-    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    try:
+        restore_hidden_tender(request.user, tender.pk)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        if is_ajax:
+            return JsonResponse({"lifecycle_changed": False, "refresh_detail": True})
+        return redirect("tender_selection:archive")
+    if is_ajax:
         return JsonResponse({"lifecycle_changed": True, "tender_id": tender.pk})
-    return redirect(f"{reverse('tender_selection:list')}?view=kanban")
+    tender.refresh_from_db(fields=["status", "review"])
+    view = "list" if tender.status == Tender.NEW and tender.review == Tender.UNREVIEWED else "kanban"
+    return redirect(f"{reverse('tender_selection:list')}?view={view}")
 
 
 @superuser_required
@@ -1729,6 +1740,7 @@ ARCHIVE_STAGES = (
     ("bidding", "Торги", "без итога"),
     ("published", "Итог без нас", "наша заявка не отмечена"),
     ("lost", "Проиграли", ""),
+    ("not_participated", "Не участвовали", ""),
     # Пока нет «Исполнения», выигранные тоже уходят сюда.
     ("won", "Выиграли", ""),
 )
