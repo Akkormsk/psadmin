@@ -313,7 +313,7 @@ def route_save_financial_preview(user, tender, estimate, lines, calculated, summ
     """
     from django.db.models import Q
     from tender_selection.notification import parse_notification
-    from .calculation_v2_pipeline import active_calculation_items
+    from .tender_data import active_calculation_items
     from .document_enrichment import notification_origin, notification_quote_source
     from .models import TenderCommercialItem
     from .product_editing import apply_working_products

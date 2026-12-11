@@ -3,7 +3,8 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from tender_selection.notification import parse_notification
-from .calculation_v2_pipeline import active_calculation_items, source_route_snapshots
+from .calculation_v2_pipeline import source_route_snapshots
+from .tender_data import active_calculation_items
 from .document_enrichment import effective_item_requirements, notification_origin
 from .models import ProviderCalculatorBinding, TenderCommercialItem, TenderComputeLine, TenderComputeWorkUnit
 

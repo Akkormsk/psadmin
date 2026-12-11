@@ -947,7 +947,8 @@ def push_to_estimate(tender, user):
     from tenders.tender_data import prepare_tender_for_write
     prepare_tender_for_write(tender)
     card = parse_notification(tender.notification_raw) if tender.notification_raw else None
-    from tenders.calculation_v2_pipeline import active_calculation_items, ingest_source_items, build_commercial_items
+    from tenders.calculation_v2_pipeline import ingest_source_items, build_commercial_items
+    from tenders.tender_data import active_calculation_items
     from tenders.document_enrichment import effective_item_requirements, notification_origin, notification_quote_source
     items = (card or {}).get('items', [])
     originals = items
@@ -2081,7 +2082,8 @@ def _refresh_phase(job, phase, label, *, status="preparing_input"):
 
 
 def _document_input_fingerprint(tender):
-    from tenders.calculation_v2_pipeline import _fingerprint, active_calculation_items
+    from tenders.calculation_v2_pipeline import _fingerprint
+    from tenders.tender_data import active_calculation_items
     from tenders.document_enrichment import effective_item_requirements
     from .notification import parse_notification
     from tenders.tender_data import document_preview_map

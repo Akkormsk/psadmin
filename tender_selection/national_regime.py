@@ -120,7 +120,7 @@ def source_item_status(source, card=None):
 
 def tender_items(tender, card=None):
     from .notification import parse_notification
-    from tenders.calculation_v2_pipeline import active_calculation_items
+    from tenders.tender_data import active_calculation_items
     from tenders.document_enrichment import notification_origin
     card = card if card is not None else parse_notification(tender.notification_raw or {})
     original = card.get("items", [])

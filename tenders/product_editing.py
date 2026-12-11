@@ -178,7 +178,7 @@ def product_editor(tender, *, include_units=True):
         rows.append(row)
     # Excluded working goods still own their source evidence.
     represented.update(tender.v2_commercial_items.filter(status='excluded').values_list('source_items__pk', flat=True))
-    from .calculation_v2_pipeline import active_calculation_items
+    from .tender_data import active_calculation_items
     for source in active_calculation_items(tender):
         if source.pk not in represented:
             row = _source_row(source, lines, notice)
@@ -379,7 +379,8 @@ def save_products(user, tender_id, state, *, route_updates=None, route_only=Fals
     for row in rows:
         old = allowed.get(row['key'], {})
         _validate(row.get('components', []), {c['key'] for c in old.get('components', [])}, components=True)
-    from .calculation_v2_pipeline import ingest_source_items, build_commercial_items, active_calculation_items
+    from .calculation_v2_pipeline import ingest_source_items, build_commercial_items
+    from .tender_data import active_calculation_items
     if not tender.v2_source_items.exists() and any(row['key'].startswith('notice-') for row in current['items']):
         ingest_source_items(tender)
     goods = list(tender.v2_commercial_items.exclude(status='draft').prefetch_related('source_items', 'components'))

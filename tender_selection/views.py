@@ -686,7 +686,7 @@ def tender_detail(request, pk):
     original_source_texts = []
     if card:
         from tenders.analysis_presentation import document_item_has_change
-        from tenders.calculation_v2_pipeline import active_calculation_items
+        from tenders.tender_data import active_calculation_items
 
         notification_items = card.get("items", [])
         notification_by_index = {index: item for index, item in enumerate(notification_items)}
