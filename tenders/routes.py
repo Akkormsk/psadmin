@@ -6,8 +6,14 @@ import uuid
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 
-from .models import Lesson, ProcessDefinition, ProductionTrainingExample, ProductionTrainingSession, ProductionType
+from .models import (
+    Lesson, ProcessDefinition, ProductionTrainingExample, ProductionTrainingSession, ProductionType,
+    KnowledgeRecord, CalculationComponent, ComponentRoutePlan, OwnerInteraction,
+    TenderCommercialItem, TenderComputeJob, TenderComputeLine, TenderSourceItem,
+)
+from .tender_data import active_calculation_items, _normal, _fingerprint
 from .services import TenderAIError, _cell_text, _effective_requirement_rows, _lesson_stems, _short_text_list
 
 
@@ -509,3 +515,216 @@ def confirm_route(hypothesis, session, user):
         )
         saved += int(created)
     return saved
+
+
+def _route_requirements_payload(requirements):
+    if not isinstance(requirements.get('characteristics'), list):
+        return requirements
+    return {'characteristics': [{key: value for key, value in row.items() if key in {'name', 'value', 'scope', 'conflict'}}
+                                for row in requirements['characteristics']],
+            'owner_answers': requirements.get('owner_answers', [])}
+
+def _route_processes(processes):
+    fields = ("name", "description", "when_to_use", "when_not_to_use", "role", "supplies_input", "performs_production", "terminal_mode", "scope_tags", "parameters")
+    return [{"id": process.pk, **{field: getattr(process, field) for field in fields}} for process in processes]
+
+
+def _route_owner_answer_map(sources, *, components=None):
+    """Resolve working answers by the persisted component, with scoped legacy fallback."""
+    from .models import OwnerFeedbackEvent
+    sources = list(sources)
+    source_ids = {source.pk for source in sources}
+    tender_ids = {source.tender_id for source in sources}
+    if components is None:
+        components = list(CalculationComponent.objects.filter(
+            source_item_id__in=source_ids, commercial_item__tender_id__in=tender_ids,
+            status='active', commercial_item__status__in=['active', 'draft'],
+        ))
+    targets = {}
+    for component in components:
+        targets.setdefault(component.source_item_id, []).append(component)
+    from .document_enrichment import source_revisions
+    lineage = {source.pk: set(source_revisions(source)) for source in sources}
+    ids = set().union(*lineage.values()) if lineage else set()
+    component_ids = {component.pk for rows in targets.values() for component in rows}
+    events = list(OwnerFeedbackEvent.objects.filter(
+        interaction__tender_id__in=tender_ids, interaction__status="resolved",
+    ).filter(Q(interaction__source_item_id__in=ids)
+             | Q(interaction__compute_line__component_id__in=component_ids)
+             | Q(interaction__context__component_id__in=list(component_ids))
+    ).select_related("interaction", "interaction__compute_line").order_by("pk"))
+    events = sorted({event.interaction_id: event for event in events}.values(), key=lambda event: event.pk)
+
+    def applies(event, source):
+        interaction = event.interaction
+        if interaction.tender_id != source.tender_id:
+            return False
+        rows = targets.get(source.pk, [])
+        context = interaction.context or {}
+        context_id = context.get("component_id")
+        line = interaction.compute_line
+        line_id = line.component_id if line else None
+        if context_id is not None or line_id is not None:
+            # A conflicting historical reference must not reach another subject.
+            if context_id is not None and line_id is not None and context_id != line_id:
+                return False
+            target_id = context_id if context_id is not None else line_id
+            return len(rows) == 1 and rows[0].pk == target_id and (
+                not context.get("commercial_item_id") or context["commercial_item_id"] == rows[0].commercial_item_id)
+        return interaction.source_item_id in lineage[source.pk] and len(rows) <= 1
+
+    return {source.pk: [{"question": event.interaction.question, "answer": event.raw_text,
+                         **({"route_override": True} if event.interaction.context.get("optional_route_choice") else {}),
+                         "names": event.interaction.context.get("missing_requirement_names") or event.interaction.context.get("conflicts") or event.interaction.context.get("evidence_labels", [])}
+                        for event in events if applies(event, source)] for source in sources}
+
+
+def _route_content(name, quantity, unit, requirements, owner_answers=()):
+    """Routing inputs, not the identity of the source or the component."""
+    return {"name": name,
+            "quantity": str(quantity.normalize()) if quantity is not None else None,
+            "unit": unit,
+            "requirements": _route_requirements_payload(
+                {**requirements, "owner_answers": list(owner_answers)})}
+
+
+def source_route_fingerprint(source, processes, knowledge, owner_answers=None):
+    from .document_enrichment import effective_item_requirements
+    answers = _route_owner_answer_map([source])[source.pk] if owner_answers is None else owner_answers
+    return _fingerprint({"contract": "working-route-content-v2",
+                         **_route_content(source.original_text, source.quantity, source.unit,
+                                          effective_item_requirements(source), answers)})
+
+
+def _route_input_matches(plan, source, processes, knowledge, answers):
+    fingerprint = source_route_fingerprint(source, processes, knowledge, answers)
+    metadata = plan.metadata
+    saved = metadata.get("working_input_fingerprint") or metadata.get("input_fingerprint")
+    if saved == fingerprint:
+        return True
+    # Read legacy fingerprints without rewriting historical input snapshots.
+    # Only this component's own persisted source references may be used.
+    from .document_enrichment import effective_item_requirements
+    requirements = effective_item_requirements(source)
+    source_ids = {source.pk}
+    if plan.component_id and plan.commercial_item.tender_id == source.tender_id:
+        source_ids.update(TenderComputeLine.objects.filter(
+            component_id=plan.component_id, job__tender_id=source.tender_id,
+            source_item__tender_id=source.tender_id,
+        ).values_list("source_item_id", flat=True))
+    for source_id in source_ids:
+        old_working = _fingerprint({"contract": "working-route-v1", "source_id": source_id,
+            "name": source.original_text,
+            "quantity": str(source.quantity.normalize()) if source.quantity is not None else None,
+            "unit": source.unit, "requirements": requirements, "owner_answers": answers})
+        if saved == old_working:
+            return True
+        if not metadata.get("working_input_fingerprint"):
+            legacy = _fingerprint({"contract": "staged-route-v3-provisional", "source_id": source_id,
+                "name": source.original_text, "quantity": str(source.quantity), "unit": source.unit,
+                "requirements": requirements, "owner_answers": answers,
+                "processes": _route_processes(processes), "knowledge": knowledge})
+            if saved == legacy:
+                return True
+    return False
+
+
+def _knowledge_for(items: list[TenderSourceItem]) -> list[dict]:
+    knowledge = []
+    for lesson in Lesson.objects.filter(scope__in=["route", "production_step"], is_active=True).only("item_word", "outcome").order_by("pk"):
+        route = lesson.outcome.get("route") if isinstance(lesson.outcome, dict) else {}
+        ids = [int(step["process_id"]) for step in route.get("processes", []) if str(step.get("process_id", "")).isdigit()]
+        if lesson.item_word and ids:
+            knowledge.append({"needle": _normal(lesson.item_word), "process_ids": ids})
+    for record in KnowledgeRecord.objects.filter(status="active").only("scope_type", "scope_context", "payload", "applicability").order_by("pk"):
+        needle = _normal(str(record.applicability.get("item_text", "")))
+        process_ids = [value for value in record.payload.get("process_ids", []) if isinstance(value, int)]
+        if needle and process_ids:
+            knowledge.append({"needle": needle, "process_ids": process_ids})
+    return knowledge
+
+
+def routing_source_items(tender, *, include_proposals=False):
+    """Select accepted goods or the complete proposed composition for preparation."""
+    from .document_enrichment import document_proposal_changes
+    from .product_editing import working_route_sources
+    active = working_route_sources(tender, active_calculation_items(tender))
+    if not include_proposals:
+        return active
+    proposals = [item for item in tender.v2_source_items.filter(source_type="document_proposal", is_active=False).select_related("parent").order_by("parent_id", "pk") if document_proposal_changes(item)]
+    replaced = {item.parent_id for item in proposals}
+    replaced.update(source_id for item in proposals for source_id in item.metadata.get("replaces_source_ids", []))
+    return [item for item in active if item.pk not in replaced] + proposals
+
+
+def source_route_snapshots(tender, sources=None):
+    """Current accepted-position routes, shared by card, estimate and assistant; SELECT only."""
+    scoped = sources is not None
+    sources = list(routing_source_items(tender) if sources is None else sources)
+    from .product_editing import working_route_snapshot_sources
+    sources = working_route_snapshot_sources(tender, sources)
+    processes = list(ProcessDefinition.objects.filter(is_active=True).order_by("pk"))
+    knowledge = _knowledge_for([])
+    plans = {}
+    for plan in ComponentRoutePlan.objects.filter(commercial_item__tender=tender, component__source_item_id__in=[item.pk for item in sources], component__status="active", commercial_item__status__in=['active', 'draft'], scope="component").select_related("component", "commercial_item").prefetch_related("steps__process").order_by("-pk"):
+        plans.setdefault(plan.component.source_item_id, plan)
+    job = TenderComputeJob.objects.filter(tender=tender, version__startswith="v2").order_by("-pk").first()
+    active = bool(job and job.status in {"queued", "preparing_input", "running", "routing", "preparing"})
+    from .document_enrichment import document_proposal_changes
+    pending = TenderSourceItem.objects.filter(tender=tender, source_type="document_proposal", is_active=False)
+    if scoped:
+        source_ids = {source.pk for source in sources}
+        pending = pending.filter(parent_id__in=source_ids)
+    pending_parents = {item.parent_id for item in pending.select_related("parent") if document_proposal_changes(item)}
+    answers = _route_owner_answer_map(sources, components=[plan.component for plan in plans.values()])
+    interactions = {question.context["component_id"]: question for question in OwnerInteraction.objects.filter(
+        tender=tender, context__component_id__in=[plan.component_id for plan in plans.values()],
+        compute_line__isnull=False, status__in=["suggested", "resolved"],
+        context__optional_route_choice=True).order_by("pk")}
+    result = {}
+    for source in sources:
+        plan = plans.get(source.pk)
+        current = bool(plan and plan.status in {"planned", "ready", "needs_review"} and (plan.status == "needs_review" or plan.current_steps()) and (not plan.metadata.get("working_input_fingerprint") or _route_input_matches(plan, source, processes, knowledge, answers[source.pk])))
+        state = ("needs_review" if plan.status == "needs_review" else "ready") if current else "building" if active else "stale" if plan else "pending"
+        steps = [{"id": step.pk, "process_id": step.process_id, "name": step.process.name, "description": step.process.description, "details": step.details, "position": step.position} for step in plan.current_steps()] if plan else []
+        if plan and plan.component_id:
+            from .product_editing import manual_step_prices
+            subject = plan.commercial_item if plan.commercial_item.structure == TenderCommercialItem.Structure.SIMPLE else plan.component
+            quantity = source.quantity
+            if quantity is not None and quantity > 0:
+                from .models import StageCounterpartyLink
+                prices = manual_step_prices(plan, subject, quantity)
+                saved = ((subject.provenance or {}).get('card_edit') or {}).get('route_price') or {}
+                production = (saved.get('requirements') or {}).get('production') or {}
+                source_labels = dict(StageCounterpartyLink.PRICE_SOURCE_CHOICES)
+                totals = {}
+                for cost in production.get('costs') or []:
+                    if cost.get('amount_total') is not None:
+                        key = str(cost.get('step_id'))
+                        totals[key] = totals.get(key, Decimal('0')) + Decimal(str(cost['amount_total']))
+                for step in steps:
+                    key = str(step['id'])
+                    price = prices.get(key)
+                    automatic = (production.get('production_steps') or {}).get(key) or {}
+                    selected = ((production.get('catalog_steps') or {}).get(key) or {}).get('catalog_selection') or {}
+                    step['executor_name'] = automatic.get('counterparty_name') or selected.get('supplier_name') or selected.get('supplier_code') or ''
+                    source_type = automatic.get('price_source_type') or (StageCounterpartyLink.SOURCE_CATALOG_API if selected else '')
+                    step['price_source_label'] = source_labels.get(source_type, '')
+                    amount = totals.get(key)
+                    if price:
+                        step['manual_price'] = price
+                        amount = Decimal(price['amount_total'])
+                        step['price_source_label'] = 'Ручной ввод'
+                    if amount is not None:
+                        step['price_total'] = str(amount)
+                        step['price_unit'] = str(amount / quantity)
+                    step['price_quantity'] = format(quantity.normalize(), 'f')
+                    step['price_unit_label'] = source.unit
+        interaction = interactions.get(plan.component_id) if plan else None
+        from django.urls import reverse
+        choice = {"question": interaction.question, "selected": plan.metadata.get("selected_choice", ""), "options": interaction.possible_answers.get("options", []), "url": reverse("tender_selection:owner_interaction_answer", args=[tender.pk, interaction.pk])} if interaction and current else None
+        result[source.pk] = {"interaction": choice, "assumption": plan.metadata.get("assumption", "") if plan else "", "source_conflicts": plan.metadata.get("source_conflicts", []) if plan else [], "missing_inputs": plan.metadata.get("missing_inputs", []) if plan else [], "source_item_id": source.pk, "tender_id": tender.pk, "name": source.original_text, "state": state,
+            "plan_id": plan.pk if plan else None, "steps": steps, "manual_structure": bool(plan and plan.metadata.get("manual_structure")), "can_edit_structure": bool(plan and steps and not active and plan.commercial_item.status == "active"), "pending_changes": source.pk in pending_parents, "price_warning": plan.metadata.get("price_warning", "") if plan else "", "reason": plan.metadata.get("reason", "") if plan else "",
+            "question": plan.metadata.get("question", "") if current and state == "needs_review" else "",
+            "label": ("Маршрут · допущение" if plan and plan.metadata.get("assumption") else f"Маршрут · {len(steps)} {'этап' if len(steps) % 10 == 1 and len(steps) % 100 != 11 else 'этапа' if 2 <= len(steps) % 10 <= 4 and not 12 <= len(steps) % 100 <= 14 else 'этапов'}") if state == "ready" else {"needs_review": "Маршрут · есть неопределённость", "building": "Маршрут строится…", "stale": "Маршрут устарел", "pending": "Маршрут не построен"}[state]}
+    return result

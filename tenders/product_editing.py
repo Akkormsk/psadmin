@@ -1069,7 +1069,7 @@ def save_manual_step(user, tender_id, source_id, plan_id, step_id, mode, amount,
     if not user.is_superuser:
         raise PermissionDenied
     tender = Tender.objects.select_for_update().get(pk=tender_id)
-    from .calculation_v2_pipeline import source_route_snapshots
+    from .routes import source_route_snapshots
     from .models import ComponentRoutePlan
     source = TenderSourceItem.objects.filter(tender=tender, pk=source_id).select_related('parent', 'supersedes').first()
     if source is None:
@@ -1269,7 +1269,7 @@ def save_route_structure(user, tender_id, source_id, plan_id, revision, steps):
     """Save one confirmed working route; no provider calls or new lessons."""
     from .models import (ComponentRoutePlan, ProcessDefinition,
                          TenderComputeJob, OwnerInteraction, OwnerFeedbackEvent)
-    from .calculation_v2_pipeline import source_route_snapshots
+    from .routes import source_route_snapshots
     if not user.is_superuser:
         raise PermissionDenied
     tender = Tender.objects.select_for_update().filter(pk=tender_id).first()

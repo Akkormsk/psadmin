@@ -13,7 +13,7 @@ def collect_snapshot(number=None):
     from tender_selection.notification import parse_notification
     from tenders.models import (CalculationComponent, ComponentOperationStep, ComponentRoutePlan,
         ProcessDefinition, TenderCommercialItem, TenderComputeJob, TenderSourceItem)
-    from tenders.calculation_v2_pipeline import _knowledge_for, _route_owner_answer_map
+    from tenders.routes import _knowledge_for, _route_owner_answer_map
     from tenders.gateway_budget import model_catalog
 
     tenders = Tender.objects.exclude(status=Tender.DISMISSED).filter(v2_compute_jobs__isnull=False).distinct().order_by('pk')

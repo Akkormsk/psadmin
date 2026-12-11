@@ -381,7 +381,7 @@ class ResilientIntakeFlowTests(TransactionTestCase):
         self.assertFalse(job.error)
         self.assertEqual(job.diagnostics['refresh']['stage'], 'complete')
         self.assertEqual(job.diagnostics['stages']['routing']['state'], 'complete')
-        from tenders.calculation_v2_pipeline import source_route_snapshots
+        from tenders.routes import source_route_snapshots
         self.assertTrue(source_route_snapshots(self.tender))
         snapshots = source_route_snapshots(self.tender)
         self.assertTrue(all(route['state'] == 'ready' for route in snapshots.values()),

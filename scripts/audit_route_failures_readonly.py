@@ -35,7 +35,7 @@ def audit_saved_route_jobs():
             'diagnostics__stages__routing__state'):
         history[row['tender_id']].append(row)
     from tenders.models import ComponentRoutePlan, TenderEstimate
-    from tenders.calculation_v2_pipeline import source_route_snapshots
+    from tenders.routes import source_route_snapshots
     reports = []
     for tender_id, rows in history.items():
         latest = rows[-1]

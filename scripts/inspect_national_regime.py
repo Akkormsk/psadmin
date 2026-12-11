@@ -100,7 +100,7 @@ with transaction.atomic():
             'technical_quote_warning': 'Цитата отсутствует в выбранном фрагменте источника' in html,
             'visible_issues': context.get('analysis_issues')}
         status = context['analysis_status']
-        from tenders.calculation_v2_pipeline import source_route_snapshots
+        from tenders.routes import source_route_snapshots
         print(json.dumps({'card_summary': {'number': number, 'job_id': status.job_id,
             'http': response.status_code, 'code': status.code, 'label': status.label,
             'processing': status.processing, 'progress': status.progress,

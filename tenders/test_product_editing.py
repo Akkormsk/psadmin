@@ -165,7 +165,7 @@ class ProductEditingTests(TestCase):
         self.assertTrue(self.source.is_active)
 
     def test_route_reads_working_quantity_and_preserves_evidence(self):
-        from .calculation_v2_pipeline import routing_source_items
+        from .routes import routing_source_items
         state = product_editor(self.tender)
         state['items'][0]['quantity'] = '200'
         self.save(state)
@@ -288,7 +288,8 @@ class ProductEditingTests(TestCase):
 
     def test_edited_route_uses_working_inputs_and_retains_plan(self):
         from .models import ProcessDefinition, TenderComputeJob
-        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch
+        from .routes import source_route_snapshots
         state = product_editor(self.tender)
         state['items'][0].update(name='Сумка с печатью', quantity='200')
         self.save(state)
@@ -310,7 +311,8 @@ class ProductEditingTests(TestCase):
         import json
         from django.urls import reverse
         from .models import ProcessDefinition, TenderComputeJob
-        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch
+        from .routes import source_route_snapshots
         from .product_editing import save_manual_step, save_route_prices
 
         self.save(product_editor(self.tender))
@@ -387,7 +389,8 @@ class ProductEditingTests(TestCase):
     def test_first_manual_batch_price_on_unpriced_tender_via_endpoint(self):
         from django.urls import reverse
         from .models import ProcessDefinition, TenderComputeJob
-        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch
+        from .routes import source_route_snapshots
         stage = ProcessDefinition.objects.create(name='Закупка готового изделия')
         second = ProcessDefinition.objects.create(name='Тиснение')
         class Router:
@@ -466,7 +469,7 @@ class ProductEditingTests(TestCase):
     def test_legacy_three_sets_manual_stage_update_preserves_estimate_and_reopens(self):
         from django.urls import reverse
         from .models import ComponentOperationStep, ProcessDefinition
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
 
         group_specs = [
             ('Набор 1', '150', '3766.67', '565000.50', [
@@ -681,7 +684,8 @@ class ProductEditingTests(TestCase):
     def test_route_structure_edit_keeps_prices_and_records_observation(self):
         from django.urls import reverse
         from .models import ComponentOperationStep, ProcessDefinition, TenderComputeJob, OwnerFeedbackEvent, OwnerInteraction, TenderComputeWorkUnit
-        from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+        from .calculation_v2_pipeline import RouteDecision, route_tender_batch
+        from .routes import source_route_snapshots
         from .product_editing import save_manual_step
         self.save(product_editor(self.tender))
         first = ProcessDefinition.objects.create(name='Вязание')

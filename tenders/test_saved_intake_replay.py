@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from tender_selection.models import DocumentPreview, Tender
 from tender_selection.services import _run_document_analysis
-from .calculation_v2_pipeline import source_route_snapshots
+from .routes import source_route_snapshots
 from .tender_data import _active_source_ancestors
 from .models import ComponentRoutePlan, TenderComputeJob, TenderSourceItem
 
@@ -47,8 +47,8 @@ class SavedIntakeReplayTests(TestCase):
              patch('tenders.gateway_budget.model_catalog', return_value=self.snapshot['model_catalog']),
              patch('tender_selection.services.documents_html'), patch('tender_selection.services.extras_for'),
              patch('tender_selection.services._refresh_intake_profile', return_value='review'),
-             patch('tenders.calculation_v2_pipeline._knowledge_for', return_value=self.snapshot['knowledge']),
-             patch('tenders.calculation_v2_pipeline._route_owner_answer_map', side_effect=lambda sources: {source.pk: answers.get(source.pk, []) for source in sources}),
+             patch('tenders.routes._knowledge_for', return_value=self.snapshot['knowledge']),
+             patch('tenders.routes._route_owner_answer_map', side_effect=lambda sources: {source.pk: answers.get(source.pk, []) for source in sources}),
              patch('tenders.services._ai_gateway_json', return_value=({'items': []}, {})) as gateway):
             for tender in Tender.objects.filter(pk__in=self.snapshot['tender_ids']).order_by('pk'):
                 with self.subTest(tender=tender.purchase_number):

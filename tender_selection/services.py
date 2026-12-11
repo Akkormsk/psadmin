@@ -2865,7 +2865,7 @@ def tender_refresh_status_for(user, tender_id, *, status=None, include_specifica
 
 
 def source_route_for(user, tender_id, source_item_id):
-    from tenders.calculation_v2_pipeline import source_route_snapshots
+    from tenders.routes import source_route_snapshots
     tender = Tender.objects.filter(pk=tender_id).first()
     if tender is None or not tender_viewable_by(user, tender):
         raise ValueError("Тендер недоступен")

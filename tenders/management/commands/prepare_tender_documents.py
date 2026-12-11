@@ -158,7 +158,7 @@ class Command(BaseCommand):
         from unittest.mock import patch
         from django.contrib.auth import get_user_model
         from tender_selection.services import refresh_document_analysis, tender_refresh_status_for
-        from tenders.calculation_v2_pipeline import source_route_snapshots
+        from tenders.routes import source_route_snapshots
         from tenders.models import ProcessDefinition
 
         user = get_user_model().objects.filter(is_superuser=True, is_active=True).order_by('pk').first()

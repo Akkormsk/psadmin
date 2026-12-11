@@ -6,7 +6,8 @@ from django.test import TestCase
 
 from tender_selection.services import decide_document_proposals, push_to_estimate, risk_assessment_for, _save_risk_result
 from . import test_document_components as fixtures
-from .calculation_v2_pipeline import RouteDecision, route_tender_batch, source_route_snapshots
+from .calculation_v2_pipeline import RouteDecision, route_tender_batch
+from .routes import source_route_snapshots
 from .models import ComponentRoutePlan, ProcessDefinition, TenderAnalysis, TenderComputeJob, TenderComputeWorkUnit, TenderEstimate
 from .input_freshness import estimate_input_status
 

@@ -76,7 +76,7 @@ def inspect_card_routes(tender):
         ids = [int(node.get('data-product-key').removeprefix('source-')) for node in products]
         statuses = [read(reverse('tender_selection:item_route', args=[tender.pk, source_id])).status_code for source_id in ids]
     from tenders.models import TenderComputeJob
-    from tenders.calculation_v2_pipeline import source_route_snapshots
+    from tenders.routes import source_route_snapshots
     job = TenderComputeJob.objects.filter(tender=tender, version__startswith='v2').order_by('-pk').first()
     diagnostics = (job.diagnostics or {}) if job else {}
     routes = source_route_snapshots(tender)

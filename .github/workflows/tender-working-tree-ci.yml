@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/tender-working-tree
+      - feature/recognition
   workflow_dispatch:
 
 permissions:
@@ -28,4 +29,16 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
       - name: Working tree and diagnostic page regressions
+        if: github.ref != 'refs/heads/feature/recognition'
         run: python manage.py test tenders.test_working_items tenders.test_debug_tree --noinput -v 2
+      - name: Recognition dependency regressions
+        if: github.ref == 'refs/heads/feature/recognition'
+        run: >-
+          python manage.py test
+          tenders.test_source_routes
+          tenders.test_working_items
+          tenders.test_input_dependencies.InputDependenciesSmokeTests.test_route_refresh_keeps_existing_operations_and_saved_work_unit
+          tenders.test_input_dependencies.InputDependenciesSmokeTests.test_accepted_document_revision_does_not_change_working_ids_or_financial_identity
+          tenders.test_document_acceptance.AcceptedSourceLineageReplayTests
+          tenders.test_supply_structure
+          --noinput -v 2

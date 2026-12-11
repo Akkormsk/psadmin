@@ -2,7 +2,7 @@
 from django.conf import settings
 from django.urls import reverse
 
-from tenders.calculation_v2_pipeline import source_route_snapshots
+from tenders.routes import source_route_snapshots
 from tenders.models import TenderComputeJob
 from .profile_triage import profile_disposition, profile_is_current
 

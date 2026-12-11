@@ -798,7 +798,7 @@ def tender_detail(request, pk):
             item["national_regime"] = source_item_status(source, card) if source else annotation()
         else:
             item["national_regime"] = item.get("national_regime") or annotation()
-    from tenders.calculation_v2_pipeline import source_route_snapshots
+    from tenders.routes import source_route_snapshots
     item_routes = source_route_snapshots(tender)
     from tenders.product_editing import apply_working_products
     display_items = apply_working_products(tender, display_items, item_routes)
@@ -1885,7 +1885,7 @@ def analysis_status(request):
     if any(not _tender_viewable_by(request.user, tender) for tender in tenders):
         raise PermissionDenied
     statuses = resolve_tender_analysis_statuses(tenders)
-    from tenders.calculation_v2_pipeline import source_route_snapshots
+    from tenders.routes import source_route_snapshots
     return JsonResponse({'statuses': [{
         **tender_refresh_status_for(request.user, tender.pk, status=status, include_specification=request.GET.get('details') == str(tender.pk)),
         'result_url': reverse('tender_selection:detail', args=[tender.pk]) + '?analysis_snapshot=1&full_card=1',

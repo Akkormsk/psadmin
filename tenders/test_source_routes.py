@@ -74,7 +74,7 @@ class SourceRouteTests(TestCase):
         job.save(update_fields=['status'])
         self.assertEqual(ComponentRoutePlan.objects.count(), 1)
         self.assertEqual(list(plan.steps.values_list('pk', 'process_id')), previous_steps)
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         self.assertEqual(source_route_snapshots(self.tender)[self.source.pk]['state'], 'stale')
         self.router.route.side_effect = lambda **kwargs: [RouteDecision(item.pk, (self.stage.pk,), Decimal('.9'), {}) for item in kwargs['items']]
         self.run_route()
@@ -173,14 +173,14 @@ class SourceRouteTests(TestCase):
         self.assertEqual(self.router.route.call_count, 2)
         answers = self.router.route.call_args.kwargs['items'][0].requirements['owner_answers']
         self.assertEqual(answers[0]['answer'], 'Красный')
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         self.assertEqual(source_route_snapshots(self.tender)[self.source.pk]['state'], 'ready')
         self.assertFalse(OwnerInteraction.objects.filter(status='open').exists())
 
     def test_answered_source_conflict_is_not_reopened_or_written_into_customer_tz(self):
         from django.contrib.auth import get_user_model
         from tender_selection.services import answer_tender_owner_question
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         user = get_user_model().objects.create_superuser('conflict-answer', password='test')
         requirements = {"characteristics": [{"name": "Покрытие", "value": "матовое"}, {"name": "Покрытие", "value": "глянцевое"}]}
         self.source.requirements = requirements
@@ -203,7 +203,7 @@ class SourceRouteTests(TestCase):
 
     def test_legacy_source_clarification_is_not_selected_as_an_execution_method(self):
         from .models import OwnerFeedbackEvent
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         question = OwnerInteraction.objects.create(tender=self.tender, source_item=self.source, status='resolved', question='Цвет?', context={'conflicts': ['Цвет']})
         OwnerFeedbackEvent.objects.create(interaction=question, raw_text='Серебристый', scope='current_tender')
         self.run_route()
@@ -215,7 +215,7 @@ class SourceRouteTests(TestCase):
     def test_assumption_is_usable_without_answer_and_corrections_remain_editable(self):
         from django.contrib.auth import get_user_model
         from tender_selection.services import answer_tender_owner_question
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         from .models import OwnerFeedbackEvent
         user = get_user_model().objects.create_superuser('route-override', password='test')
         self.router.route.side_effect = lambda **kwargs: [RouteDecision(item.pk, (self.stage.pk,), Decimal('.6'), {"reason": "Наиболее вероятен готовый результат"}, True, '', 'execution_choice', (), ('Готовое изделие', 'Отдельное нанесение'), 'Готовое изделие') for item in kwargs['items']]
@@ -291,7 +291,7 @@ class SourceRouteTests(TestCase):
     def test_owner_answer_and_interaction_keep_component_identity_after_evidence_revision(self):
         from django.contrib.auth import get_user_model
         from tender_selection.services import answer_tender_owner_question
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         from .models import TenderSourceItem, OwnerFeedbackEvent
         user = get_user_model().objects.create_superuser('revision-answer', password='test')
         self.router.route.side_effect = lambda **kwargs: [

@@ -1,9 +1,20 @@
 """Shared tender data access; archive reads stay side-effect free."""
 from django.db import DEFAULT_DB_ALIAS, transaction
 from copy import deepcopy
+from hashlib import sha256
+import json
+import re
 
 from tender_selection.models import DocumentPreview, Tender, TenderDocument
 from .models import TenderAnalysis, TenderSourceItem, TenderCommercialItem, CalculationComponent
+
+
+def _normal(value: str) -> str:
+    return re.sub(r"\s+", " ", (value or "").casefold().replace("ё", "е")).strip()
+
+
+def _fingerprint(value: object) -> str:
+    return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
 def _active_source_ancestors(tender):

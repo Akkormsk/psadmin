@@ -375,7 +375,7 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
         self.assertTrue(TenderCommercialItem.objects.filter(source_items=proposal, status='draft').exists())
 
     def test_existing_goods_are_not_duplicated_to_prepare_unaccepted_revisions(self):
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         router = self.router()
         self.run_routes(router)
         original = source_route_snapshots(self.tender)
@@ -401,7 +401,7 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
         self.assertEqual([step['id'] for step in route['steps']], [step['id'] for step in original[parent.pk]['steps']])
 
     def test_reject_keeps_accepted_route_and_does_not_call_router_again(self):
-        from .calculation_v2_pipeline import source_route_snapshots
+        from .routes import source_route_snapshots
         router = self.router()
         self.run_routes(router)
         original = source_route_snapshots(self.tender)
@@ -432,7 +432,7 @@ class AcceptedRoutingFlowTests(TransactionTestCase):
 
     def test_legacy_route_for_exact_proposal_survives_promotion(self):
         from .models import ComponentRoutePlan, ComponentOperationStep
-        from .calculation_v2_pipeline import source_route_fingerprint, _knowledge_for, source_route_snapshots
+        from .routes import source_route_fingerprint, _knowledge_for, source_route_snapshots
         proposal = self.stage([self.row(self.parents[0])])['created'][0]
         draft = build_commercial_items(tender=self.tender, sources=[proposal])[0]
         router = self.router()

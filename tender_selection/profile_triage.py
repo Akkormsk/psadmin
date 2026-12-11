@@ -31,7 +31,8 @@ def _state(tender: Tender, settings: FilterSettings) -> dict:
     from .notification import parse_notification
     objects = parse_notification(tender.notification_raw or {}).get("items", [])
     objects = [{"name": item["name"], "characteristics": item.get("characteristics", [])} for item in objects]
-    from tenders.calculation_v2_pipeline import routing_source_items, effective_item_requirements
+    from tenders.document_enrichment import effective_item_requirements
+    from tenders.routes import routing_source_items
     working = list(routing_source_items(tender, include_proposals=True))
     if working:
         objects = [{'name': source.original_text, 'source_item_id': source.pk,
