@@ -31,6 +31,19 @@ jobs:
       - name: Working tree and diagnostic page regressions
         if: github.ref != 'refs/heads/feature/recognition'
         run: python manage.py test tenders.test_working_items tenders.test_debug_tree --noinput -v 2
+      - name: Reproduce dependency failures on pre-refactor baseline
+        if: github.ref == 'refs/heads/feature/recognition'
+        run: |
+          git fetch --no-tags --depth=1 origin 899b532ccfa2e8ab8e3d9eb8c4c6d2abc54ec104
+          git worktree add --detach "$RUNNER_TEMP/recognition-baseline" FETCH_HEAD
+          cd "$RUNNER_TEMP/recognition-baseline"
+          set +e
+          python manage.py test tenders.test_source_routes tenders.test_working_items tenders.test_input_dependencies.InputDependenciesSmokeTests.test_route_refresh_keeps_existing_operations_and_saved_work_unit tenders.test_input_dependencies.InputDependenciesSmokeTests.test_accepted_document_revision_does_not_change_working_ids_or_financial_identity tenders.test_document_acceptance.AcceptedSourceLineageReplayTests tenders.test_supply_structure --noinput -v 2 > "$RUNNER_TEMP/recognition-baseline.log" 2>&1
+          result=$?
+          set -e
+          grep -E '^test_|^FAIL:|^ERROR:|^Ran |^FAILED|^OK' "$RUNNER_TEMP/recognition-baseline.log" || true
+          echo "Baseline test exit: $result"
+          grep -Eq '^Ran [0-9]+ tests?' "$RUNNER_TEMP/recognition-baseline.log"
       - name: Recognition dependency regressions
         if: github.ref == 'refs/heads/feature/recognition'
         run: >-
