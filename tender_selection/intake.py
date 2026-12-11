@@ -96,7 +96,7 @@ def expire_incoming():
     """The only recurring exclusion: a known deadline has passed."""
     now = timezone.now()
     ids = list(Tender.objects.select_for_update().filter(status=Tender.NEW, review=Tender.UNREVIEWED,
-        collecting_finished_at__lt=now).exclude(kanban_visible_until__gt=now).values_list('pk', flat=True))
+        collecting_finished_at__lt=now, restored_at__isnull=True).exclude(kanban_visible_until__gt=now).values_list('pk', flat=True))
     if not ids:
         return 0
     Tender.objects.filter(pk__in=ids, status=Tender.NEW, review=Tender.UNREVIEWED).update(

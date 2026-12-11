@@ -66,7 +66,7 @@ class ArchiveTests(TestCase):
         _, response = self._numbers()
         counts = {stage["key"]: stage["count"] for stage in response.context["stages"]}
 
-        self.assertEqual(counts, {"all": 6, "incoming": 1, "evaluation": 1, "calculation": 2, "bidding": 0, "published": 0, "lost": 1, "won": 1})
+        self.assertEqual(counts, {"all": 6, "incoming": 1, "evaluation": 1, "calculation": 2, "bidding": 0, "published": 0, "lost": 1, "won": 1, "not_participated": 0})
         self.assertCountEqual(self._numbers(stage="calculation")[0], ["calculation", "unprofitable"])
         self.assertEqual(self._numbers(stage="lost")[0], ["lost"])
 
@@ -104,6 +104,48 @@ class ArchiveTests(TestCase):
         tender.refresh_from_db()
 
         self.assertEqual(tender.status, Tender.NEW)
+
+    def test_restore_follows_saved_origin_and_keeps_canonical_relations(self):
+        from .services import purge_stale, restore_hidden_tender
+
+        tender = self._archived(
+            "restore-origin", "Кружки", review=Tender.INTERESTING,
+            estimate_status=Tender.OUTCOME_DRAFT, archived_from_stage="incoming",
+            collecting_finished_at=self.now - timedelta(days=2),
+        )
+        estimate_id = tender.estimates.get().pk
+        restore_hidden_tender(self.admin, tender.pk, keep_on_board_hours=24)
+        purge_stale()
+        tender.refresh_from_db()
+        self.assertEqual((tender.status, tender.review), (Tender.NEW, Tender.UNREVIEWED))
+        self.assertEqual(tender.estimates.get().pk, estimate_id)
+        response = self.client.get("/tender-selection/?view=list&q=restore-origin")
+        self.assertContains(response, "Кружки")
+        self.assertNotContains(self.client.get("/tender-selection/?view=kanban"), "Кружки")
+
+    def test_restore_uses_saved_calculation_stage_and_keeps_the_estimate(self):
+        from .services import purge_stale, restore_hidden_tender
+
+        tender = self._archived(
+            "restore-calculation", "Буклеты", archived_from_stage="calculation",
+            estimate_status=Tender.OUTCOME_PENDING, collecting_finished_at=self.now - timedelta(days=2),
+        )
+        estimate_id = tender.estimates.get().pk
+        restore_hidden_tender(self.admin, tender.pk)
+        purge_stale()
+        tender.refresh_from_db()
+        self.assertEqual((tender.status, tender.outcome_status), (Tender.PUSHED, Tender.OUTCOME_DRAFT))
+        self.assertEqual(tender.estimates.get().pk, estimate_id)
+        response = self.client.get("/tender-selection/?view=kanban")
+        calculation = next(column for column in response.context["columns"] if column["key"] == "calculation")
+        self.assertEqual([card["pk"] for card in calculation["cards"]], [estimate_id])
+
+    def test_restore_keeps_tender_archived_when_original_calculation_is_missing(self):
+        tender = self._archived("restore-without-estimate", "Буклеты", archived_from_stage="calculation")
+        response = self.client.post(f"/tender-selection/{tender.pk}/restore/")
+        self.assertRedirects(response, "/tender-selection/archive/")
+        tender.refresh_from_db()
+        self.assertEqual((tender.status, tender.archived_from_stage), (Tender.DISMISSED, "calculation"))
 
     def test_dismissal_records_the_stage_where_the_tender_was_hidden(self):
         tender = Tender.objects.create(purchase_number="dismissed", title="Кружки")
