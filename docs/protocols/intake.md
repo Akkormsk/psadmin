@@ -1,5 +1,7 @@
 # Universal tender intake: source adapter contract
 
+Целевой процесс обработки отдельного тендера и его статусы определены в [протоколе документов и распознавания](documents/protocol.md). Этот контракт сбора списка входящих, квоты и адаптеры не заменяются.
+
 ## Purpose and boundaries
 One scheduler, request ledger, live resource engine, compact index, secondary rules, settings and monitor. Existing DB model names (EisCollectionCell, EisRequestReceipt, EisIntakeSettings, TenderHistory.eis_index/eis_observed_at) are compatibility names; migration 0054 adds provider keys to jobs and receipts and preserves rows. No source-specific branches in the scheduler or settings/monitor templates. No third provider added. One registered module per source; legacy operational command collect_eis delegates to the universal controller.
 
