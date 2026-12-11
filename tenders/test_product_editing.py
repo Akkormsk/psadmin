@@ -433,6 +433,24 @@ class ProductEditingTests(TestCase):
         estimate.refresh_from_db()
         self.assertEqual(Decimal(estimate.summary_snapshot['purchase_total']), Decimal('1000.10'))
 
+    def test_price_save_keeps_document_color_and_source_order(self):
+        from .product_editing import apply_working_products
+
+        state = product_editor(self.tender)
+        state['items'][0].update(mode='manual', cost_entry='parts', material='12')
+        self.save(state)
+        name_parts = [{'text': self.good.display_name, 'added': True}]
+        items = [
+            {'source_id': self.source.pk, 'name': self.good.display_name, 'name_parts': name_parts},
+            {'name': 'Следующий товар'},
+        ]
+
+        rows = apply_working_products(self.tender, items, {})
+
+        self.assertEqual([item['name'] for item in rows], [self.good.display_name, 'Следующий товар'])
+        self.assertEqual(rows[0]['name_parts'], name_parts)
+        self.assertEqual(rows[0]['commercial_id'], self.good.pk)
+
     def test_working_products_keep_source_set_hierarchy(self):
         from .product_editing import apply_working_products
 
