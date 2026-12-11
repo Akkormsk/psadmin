@@ -1,0 +1,28 @@
+name: Project documentation
+on:
+  push:
+    branches: [test-server, main, 'feature/**']
+  pull_request:
+    branches: [test-server, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check structure and current shared rules
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORK_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git fetch --prune --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          if [[ "$WORK_BRANCH" == feature/* ]]; then
+            python3 scripts/check_project_docs.py --check-remote-branches --candidate "$CANDIDATE" --baseline origin/test-server
+          else
+            python3 scripts/check_project_docs.py --check-remote-branches
+          fi
