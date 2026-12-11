@@ -2,6 +2,13 @@ name: Deploy production VDS
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'docs/**/*.md'
+      - '.agents/skills/**'
+      - '.github/copilot-instructions.md'
+      - '.github/workflows/project-docs.yml'
+      - 'scripts/check_project_docs.py'
   workflow_dispatch:
 permissions:
   contents: read

@@ -5,6 +5,13 @@ on:
   push:
     branches:
       - test-server
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'docs/**/*.md'
+      - '.agents/skills/**'
+      - '.github/copilot-instructions.md'
+      - '.github/workflows/project-docs.yml'
+      - 'scripts/check_project_docs.py'
   workflow_dispatch:
     inputs:
       assistant_request:
