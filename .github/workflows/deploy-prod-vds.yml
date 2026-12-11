@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      restore_calculation:
+        description: "Return one tender to calculation (purchase number, tender ID, calculation ID)"
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -12,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   validate:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: ${{ !inputs.restore_calculation && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     services:
@@ -115,3 +120,27 @@ jobs:
           live="$(ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'docker exec psadmin-web-1 cat /app/.release-sha')"
           test "$live" = "$sha"
           printf 'Verified running PROD revision: %s\n' "$live"
+
+  restore-calculation:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.restore_calculation != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Return the specified tender to its existing calculation
+        env:
+          TARGET: ${{ inputs.restore_calculation }}
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^([0-9]{19}),([1-9][0-9]*),([1-9][0-9]*)$ ]]
+          number="${BASH_REMATCH[1]}"
+          tender_id="${BASH_REMATCH[2]}"
+          calculation_id="${BASH_REMATCH[3]}"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" \
+            "set -eu; test \"\$(docker exec psadmin-web-1 cat /app/.release-sha)\" = '$GITHUB_SHA'; docker exec psadmin-web-1 python manage.py restore_tender_board --tender-number '$number' --tender-id '$tender_id' --calculation-id '$calculation_id' --apply"
