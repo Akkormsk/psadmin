@@ -620,19 +620,26 @@ def apply_working_products(tender, items, routes, *, finance_only=False):
     managed = list(tender.v2_commercial_items.filter(provenance__card_edit__isnull=False).prefetch_related('source_items', 'components'))
     if not managed:
         return items
-    source_ids = {s.pk for good in managed for s in good.source_items.all()}
-    by_source = {item.get('source_id'): item for item in items if item.get('source_id')}
-    by_good = {item.get('commercial_id'): item for item in items if item.get('commercial_id')}
+    source_ids = {source.pk for good in managed for source in good.source_items.all()}
+    good_ids = {good.pk for good in managed}
+    by_source = {item['source_id']: index for index, item in enumerate(items) if item.get('source_id')}
+    by_good = {item['commercial_id']: index for index, item in enumerate(items) if item.get('commercial_id')}
     from tender_selection.notification import parse_notification
     notice_items = parse_notification(tender.notification_raw or {}).get('items', [])
-    result = [item for item in items if item.get('source_id') not in source_ids and item.get('commercial_id') not in {good.pk for good in managed}]
+    result = [
+        None if item.get('source_id') in source_ids or item.get('commercial_id') in good_ids else item
+        for item in items
+    ]
     for good in managed:
         if good.status != 'active':
             continue
         linked = list(good.source_items.all())
         source = linked[0] if len(linked) == 1 else None
-        item = deepcopy(by_good.get(good.pk) or by_source.get(source.pk if source else None) or {})
-        item.update(commercial_id=good.pk, name=good.display_name, name_parts=[], quantity=good.quantity, unit=good.unit,
+        index = by_good.get(good.pk, by_source.get(source.pk if source else None))
+        item = deepcopy(items[index]) if index is not None else {}
+        if (item.get('name') or '').strip() != good.display_name.strip():
+            item.pop('name_parts', None)
+        item.update(commercial_id=good.pk, name=good.display_name, quantity=good.quantity, unit=good.unit,
                     components=[], components_detail=[])
         item['source_id'] = source.pk if source else None
         source_group = _source_group_context(tender, source, notice_items) if source else None
@@ -662,8 +669,11 @@ def apply_working_products(tender, items, routes, *, finance_only=False):
         if group_name and (not source_group or group_name != source_group['name']):
             item.update(group_key='edit-' + signature(group_name)[:32], parent_display_name=group_name,
                         original_item={'name': group_name}, parent_group_edit=True)
-        result.append(item)
-    return result
+        if index is not None and result[index] is None:
+            result[index] = item
+        else:
+            result.append(item)
+    return [item for item in result if item is not None]
 
 
 @transaction.atomic
