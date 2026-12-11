@@ -3,7 +3,7 @@ from django.urls import reverse
 from tender_selection.services import decide_document_proposals
 from . import test_document_components as fixtures
 from .models import TenderSourceItem
-from .calculation_v2_pipeline import active_calculation_items
+from .tender_data import active_calculation_items
 
 
 class SupplyStructureTests(TestCase):

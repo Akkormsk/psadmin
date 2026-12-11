@@ -141,7 +141,8 @@ class DocumentReconciliationTests(TestCase):
 
     def test_reanalysis_receives_the_whole_baseline_and_original_quote(self):
         from unittest.mock import patch
-        from .calculation_v2_pipeline import GatewayDocumentEnricher, active_calculation_items, assess_quality
+        from .calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality
+        from .tender_data import active_calculation_items
         proposal = self.proposal()
         decide_document_proposals(self.admin, self.tender.pk, self.parent.pk, 'accept')
         items = active_calculation_items(self.tender)

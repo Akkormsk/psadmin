@@ -13,7 +13,8 @@ from django.utils import timezone
 
 from tender_selection.models import DocumentPreview, Tender
 from tender_selection.services import _run_document_analysis
-from .calculation_v2_pipeline import _active_source_ancestors, source_route_snapshots
+from .calculation_v2_pipeline import source_route_snapshots
+from .tender_data import _active_source_ancestors
 from .models import ComponentRoutePlan, TenderComputeJob, TenderSourceItem
 
 

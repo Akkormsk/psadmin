@@ -11,7 +11,7 @@ def collect_plan():
     from tender_selection.models import Tender
     from tender_selection.notification import parse_notification
     from tenders.models import TenderEstimate
-    from tenders.calculation_v2_pipeline import active_calculation_items
+    from tenders.tender_data import active_calculation_items
     from tenders.document_enrichment import effective_item_requirements, notification_origin, notification_quote_source, is_item_enrichment
     updates, skipped = [], []
     for estimate in TenderEstimate.objects.select_related('tender').filter(tender__status=Tender.PUSHED, tender__outcome_status=Tender.OUTCOME_DRAFT).order_by('pk'):

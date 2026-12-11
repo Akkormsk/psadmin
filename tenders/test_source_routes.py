@@ -9,7 +9,7 @@ from .test_calculation_v2_pipeline import notification, raw_item
 
 class SourceRouteTests(TestCase):
     def test_refresh_keeps_latest_accepted_revision_without_reactivating_its_ancestor(self):
-        from .calculation_v2_pipeline import active_calculation_items
+        from .tender_data import active_calculation_items
         intermediate = type(self.source).objects.create(tender=self.tender, parent=self.source,
             source_key='accepted-first', source_type='document_extraction', is_active=False,
             original_text='Первое уточнение', quantity=self.source.quantity, unit=self.source.unit)

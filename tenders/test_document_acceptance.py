@@ -502,7 +502,7 @@ class AcceptedSourceLineageReplayTests(TestCase):
 
     def test_historical_aliases_refuse_competing_successors_and_other_parent(self):
         from .models import TenderSourceItem
-        from .calculation_v2_pipeline import accepted_document_source_aliases
+        from .tender_data import accepted_document_source_aliases
         parent, other = self.parents
         def evidence(key, group, *, active, previous=None):
             return TenderSourceItem.objects.create(

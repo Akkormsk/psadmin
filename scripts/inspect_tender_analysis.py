@@ -99,7 +99,8 @@ def inspect_card_routes(tender):
 def document_input_profile(tender):
     """Measure the existing prompt from cached data; never fetch or call a model."""
     from unittest.mock import patch
-    from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, active_calculation_items, assess_quality
+    from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality
+    from tenders.tender_data import active_calculation_items
     def size(value):
         return len(json.dumps(value, ensure_ascii=False, default=str))
     report = {}
@@ -595,7 +596,7 @@ def inspect_original_document(tender, requested_name):
 def collect_report(number):
     from tender_selection.models import Tender
     from tender_selection.notification import parse_notification
-    from tenders.calculation_v2_pipeline import active_calculation_items
+    from tenders.tender_data import active_calculation_items
     from tenders.document_enrichment import effective_item_requirements, notification_origin, notification_quote_source
     from tenders.models import TenderComputeJob
 

@@ -8,7 +8,7 @@ django.setup()
 from django.db import connection, transaction
 from tender_selection.models import Tender
 from tenders.tender_data import reconcile_duplicate_notice_items
-from tenders.calculation_v2_pipeline import active_calculation_items
+from tenders.tender_data import active_calculation_items
 
 number = os.environ['INSPECT_TENDER_NUMBER']
 mode = os.environ['SOURCE_DUPLICATE_REPAIR']

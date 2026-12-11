@@ -9,7 +9,7 @@ from django.db.models import Count
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 from tender_selection.models import Tender
-from tenders.calculation_v2_pipeline import active_calculation_items
+from tenders.tender_data import active_calculation_items
 from tenders.debug_tree import tender_tree_debug
 from tenders.models import (
     CalculationComponent, ComponentRoutePlan, TenderCommercialItem,

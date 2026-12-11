@@ -9,7 +9,8 @@ from django.utils import timezone
 from django.urls import reverse
 
 from tender_selection.models import Tender
-from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, active_calculation_items, assess_quality, enrich_suspicious_tender, ingest_source_items
+from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, assess_quality, enrich_suspicious_tender, ingest_source_items
+from tenders.tender_data import active_calculation_items
 from tenders.models import TenderComputeJob, TenderSourceItem
 
 

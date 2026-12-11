@@ -9,7 +9,6 @@ from .calculation_v2_pipeline import (
     ExistingKnowledgeBatchRouter,
     ExtractedItem,
     RouteDecision,
-    active_calculation_items,
     assess_quality,
     build_commercial_items,
     eligible_backfill_tenders,
@@ -20,6 +19,7 @@ from .calculation_v2_pipeline import (
     run_next_tender_understanding_job,
     trigger_visible_tender,
 )
+from .tender_data import active_calculation_items
 from .models import Lesson, OwnerInteraction, ProcessDefinition, TenderComputeJob, TenderSourceItem
 from .services import TenderAIError
 

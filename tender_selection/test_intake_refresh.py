@@ -569,7 +569,7 @@ class LargeIntakeStageTests(TestCase):
 
 class AcceptedRevisionCacheTests(TestCase):
     def test_cached_accepted_ids_follow_only_unambiguous_supersession(self):
-        from tenders.calculation_v2_pipeline import accepted_document_source_aliases
+        from tenders.tender_data import accepted_document_source_aliases
         from tenders.models import TenderSourceItem
         from tenders.calculation_v2_pipeline import GatewayDocumentEnricher, ingest_source_items
         from tenders.test_calculation_v2_pipeline import notification, raw_item
