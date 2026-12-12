@@ -87,8 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: Compare selected unchanged reader contracts on Omsk PROD data
+      - name: Read original Omsk notice on TEST only
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
@@ -99,111 +98,26 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
-          git fetch --no-tags --depth=1 origin 899b532ccfa2e8ab8e3d9eb8c4c6d2abc54ec104
-          {
-          python - <<'PY'
-          import subprocess
-          from pathlib import Path
-          old=['tenders/calculation_v2_pipeline.py','tenders/working_items.py','tender_selection/risk_assessment.py','tender_selection/services.py']
-          new=['tenders/tender_data.py','tenders/routes.py','tenders/working_items.py','tender_selection/risk_assessment.py']
-          print('bundle = '+repr({'baseline':{p:subprocess.check_output(['git','show','899b532ccfa2e8ab8e3d9eb8c4c6d2abc54ec104:'+p],text=True) for p in old},'candidate':{p:Path(p).read_text() for p in new}}))
-          PY
-          cat <<'PY'
-          import ast, json, types, re
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-test-test-web-1 python -B manage.py shell --no-imports" <<'PY'
+          import json
           from collections import Counter
-          from hashlib import sha256
-          from copy import deepcopy
-          from unittest.mock import patch
           from django.db import connection, transaction
-          from django.db.models import Q
-          from tender_selection.models import Tender, FilterSettings
-          from tender_selection import services, risk_assessment
-          from tenders import calculation_v2_pipeline as pipeline, tender_data, working_items, models
-          from tenders.document_evidence import risk_reading_context
-          from tenders.models import TenderComputeJob, TenderCommercialItem, CalculationComponent, ComponentRoutePlan, TenderLine
-          from tenders.source_memory import signature
-          def load(env, files, path, names):
-              tree=ast.parse(files[path])
-              nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
-              assert {n.name for n in nodes}==set(names)
-              exec(compile(ast.Module(body=nodes,type_ignores=[]),path,'exec'),env)
-          def select_only(execute,sql,params,many,context):
-              if sql.lstrip().split(None,1)[0].upper() not in {'SELECT','SHOW'}:
-                  raise RuntimeError('Non-SELECT statement forbidden')
-              return execute(sql,params,many,context)
-          data_names=['_normal','_fingerprint','_active_source_ancestors','accepted_document_working_ids','accepted_document_source_aliases','active_calculation_items']
-          route_names=['_route_processes','_route_owner_answer_map','_route_content','source_route_fingerprint','_route_input_matches','_knowledge_for','routing_source_items','source_route_snapshots']
-          def readers(files, candidate):
-              env=dict(vars(pipeline))
-              env.update(vars(models))
-              env.update(__name__='tenders._recognition_check',__package__='tenders',sha256=sha256,re=re,Q=Q,json=json)
-              if candidate:
-                  load(env,files,'tenders/tender_data.py',data_names)
-                  load(env,files,'tenders/routes.py',route_names+['_route_requirements_payload'])
-              else:
-                  load(env,files,'tenders/calculation_v2_pipeline.py',data_names+route_names)
-                  tree=ast.parse(files['tenders/calculation_v2_pipeline.py'])
-                  cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='GatewayBatchRouter')
-                  fn=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='_requirements_payload')
-                  fn.decorator_list=[]
-                  exec(compile(ast.Module(body=[fn],type_ignores=[]),'baseline_route_payload','exec'),env)
-                  env['GatewayBatchRouter']=types.SimpleNamespace(_requirements_payload=env['_requirements_payload'])
-              workenv=dict(vars(working_items),active_calculation_items=env['active_calculation_items'],source_route_snapshots=env['source_route_snapshots'])
-              load(workenv,files,'tenders/working_items.py',['tender_working_items'])
-              risk=dict(vars(risk_assessment),FilterSettings=FilterSettings)
-              load(risk,files,'tender_selection/risk_assessment.py',['condition_excerpts'])
-              if candidate:
-                  env['document_preview_map']=tender_data.document_preview_map
-                  load(env,files,'tenders/tender_data.py',['_risk_input_fingerprint'])
-                  load(risk,files,'tender_selection/risk_assessment.py',['_classify'])
-              else:
-                  renv=dict(vars(services))
-                  load(renv,files,'tender_selection/services.py',['_risk_input_fingerprint','_classify'])
-                  env['_risk_input_fingerprint']=renv['_risk_input_fingerprint']
-                  risk['_classify']=renv['_classify']
-              return env,workenv,risk
-          def identity(t):
-              return {'goods':list(TenderCommercialItem.objects.filter(tender=t).order_by('pk').values_list('pk','status','quantity')),
-                      'components':list(CalculationComponent.objects.filter(commercial_item__tender=t).order_by('pk').values_list('pk','commercial_item_id','source_item_id')),
-                      'routes':list(ComponentRoutePlan.objects.filter(commercial_item__tender=t).order_by('pk').values_list('pk','component_id','status')),
-                      'estimate_lines':list(TenderLine.objects.filter(estimate__tender=t).order_by('pk').values_list('pk','commercial_item_id','component_id','material_unit','application_unit','logistics_unit'))}
-          def result(t,files,candidate):
-              env,workenv,risk=readers(files,candidate)
-              sources=env['active_calculation_items'](t)
-              source_map={s.pk:s for s in sources}
-              job=TenderComputeJob.objects.filter(tender=t).order_by('-pk').first()
-              context=risk_reading_context(t,job) if job else None
-              facts=(t.risk_assessment or {}).get('risk_facts',{})
-              routes=env['source_route_snapshots'](t)
-              tree=workenv['tender_working_items'](t)
-              return {'active_ids':[s.pk for s in sources],
-                      'working_ids':env['accepted_document_working_ids'](t,source_map),
-                      'aliases':{k:v.pk for k,v in env['accepted_document_source_aliases'](t,source_map).items()},
-                      'routes':routes,'tree':tree,
-                      'risk_input':env['_risk_input_fingerprint'](t),
-                      'risk_excerpts':risk['condition_excerpts'](t,job,context=context[0]) if context is not None else risk['condition_excerpts'](t,job),
-                      'risk_classification':risk['_classify'](facts)}
+          from tender_selection.models import Tender, TenderDocument
+          from tender_selection.notification import parse_notification
+          from tenders.models import TenderSourceItem, TenderCommercialItem, CalculationComponent, ComponentRoutePlan, TenderComputeJob, TenderEstimate
           with transaction.atomic():
               with connection.cursor() as cur:
                   cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
                   cur.execute('SHOW transaction_read_only')
                   assert cur.fetchone()[0]=='on'
-              with connection.execute_wrapper(select_only), patch('tenders.services._ai_gateway_json',side_effect=AssertionError('AI forbidden')), patch('socket.socket.connect',side_effect=AssertionError('Network forbidden')):
-                  tender=Tender.objects.get(pk=6444,purchase_number='0852500000126005525')
-                  before=identity(tender)
-                  baseline=result(tender,bundle['baseline'],False)
-                  candidate=result(tender,bundle['candidate'],True)
-                  same={k:baseline[k]==candidate[k] for k in baseline}
-                  current=identity(tender)
-                  items=candidate['tree']['items']
-                  report={'number':tender.purchase_number,'read_only':True,'paid_calls':0,'same':same,'identity_unchanged':before==current,
-                          'active_sources':len(candidate['active_ids']),'working_links':len(candidate['working_ids']),'historical_aliases':len(candidate['aliases']),
-                          'goods':len([i for i in items if i['kind']=='working']),
-                          'routes':len(candidate['routes']),'route_states':dict(Counter(r['state'] for r in candidate['routes'].values())),
-                          'risk_excerpts':len(candidate['risk_excerpts']),'risk_facts':(tender.risk_assessment or {}).get('risk_facts',{}),
-                          'sample_goods':[{'id':i['id'],'name':i['name'],'quantity':i['quantity'],'requirement_count':len((i.get('requirements') or {}).get('characteristics') or [])} for i in items[:5]],
-                          'sample_routes':[{'source_id':r['source_item_id'],'name':r['name'],'state':r['state'],'plan_id':r['plan_id'],'steps':[s['name'] for s in r['steps']]} for r in list(candidate['routes'].values())[:5]]}
-                  print('OMSK_READER_COMPARISON='+json.dumps(report,ensure_ascii=False,default=str))
-                  assert before==current and all(same.values()), 'Reader outputs differ'
+              t=Tender.objects.get(pk=4721,purchase_number='0852500000126005525')
+              card=parse_notification(t.notification_raw)
+              print('OMSK_NOTICE='+json.dumps({
+                  'tender_id':t.pk,'number':t.purchase_number,'title':card.get('title'),'money':card.get('money'),
+                  'dates':card.get('dates'),'delivery_address':card.get('delivery_address'),
+                  'items_count':len(card.get('items') or []),
+                  'items':[{'sid':i.get('external_position_id'),'name':i.get('name'),'code':i.get('code'),'quantity':i.get('quantity'),'unit':i.get('unit'),'price':i.get('price'),'sum':i.get('sum'),'characteristics_count':len(i.get('characteristics') or []),'characteristics_example':(i.get('characteristics') or [])[:2]} for i in card.get('items') or []],
+                  'documents':[{'name':d.get('name'),'kind':d.get('kind'),'size_kb':d.get('size_kb')} for d in card.get('documents') or []],
+                  'stored':{'sources':TenderSourceItem.objects.filter(tender=t).count(),'goods':TenderCommercialItem.objects.filter(tender=t).count(),'components':CalculationComponent.objects.filter(commercial_item__tender=t).count(),'documents':TenderDocument.objects.filter(tender=t).count(),'routes':ComponentRoutePlan.objects.filter(commercial_item__tender=t).count(),'jobs':TenderComputeJob.objects.filter(tender=t).count(),'estimates':TenderEstimate.objects.filter(tender=t).count()},
+                  'read_only':True,'paid_calls':0},ensure_ascii=False,default=str))
           PY
-          } | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-web-1 python -B manage.py shell --no-imports"
