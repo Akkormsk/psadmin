@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Identify the authorized Omsk calculation on PROD (SELECT only)
+      - name: Check single Omsk case against TEST without writes
         env:
           SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
           SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
@@ -98,49 +98,106 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-web-1 python -B manage.py shell --no-imports" <<'PY'
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" 'bash -se' <<'SH'
+          set -euo pipefail
+          source_code=$(cat <<'PY'
           import json
-          from pathlib import Path
+          from hashlib import sha256
+          from django.apps import apps
           from django.db import connection, transaction
-          from django.db.models import Q
-          from tenders.models import TenderEstimate, TenderLine, TenderSourceItem, TenderCommercialItem, CalculationComponent, ComponentRoutePlan, TenderComputeJob, TenderAnalysis
-          from tender_selection.models import TenderDocument
+          from django.core import serializers
           from unittest.mock import patch
-          def select_only(execute, sql, params, many, context):
-              if not sql.lstrip().upper().startswith(('SELECT ', 'SHOW ')):
-                  raise RuntimeError('Non-SELECT statement forbidden')
-              return execute(sql, params, many, context)
-          with transaction.atomic():
+          def model(label): return apps.get_model(label)
+          def signature(obj):
+              if obj._meta.label_lower == 'auth.user':
+                  return sha256(obj.get_username().encode()).hexdigest()
+              if obj._meta.label_lower == 'tenders.processdefinition':
+                  return str(obj.knowledge_id)
+              return sha256(serializers.serialize('json', [obj]).encode()).hexdigest()
+          with transaction.atomic(), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('AI forbidden')):
               with connection.cursor() as cur:
                   cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
                   cur.execute('SHOW transaction_read_only')
                   assert cur.fetchone()[0] == 'on'
-              with connection.execute_wrapper(select_only), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('AI forbidden')), patch('socket.socket.connect', side_effect=AssertionError('Network forbidden')):
-                  estimates = TenderEstimate.objects.filter(tender_id__isnull=False)
-                  matches = estimates.filter(Q(name__icontains='омск') | Q(tender__title__icontains='омск') | Q(tender__object_info__icontains='омск'))
-                  if not matches.exists():
-                      matches = estimates.filter(tender__notification_raw__icontains='омск')
-                  candidates = list(matches.order_by('-updated_at').values('pk','tender_id','tender_number','name','tender__title','updated_at')[:21])
-                  print('OMSK_CANDIDATES=' + json.dumps(candidates, ensure_ascii=False, default=str))
-                  print('PROD_RELEASE=' + Path('/app/.release-sha').read_text().strip())
-                  ids = {x['tender_id'] for x in candidates}
-                  if len(ids) == 1 and len(candidates) <= 20:
-                      tid = ids.pop()
-                      tender = matches.first().tender
-                      goods = TenderCommercialItem.objects.filter(tender_id=tid)
-                      components = CalculationComponent.objects.filter(commercial_item__tender_id=tid)
-                      documents = TenderDocument.objects.filter(tender_id=tid)
-                      jobs = TenderComputeJob.objects.filter(tender_id=tid)
-                      latest = jobs.order_by('-pk').first()
-                      lines = TenderLine.objects.filter(estimate__tender_id=tid)
-                      print('OMSK_BASELINE=' + json.dumps({
-                          'tender_id': tid, 'number': tender.purchase_number,
-                          'estimates': list(estimates.filter(tender_id=tid).values('pk','name','status')),
-                          'counts': {'source_items': TenderSourceItem.objects.filter(tender_id=tid).count(), 'goods': goods.count(), 'components': components.count(), 'documents': documents.count(), 'routes': ComponentRoutePlan.objects.filter(commercial_item__tender_id=tid).count(), 'estimate_lines': lines.count(), 'jobs': jobs.count(), 'analyses': TenderAnalysis.objects.filter(tender_id=tid).count()},
-                          'goods': list(goods.filter(status='active').order_by('pk').values('pk','display_name','quantity','unit')[:30]),
-                          'documents': list(documents.filter(is_current=True).order_by('pk').values('pk','preview_id','preview__filename','preview__kind')[:30]),
-                          'risk_facts': (tender.risk_assessment or {}).get('risk_facts', {}),
-                          'latest_job': {'id': latest.pk, 'status': latest.status, 'stages': {k: v.get('state') for k,v in latest.diagnostics.get('stages',{}).items() if isinstance(v,dict)}} if latest else None,
-                          'read_only': True, 'paid_calls': 0
-                      }, ensure_ascii=False, default=str))
+              tender = model('tender_selection.Tender').objects.get(pk=6444,purchase_number='0852500000126005525')
+              assert model('tenders.TenderEstimate').objects.filter(pk=84,tender=tender).exists()
+              scopes={}
+              def add(label, **filters):
+                  scopes[label.lower()]=list(model(label).objects.filter(**filters).order_by('pk'))
+                  return [o.pk for o in scopes[label.lower()]]
+              add('tender_selection.Tender',pk=tender.pk)
+              estimates=add('tenders.TenderEstimate',tender_id=tender.pk)
+              add('tenders.TenderLine',estimate_id__in=estimates)
+              add('tender_selection.TenderHistory',tender_id=tender.pk)
+              add('tenders.TenderSourceItem',tender_id=tender.pk)
+              add('tender_selection.TenderDocument',tender_id=tender.pk)
+              add('tender_selection.DocumentPreview',pk__in=[o.preview_id for o in scopes['tender_selection.tenderdocument']])
+              jobs=add('tenders.TenderComputeJob',tender_id=tender.pk)
+              assert not any(j.status in {'queued','running','preparing_input','routing','preparing'} for j in scopes['tenders.tendercomputejob']), 'Active job'
+              goods=add('tenders.TenderCommercialItem',tender_id=tender.pk)
+              add('tenders.CalculationComponent',commercial_item_id__in=goods)
+              plans=add('tenders.ComponentRoutePlan',commercial_item_id__in=goods)
+              steps=add('tenders.ComponentOperationStep',route_plan_id__in=plans)
+              add('tenders.TenderComputeLine',job_id__in=jobs)
+              units=add('tenders.TenderComputeWorkUnit',job_id__in=jobs)
+              add('tenders.TenderComputePreparation',work_unit_id__in=units)
+              add('tenders.TenderAnalysis',tender_id=tender.pk)
+              interactions=add('tenders.OwnerInteraction',tender_id=tender.pk)
+              add('tenders.OwnerFeedbackEvent',interaction_id__in=interactions)
+              checkpoints=add('tenders.WorkCheckpoint',step_id__in=steps)
+              add('tenders.WorkCheckpointEvent',checkpoint_id__in=checkpoints)
+              ids={label:{o.pk for o in objects} for label,objects in scopes.items()}
+              references={}
+              for label,objects in scopes.items():
+                  for o in objects:
+                      for f in o._meta.concrete_fields:
+                          if f.is_relation and getattr(o,f.attname,None) is not None:
+                              target=f.remote_field.model._meta.label_lower
+                              pk=getattr(o,f.attname)
+                              if pk not in ids.get(target,set()):
+                                  references.setdefault(target,set()).add(pk)
+                      for f in o._meta.many_to_many:
+                          target=f.remote_field.model._meta.label_lower
+                          for pk in getattr(o,f.name).values_list('pk',flat=True):
+                              if pk not in ids.get(target,set()):
+                                  references.setdefault(target,set()).add(pk)
+              ref_signatures={label:{str(o.pk):signature(o) for o in model(label).objects.filter(pk__in=pks)} for label,pks in references.items()}
+              print(json.dumps({'scopes':{label:{str(o.pk):signature(o) for o in objects} for label,objects in scopes.items()},'references':ref_signatures,'schemas':{label:sorted((f.name,f.get_internal_type()) for f in model(label)._meta.concrete_fields) for label in scopes},'number':tender.purchase_number},default=str))
           PY
+          )
+          target_code=$(cat <<'PY'
+          import json,sys
+          from django.apps import apps
+          from django.db import connection, transaction
+          from django.core import serializers
+          from hashlib import sha256
+          def model(label): return apps.get_model(label)
+          def signature(obj):
+              if obj._meta.label_lower == 'auth.user':
+                  return sha256(obj.get_username().encode()).hexdigest()
+              if obj._meta.label_lower == 'tenders.processdefinition':
+                  return str(obj.knowledge_id)
+              return sha256(serializers.serialize('json', [obj]).encode()).hexdigest()
+          payload=json.load(sys.stdin)
+          assert payload['number']=='0852500000126005525'
+          with transaction.atomic():
+              with connection.cursor() as cur:
+                  cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+                  cur.execute('SHOW transaction_read_only')
+                  assert cur.fetchone()[0]=='on'
+              report={'number':payload['number'],'read_only':True,'schema_mismatches':[],'records':{},'external_references':{},'existing_same_number':[]}
+              for label, items in payload['scopes'].items():
+                  m=model(label)
+                  if [list(v) for v in sorted((f.name,f.get_internal_type()) for f in m._meta.concrete_fields)] != payload['schemas'][label]:
+                      report['schema_mismatches'].append(label)
+                  existing={str(o.pk):signature(o) for o in m.objects.filter(pk__in=list(items))}
+                  report['records'][label]={'count':len(items),'same':sum(existing[k]==items[k] for k in existing),'conflicts':[k for k in existing if existing[k]!=items[k]],'absent':len(items)-len(existing)}
+              for label,items in payload['references'].items():
+                  existing={str(o.pk):signature(o) for o in model(label).objects.filter(pk__in=list(items))}
+                  report['external_references'][label]={'count':len(items),'missing':[k for k in items if k not in existing],'different':[k for k in existing if existing[k]!=items[k]]}
+              report['existing_same_number']=list(model('tender_selection.Tender').objects.filter(purchase_number=payload['number']).values_list('pk',flat=True))
+              print('OMSK_TEST_PREFLIGHT='+json.dumps(report,ensure_ascii=False))
+          PY
+          )
+          docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-web-1 python -B manage.py shell --no-imports -c "$source_code" | docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-test-test-web-1 python -B manage.py shell --no-imports -c "$target_code"
+          SH
