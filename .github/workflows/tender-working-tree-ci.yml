@@ -44,6 +44,13 @@ jobs:
           grep -E '^test_|^FAIL:|^ERROR:|^Ran |^FAILED|^OK' "$RUNNER_TEMP/recognition-baseline.log" || true
           echo "Baseline test exit: $result"
           grep -Eq '^Ran [0-9]+ tests?' "$RUNNER_TEMP/recognition-baseline.log"
+          set +e
+          python manage.py test tenders.test_source_memory.SourceRetrievalTests.test_risk_repeat_reuses_verified_assessment_after_jsonb_reorders_saved_refs --noinput -v 2 > "$RUNNER_TEMP/risk-baseline.log" 2>&1
+          risk_result=$?
+          set -e
+          grep -E '^test_|^FAIL:|^ERROR:|^Ran |^FAILED|^OK|^KeyError:' "$RUNNER_TEMP/risk-baseline.log" || true
+          echo "Risk baseline test exit: $risk_result"
+          grep -Eq '^Ran 1 test' "$RUNNER_TEMP/risk-baseline.log"
       - name: Recognition risk regressions
         if: github.ref == 'refs/heads/feature/recognition'
         run: >-

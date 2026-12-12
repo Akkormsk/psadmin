@@ -347,13 +347,15 @@ def refresh_risk_from_conditions(job, interpret_missing=None):
         # Adopt only the result whose exact immutable document and binding
         # references match the current job, not merely a similar old score.
         from tenders.models import TenderComputeJob
-        same_evidence = TenderComputeJob.objects.filter(
+        prior_records = TenderComputeJob.objects.filter(
             tender=tender, diagnostics__stages__risk__state="complete",
             diagnostics__stages__risk__conditions_key=previous["conditions_key"],
             diagnostics__source_reading__storage="documents",
             diagnostics__source_reading__complete=True,
-            diagnostics__source_reading__records=reading["records"],
-        ).exclude(pk=job.pk).exists()
+        ).exclude(pk=job.pk).values_list("diagnostics__source_reading__records", flat=True)
+        # Compare canonical JSON, not backend-dependent JSON object ordering.
+        records_key = signature(reading["records"])
+        same_evidence = any(signature(records) == records_key for records in prior_records.iterator())
     if verified and (previous.get("conditions_key") == key or same_evidence):
         data = dict(previous)
         data.pop("stale", None)
