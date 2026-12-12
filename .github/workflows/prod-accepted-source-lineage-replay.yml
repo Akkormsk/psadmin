@@ -1,12 +1,13 @@
 name: Read-only PROD replay of accepted source lineage
 on:
   push:
-    branches: [feature/prod-accepted-source-lineage]
+    branches: [feature/prod-accepted-source-lineage, feature/recognition]
     paths: ['.github/workflows/prod-accepted-source-lineage-replay.yml']
 permissions:
   contents: read
 jobs:
   replay:
+    if: github.ref == 'refs/heads/feature/prod-accepted-source-lineage'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -81,3 +82,65 @@ jobs:
               transaction.set_rollback(True)
           PY
           } | ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-web-1 python manage.py shell --no-imports"
+  recognition_control:
+    if: github.ref == 'refs/heads/feature/recognition'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Identify the authorized Omsk calculation on PROD (SELECT only)
+        env:
+          SSH_HOST: ${{ secrets.PSADMIN_TEST_SSH_HOST }}
+          SSH_KEY: ${{ secrets.PSADMIN_TEST_SSH_PRIVATE_KEY }}
+          SSH_HOSTS: ${{ secrets.PSADMIN_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "deploy@$SSH_HOST" "docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psadmin-web-1 python -B manage.py shell --no-imports" <<'PY'
+          import json
+          from pathlib import Path
+          from django.db import connection, transaction
+          from django.db.models import Q
+          from tenders.models import TenderEstimate, TenderLine, TenderSourceItem, TenderCommercialItem, CalculationComponent, ComponentRoutePlan, TenderComputeJob, TenderAnalysis
+          from tender_selection.models import TenderDocument
+          from unittest.mock import patch
+          def select_only(execute, sql, params, many, context):
+              if not sql.lstrip().upper().startswith(('SELECT ', 'SHOW ')):
+                  raise RuntimeError('Non-SELECT statement forbidden')
+              return execute(sql, params, many, context)
+          with transaction.atomic():
+              with connection.cursor() as cur:
+                  cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+                  cur.execute('SHOW transaction_read_only')
+                  assert cur.fetchone()[0] == 'on'
+              with connection.execute_wrapper(select_only), patch('tenders.services._ai_gateway_json', side_effect=AssertionError('AI forbidden')), patch('socket.socket.connect', side_effect=AssertionError('Network forbidden')):
+                  estimates = TenderEstimate.objects.filter(tender_id__isnull=False)
+                  matches = estimates.filter(Q(name__icontains='омск') | Q(tender__title__icontains='омск') | Q(tender__object_info__icontains='омск'))
+                  if not matches.exists():
+                      matches = estimates.filter(tender__notification_raw__icontains='омск')
+                  candidates = list(matches.order_by('-updated_at').values('pk','tender_id','tender_number','name','tender__title','updated_at')[:21])
+                  print('OMSK_CANDIDATES=' + json.dumps(candidates, ensure_ascii=False, default=str))
+                  print('PROD_RELEASE=' + Path('/app/.release-sha').read_text().strip())
+                  ids = {x['tender_id'] for x in candidates}
+                  if len(ids) == 1 and len(candidates) <= 20:
+                      tid = ids.pop()
+                      tender = matches.first().tender
+                      goods = TenderCommercialItem.objects.filter(tender_id=tid)
+                      components = CalculationComponent.objects.filter(commercial_item__tender_id=tid)
+                      documents = TenderDocument.objects.filter(tender_id=tid)
+                      jobs = TenderComputeJob.objects.filter(tender_id=tid)
+                      latest = jobs.order_by('-pk').first()
+                      lines = TenderLine.objects.filter(estimate__tender_id=tid)
+                      print('OMSK_BASELINE=' + json.dumps({
+                          'tender_id': tid, 'number': tender.purchase_number,
+                          'estimates': list(estimates.filter(tender_id=tid).values('pk','name','status')),
+                          'counts': {'source_items': TenderSourceItem.objects.filter(tender_id=tid).count(), 'goods': goods.count(), 'components': components.count(), 'documents': documents.count(), 'routes': ComponentRoutePlan.objects.filter(commercial_item__tender_id=tid).count(), 'estimate_lines': lines.count(), 'jobs': jobs.count(), 'analyses': TenderAnalysis.objects.filter(tender_id=tid).count()},
+                          'goods': list(goods.filter(status='active').order_by('pk').values('pk','display_name','quantity','unit')[:30]),
+                          'documents': list(documents.filter(is_current=True).order_by('pk').values('pk','preview_id','preview__filename','preview__kind')[:30]),
+                          'risk_facts': (tender.risk_assessment or {}).get('risk_facts', {}),
+                          'latest_job': {'id': latest.pk, 'status': latest.status, 'stages': {k: v.get('state') for k,v in latest.diagnostics.get('stages',{}).items() if isinstance(v,dict)}} if latest else None,
+                          'read_only': True, 'paid_calls': 0
+                      }, ensure_ascii=False, default=str))
+          PY
