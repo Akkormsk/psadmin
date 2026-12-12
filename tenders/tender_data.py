@@ -200,7 +200,7 @@ def _risk_input_fingerprint(tender):
     # Risk depends on notice and document versions, not on mutable goods,
     # accepted specification, route or item-binding state.
     from tenders.source_memory import signature
-    from .notification import parse_notification
+    from tender_selection.notification import parse_notification
     urls = [doc['url'] for doc in parse_notification(tender.notification_raw or {}).get('documents', []) if doc.get('url')]
     previews = document_preview_map(tender, urls)
     return signature(['risk-source-input-v1', tender.notification_raw, [
